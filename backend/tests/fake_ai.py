@@ -1,0 +1,64 @@
+"""Máy chủ giả nói cùng giao thức với Gemini, chỉ dùng khi kiểm thử. Không nằm trong ứng dụng."""
+import json
+import re
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+
+class FakeAI:
+    def __init__(self, answers):
+        self.answers = answers      # hàm (loại, prompt, body) -> dict
+        self.calls = []             # (loại, prompt, số ảnh)
+        self.fail_next = []         # [(mã lỗi, nội dung), ...]
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def _send(self, code, data):
+                raw = json.dumps(data, ensure_ascii=False).encode()
+                self.send_response(code)
+                self.send_header("content-type", "application/json")
+                self.send_header("content-length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def do_GET(self):
+                if self.headers.get("x-goog-api-key") != "khoa-dung":
+                    return self._send(400, {"error": {"message": "API key not valid. Please pass a valid API key."}})
+                self._send(200, {"models": [{"name": "models/gemini-3.8-flash", "displayName": "Flash", "supportedGenerationMethods": ["generateContent"]}]})
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+                if self.headers.get("x-goog-api-key") != "khoa-dung":
+                    return self._send(400, {"error": {"message": "API key not valid. Please pass a valid API key."}})
+                if outer.fail_next:
+                    code, data = outer.fail_next.pop(0)
+                    return self._send(code, data)
+                parts = body["contents"][0]["parts"]
+                prompt = parts[-1]["text"]
+                kind = "search" if body.get("tools") else outer.kind(body["generationConfig"]["responseJsonSchema"], prompt)
+                outer.calls.append((kind, prompt, len(parts) - 1))
+                answer = outer.answers(kind, prompt, body)
+                if isinstance(answer, tuple):  # tìm web: (chữ, nguồn)
+                    cand = {"content": {"parts": [{"text": answer[0]}]}, "finishReason": "STOP", "groundingMetadata": {"groundingChunks": [{"web": {"uri": u, "title": t}} for t, u in answer[1]]}}
+                else:
+                    cand = {"content": {"parts": [{"text": json.dumps(answer, ensure_ascii=False)}]}, "finishReason": "STOP"}
+                self._send(200, {"candidates": [cand], "usageMetadata": {"promptTokenCount": 10, "candidatesTokenCount": 20}})
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    @staticmethod
+    def kind(schema, prompt):
+        keys = schema["properties"]
+        for name, key in (("intake", "cau_hoi"), ("map", "slots"), ("toc", "so_trang"), ("brief", "khop_nguon"), ("script", "y_tuong"), ("worksheet", "phan"), ("review", "van_de")):
+            if key in keys:
+                return name
+        return "revise" if prompt.startswith("Sửa giáo án") else "write"
+
+
+def wanted(prompt):
+    return re.search(r"mỗi mục đúng một lần: ([^.]+)\.", prompt).group(1).split(", ")

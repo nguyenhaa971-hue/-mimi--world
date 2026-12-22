@@ -1,0 +1,88 @@
+{
+ "ten": "Mẫu tạm: Kế hoạch hoạt động giáo dục",
+ "dung_cho": "hoat_dong",
+ "cap": [],
+ "nhan_xet": "Khung chung cho sinh hoạt lớp, trải nghiệm, ngoại khóa, dùng tạm khi bạn chưa tải mẫu riêng.",
+ "slots": [
+  {
+   "kind": "line",
+   "start": "b0",
+   "end": "b0",
+   "ten": "Tên trường",
+   "huong_dan": "",
+   "id": "s1"
+  },
+  {
+   "kind": "line",
+   "start": "b1",
+   "end": "b1",
+   "ten": "Tổ chuyên môn",
+   "huong_dan": "",
+   "id": "s2"
+  },
+  {
+   "kind": "line",
+   "start": "b2",
+   "end": "b2",
+   "ten": "Họ tên giáo viên",
+   "huong_dan": "",
+   "id": "s3"
+  },
+  {
+   "kind": "line",
+   "start": "b4",
+   "end": "b4",
+   "ten": "Tên hoạt động",
+   "huong_dan": "",
+   "id": "s4"
+  },
+  {
+   "kind": "block",
+   "start": "b6",
+   "end": "b6",
+   "ten": "Mục đích, yêu cầu",
+   "huong_dan": "",
+   "id": "s5"
+  },
+  {
+   "kind": "block",
+   "start": "b8",
+   "end": "b8",
+   "ten": "Thời gian, địa điểm, thành phần",
+   "huong_dan": "Điều chưa biết ghi dấu chấm.",
+   "id": "s6"
+  },
+  {
+   "kind": "block",
+   "start": "b10",
+   "end": "b10",
+   "ten": "Chuẩn bị",
+   "huong_dan": "Phần giáo viên, phần học sinh, thiết bị và vật dụng.",
+   "id": "s7"
+  },
+  {
+   "kind": "block",
+   "start": "b12",
+   "end": "b12",
+   "ten": "Tiến trình",
+   "huong_dan": "Mở đầu bằng bảng: Thời gian | Nội dung | Người phụ trách. Sau bảng là phần chi tiết từng hoạt động, có lời dẫn, luật chơi.",
+   "id": "s8"
+  },
+  {
+   "kind": "block",
+   "start": "b14",
+   "end": "b14",
+   "ten": "Đánh giá",
+   "huong_dan": "Tiêu chí và cách thu ý kiến học sinh.",
+   "id": "s9"
+  },
+  {
+   "kind": "block",
+   "start": "b16",
+   "end": "b16",
+   "ten": "Dự phòng và an toàn",
+   "huong_dan": "",
+   "id": "s10"
+  }
+ ]
+}

@@ -1,0 +1,220 @@
+{
+ "ten": "Mẫu tạm: Kế hoạch bài dạy THCS, THPT",
+ "dung_cho": "bai_hoc",
+ "cap": [
+  "thcs",
+  "thpt",
+  "khac"
+ ],
+ "nhan_xet": "Khung dựng theo Phụ lục IV Công văn 5512, dùng tạm khi bạn chưa tải mẫu riêng.",
+ "slots": [
+  {
+   "kind": "line",
+   "start": "b0",
+   "end": "b0",
+   "ten": "Tên trường",
+   "huong_dan": "",
+   "id": "s1"
+  },
+  {
+   "kind": "line",
+   "start": "b1",
+   "end": "b1",
+   "ten": "Tổ chuyên môn",
+   "huong_dan": "",
+   "id": "s2"
+  },
+  {
+   "kind": "line",
+   "start": "b2",
+   "end": "b2",
+   "ten": "Họ tên giáo viên",
+   "huong_dan": "",
+   "id": "s3"
+  },
+  {
+   "kind": "line",
+   "start": "b3",
+   "end": "b3",
+   "ten": "Tên bài dạy",
+   "huong_dan": "",
+   "id": "s4"
+  },
+  {
+   "kind": "line",
+   "start": "b4",
+   "end": "b4",
+   "ten": "Môn học và lớp",
+   "huong_dan": "",
+   "id": "s5"
+  },
+  {
+   "kind": "line",
+   "start": "b5",
+   "end": "b5",
+   "ten": "Số tiết",
+   "huong_dan": "",
+   "id": "s6"
+  },
+  {
+   "kind": "block",
+   "start": "b8",
+   "end": "b8",
+   "ten": "Mục tiêu, về kiến thức",
+   "huong_dan": "",
+   "id": "s7"
+  },
+  {
+   "kind": "block",
+   "start": "b10",
+   "end": "b10",
+   "ten": "Mục tiêu, về năng lực",
+   "huong_dan": "Năng lực chung và năng lực đặc thù của môn.",
+   "id": "s8"
+  },
+  {
+   "kind": "block",
+   "start": "b12",
+   "end": "b12",
+   "ten": "Mục tiêu, về phẩm chất",
+   "huong_dan": "",
+   "id": "s9"
+  },
+  {
+   "kind": "block",
+   "start": "b14",
+   "end": "b14",
+   "ten": "Thiết bị dạy học và học liệu",
+   "huong_dan": "Tách phần giáo viên và phần học sinh.",
+   "id": "s10"
+  },
+  {
+   "kind": "block",
+   "start": "b18",
+   "end": "b18",
+   "ten": "Hoạt động 1: Mở đầu, a) Mục tiêu",
+   "huong_dan": "",
+   "id": "s11"
+  },
+  {
+   "kind": "block",
+   "start": "b20",
+   "end": "b20",
+   "ten": "Hoạt động 1: Mở đầu, b) Nội dung",
+   "huong_dan": "",
+   "id": "s12"
+  },
+  {
+   "kind": "block",
+   "start": "b22",
+   "end": "b22",
+   "ten": "Hoạt động 1: Mở đầu, c) Sản phẩm",
+   "huong_dan": "Ghi rõ đáp án, câu trả lời dự kiến.",
+   "id": "s13"
+  },
+  {
+   "kind": "block",
+   "start": "b24",
+   "end": "b24",
+   "ten": "Hoạt động 1: Mở đầu, d) Tổ chức thực hiện",
+   "huong_dan": "Bốn bước: chuyển giao, thực hiện, báo cáo và thảo luận, kết luận và nhận định.",
+   "id": "s14"
+  },
+  {
+   "kind": "block",
+   "start": "b27",
+   "end": "b27",
+   "ten": "Hoạt động 2: Hình thành kiến thức mới, a) Mục tiêu",
+   "huong_dan": "",
+   "id": "s15"
+  },
+  {
+   "kind": "block",
+   "start": "b29",
+   "end": "b29",
+   "ten": "Hoạt động 2: Hình thành kiến thức mới, b) Nội dung",
+   "huong_dan": "Chia theo từng đơn vị kiến thức 2.1, 2.2…",
+   "id": "s16"
+  },
+  {
+   "kind": "block",
+   "start": "b31",
+   "end": "b31",
+   "ten": "Hoạt động 2: Hình thành kiến thức mới, c) Sản phẩm",
+   "huong_dan": "Ghi rõ đáp án, câu trả lời dự kiến. Chia theo từng đơn vị kiến thức 2.1, 2.2…",
+   "id": "s17"
+  },
+  {
+   "kind": "block",
+   "start": "b33",
+   "end": "b33",
+   "ten": "Hoạt động 2: Hình thành kiến thức mới, d) Tổ chức thực hiện",
+   "huong_dan": "Bốn bước: chuyển giao, thực hiện, báo cáo và thảo luận, kết luận và nhận định. Chia theo từng đơn vị kiến thức 2.1, 2.2…",
+   "id": "s18"
+  },
+  {
+   "kind": "block",
+   "start": "b36",
+   "end": "b36",
+   "ten": "Hoạt động 3: Luyện tập, a) Mục tiêu",
+   "huong_dan": "",
+   "id": "s19"
+  },
+  {
+   "kind": "block",
+   "start": "b38",
+   "end": "b38",
+   "ten": "Hoạt động 3: Luyện tập, b) Nội dung",
+   "huong_dan": "",
+   "id": "s20"
+  },
+  {
+   "kind": "block",
+   "start": "b40",
+   "end": "b40",
+   "ten": "Hoạt động 3: Luyện tập, c) Sản phẩm",
+   "huong_dan": "Ghi rõ đáp án, câu trả lời dự kiến.",
+   "id": "s21"
+  },
+  {
+   "kind": "block",
+   "start": "b42",
+   "end": "b42",
+   "ten": "Hoạt động 3: Luyện tập, d) Tổ chức thực hiện",
+   "huong_dan": "Bốn bước: chuyển giao, thực hiện, báo cáo và thảo luận, kết luận và nhận định.",
+   "id": "s22"
+  },
+  {
+   "kind": "block",
+   "start": "b45",
+   "end": "b45",
+   "ten": "Hoạt động 4: Vận dụng, a) Mục tiêu",
+   "huong_dan": "",
+   "id": "s23"
+  },
+  {
+   "kind": "block",
+   "start": "b47",
+   "end": "b47",
+   "ten": "Hoạt động 4: Vận dụng, b) Nội dung",
+   "huong_dan": "",
+   "id": "s24"
+  },
+  {
+   "kind": "block",
+   "start": "b49",
+   "end": "b49",
+   "ten": "Hoạt động 4: Vận dụng, c) Sản phẩm",
+   "huong_dan": "Ghi rõ đáp án, câu trả lời dự kiến.",
+   "id": "s25"
+  },
+  {
+   "kind": "block",
+   "start": "b51",
+   "end": "b51",
+   "ten": "Hoạt động 4: Vận dụng, d) Tổ chức thực hiện",
+   "huong_dan": "Bốn bước: chuyển giao, thực hiện, báo cáo và thảo luận, kết luận và nhận định.",
+   "id": "s26"
+  }
+ ]
+}

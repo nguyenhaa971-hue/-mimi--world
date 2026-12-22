@@ -1,0 +1,351 @@
+"""Năm nhân vật và việc thật của từng người. Mỗi hàm nhận dữ liệu bước trước và trả về dữ liệu có cấu trúc."""
+from __future__ import annotations
+
+import json
+
+from . import config, docx_engine
+
+AGENTS = {
+    "mimi": {"ten": "MIMI", "vai": "Tổng quản", "viec": "Đọc yêu cầu, hỏi lại khi thiếu thông tin, chọn mẫu, giao việc và bàn giao kết quả."},
+    "tho": {"ten": "Thỏ Mây", "vai": "Nghiên cứu và kiểm định", "viec": "Tìm bài học trong Thư viện, tra cứu web, chốt kiến thức trọng tâm và soát lại giáo án."},
+    "meo": {"ten": "Mèo Lavender", "vai": "Biên kịch tiết học", "viec": "Chia thời gian, nghĩ hoạt động, trò chơi và câu hỏi cho từng phần của tiết học."},
+    "cao": {"ten": "Cáo Cam", "vai": "Soạn thảo Word", "viec": "Đọc mẫu .docx của bạn, viết giáo án vào đúng từng mục và sửa theo nhận xét."},
+    "gau": {"ten": "Gấu Nâu", "vai": "Học liệu", "viec": "Làm phiếu học tập kèm đáp án thành một tệp Word riêng."},
+}
+
+S = {"type": "string"}
+I = {"type": "integer"}
+
+
+def arr(items):
+    return {"type": "array", "items": items}
+
+
+def obj(required=None, **props):
+    return {"type": "object", "properties": props, "required": required or list(props)}
+
+
+def enum(*values):
+    return {"type": "string", "enum": list(values)}
+
+
+def skill(name: str) -> str:
+    return (config.SKILLS_DIR / f"{name}.md").read_text(encoding="utf-8")
+
+
+def skill_for(spec: dict) -> str:
+    if spec["loai"] == "hoat_dong":
+        return skill("hoat_dong")
+    return skill("bai_hoc_tieu_hoc" if spec["cap"] == "tieu_hoc" else "bai_hoc_trung_hoc")
+
+
+def _system(agent: str, extra: str = "") -> str:
+    a = AGENTS[agent]
+    return f"{skill('chung')}\nBạn là {a['ten']}, phụ trách: {a['vai']}.\n{extra}"
+
+
+def _j(value) -> str:
+    return json.dumps(value, ensure_ascii=False, indent=1)
+
+
+def profile_text(profile: dict) -> str:
+    # Họ tên và trường không gửi cho AI; chương trình tự điền vào mẫu (xem workflow.PROFILE_SLOTS)
+    labels = {"mon": "Môn dạy chính", "lop": "Lớp thường dạy", "bo_sach": "Bộ sách đang dùng", "so_thich": "Yêu cầu riêng khi soạn"}
+    rows = [f"- {label}: {profile[k]}" for k, label in labels.items() if str(profile.get(k) or "").strip()]
+    return "\n".join(rows) or "(chưa khai báo)"
+
+
+def spec_text(spec: dict) -> str:
+    kind = "Hoạt động giáo dục" if spec["loai"] == "hoat_dong" else "Bài học"
+    rows = [f"{kind}: {spec['ten_bai']}", f"Môn: {spec['mon']}", f"Lớp: {spec['lop']}", f"Bộ sách: {spec['bo_sach']}", f"Thời lượng: {spec['so_tiet'] or 'chưa rõ số'} tiết, mỗi tiết {spec['phut_moi_tiet']} phút", f"Yêu cầu thêm: {spec['yeu_cau_them'] or 'không'}"]
+    return "\n".join(rows)
+
+
+def _plan(plan: str) -> str:
+    return f"PHÂN PHỐI CHƯƠNG TRÌNH CỦA GIÁO VIÊN\n<nguon ten=\"phân phối chương trình\">\n{plan}\n</nguon>" if plan else ""
+
+
+def _sources(texts: list[dict]) -> str:
+    if not texts:
+        return "KHÔNG CÓ TÀI LIỆU NGUỒN."
+    return "TÀI LIỆU NGUỒN:\n" + "\n".join(f"<nguon ten=\"{t['ten']}\">\n{t['chu'].replace('</nguon>', '')}\n</nguon>" for t in texts)
+
+
+# ---------- MIMI ----------
+
+INTAKE = obj(
+    ["loai", "ten_bai", "mon", "lop", "cap", "bo_sach", "so_tiet", "phut_moi_tiet", "yeu_cau_them", "cau_hoi"],
+    loai=enum("bai_hoc", "hoat_dong", "khac"), ten_bai=S, mon=S, lop=S, cap=enum("tieu_hoc", "thcs", "thpt", "khac"),
+    bo_sach=S, so_tiet=I, phut_moi_tiet=I, yeu_cau_them=S, cau_hoi=S,
+)
+
+
+def intake(gw, request: str, answers: list[dict], profile: dict) -> dict:
+    talk = "\n".join(f"MIMI hỏi: {a['hoi']}\nGiáo viên đáp: {a['dap']}" for a in answers)
+    prompt = f"""Đọc yêu cầu của giáo viên và điền phiếu giao việc.
+
+HỒ SƠ GIÁO VIÊN
+{profile_text(profile)}
+
+YÊU CẦU
+{request}
+{talk}
+
+Cách điền:
+- loai: "bai_hoc" nếu là bài trong SGK hoặc một tiết dạy; "hoat_dong" nếu là sinh hoạt lớp, trải nghiệm, ngoại khóa, câu lạc bộ, hội thi…; "khac" nếu không phải việc soạn giáo án hay kế hoạch hoạt động.
+- ten_bai: ghi đúng như giáo viên viết, giữ số bài nếu có (ví dụ "Bài 19: Tạo bảng"). Không đoán tên bài khi giáo viên chỉ nói số bài.
+- mon, lop, bo_sach: lấy từ yêu cầu, thiếu thì lấy từ hồ sơ. Hồ sơ cũng không có thì để chuỗi rỗng.
+- so_tiet: không nói thì 0. phut_moi_tiet: tiểu học 35, THCS và THPT 45, trừ khi giáo viên nói khác.
+- yeu_cau_them: mọi mong muốn khác của giáo viên, giữ đủ ý.
+- cau_hoi: chỉ hỏi khi thiếu điều không thể soạn nếu không biết, tức là không rõ lớp nào, hoặc bài học mà không rõ môn, hoặc không rõ bài hay hoạt động gì. Gộp thành một câu hỏi ngắn, thân thiện. Đủ thông tin thì để chuỗi rỗng."""
+    return gw.json("mimi", _system("mimi"), prompt, INTAKE)
+
+
+# ---------- Cáo Cam: đọc mẫu ----------
+
+MAP = obj(hoat_dong_con=arr(obj(start=S, end=S)), lop=S, slots=arr(obj(kind=enum("line", "block", "insert"), start=S, end=S, ten=S, huong_dan=S)), dung_cho=enum("bai_hoc", "hoat_dong", "ca_hai"), nhan_xet=S)
+
+
+def analyze_template(gw, blocks, own_name="") -> dict:
+    prompt = f"""Dưới đây là một tệp Word mà giáo viên dùng làm MẪU GIÁO ÁN, liệt kê theo từng dòng: mã | vị trí | kiểu chữ | nội dung.
+Mẫu có thể là khung trống, hoặc là một giáo án cũ đã viết đầy đủ. Hãy chỉ ra những chỗ phải viết mới khi soạn một bài khác, còn lại giữ nguyên.
+
+Ba loại chỗ cần viết (kind):
+- "line": một dòng có nhãn cố định kèm thông tin thay đổi theo bài, ví dụ "Môn học: ......", "TÊN BÀI DẠY: Bài 5…", "Thời gian thực hiện: 2 tiết". start và end là cùng một mã.
+- "block": một đoạn liên tiếp gồm lời hướng dẫn, dòng chấm, dòng trống để điền, hoặc nội dung cụ thể của bài cũ. Cả đoạn sẽ bị thay. start là dòng đầu, end là dòng cuối.
+- "insert": đề mục cần nội dung nhưng ngay sau nó không có dòng nào để thay. start và end là mã của đề mục; nội dung được chèn ngay sau.
+
+Quy tắc:
+- Giữ nguyên quốc hiệu, đề mục (I, II, 1, 2, a, b…), tên hoạt động chung, tiêu đề cột, phần ký tên. Không đưa chúng vào block.
+- Một block không được chứa đề mục. Gặp đề mục thì kết thúc block, sau đề mục mở block mới.
+- Trong bảng, mỗi ô là một block riêng; start và end phải cùng vị trí.
+- Nếu là giáo án cũ, đề mục mang nội dung riêng của bài cũ (ví dụ "Hoạt động 2.1: Tìm hiểu cây khế") là "line", hoặc gộp vào block cùng nội dung bên dưới. Không được sót lại kiến thức của bài cũ.
+- Dòng dạng "a. Mục tiêu: …" có nhãn và nội dung cùng dòng là "line".
+- Chuỗi [tên riêng] là tên người đã được che. Không đưa dòng có [tên riêng] vào slots.
+- Ô ghi ngày dạy, tiết, lớp, sĩ số, tiết PPCT của lần dạy cũ: mỗi ô một "line", huong_dan ghi "Chỉ điền nếu giáo viên cho biết, không thì trả về (trống)". Dòng ngày tháng ký: huong_dan ghi "Không biết ngày thì thay ngày, tháng bằng dấu chấm".
+- hoat_dong_con: nếu phần hình thành kiến thức có các hoạt động nhỏ cùng cấu trúc (2.1, 2.2… hoặc Hoạt động 1, 2 bên trong), liệt kê lần lượt từng hoạt động nhỏ: start là dòng tiêu đề của nó, end là dòng cuối cùng thuộc về nó, gồm cả bảng. Hoạt động nhỏ đầu tiên sẽ làm khuôn để nhân lên, nên nó phải có đủ slots cho mọi nội dung, kể cả dòng tiêu đề. Các hoạt động nhỏ liền sát nhau. Không có thì để mảng rỗng.
+- lop: khối lớp ghi trong mẫu, chỉ ghi số, không có thì để rỗng.
+- ten: tên mục dễ hiểu kèm mục cha, ví dụ "Hoạt động 1 Mở đầu, c) Sản phẩm". huong_dan: cần viết gì vào đó, gồm cả yêu cầu mà mẫu đã ghi.
+- dung_cho: mẫu này dành cho bài học, cho hoạt động giáo dục, hay cả hai.
+- nhan_xet: một câu mô tả mẫu.
+
+<nguon ten="mẫu">
+{docx_engine.outline(blocks, own_name=own_name)}
+</nguon>"""
+    return gw.json("cao", _system("cao"), prompt, MAP)
+
+
+# ---------- Thỏ Mây: nghiên cứu ----------
+
+TOC = obj(bai=arr(obj(so=I, ten=S, trang=I)), so_trang=arr(obj(trang_tep=I, so_in=I)))
+
+
+def read_toc(gw, images, labels: list[int]) -> dict:
+    prompt = f"""Đây là ảnh một số trang của một cuốn sách giáo khoa bản scan. Theo thứ tự, chúng là các trang tệp số: {', '.join(map(str, labels))}.
+- bai: chép mục lục, mỗi bài một dòng gồm số bài, tên bài và số trang in trong mục lục. Mục không có số bài thì so là 0. Bỏ tên chủ đề, lời nói đầu, phụ lục.
+- so_trang: với những ảnh nhìn thấy số trang in ở góc trang, ghi trang_tep (số trang tệp ở trên) và so_in (số in nhìn thấy). Không thấy thì bỏ qua.
+Không tìm thấy mục lục thì để bai rỗng."""
+    return gw.json("tho", _system("tho"), prompt, TOC, images)
+
+
+BRIEF = obj(
+    ten_bai_chinh_xac=S, khop_nguon=enum("co", "mot_phan", "khong"), yeu_cau_can_dat=arr(S),
+    kien_thuc=arr(obj(y=S, chi_tiet=S)), thuat_ngu=arr(S), cho_de_sai=arr(S), lien_he_thuc_te=arr(S), can_giao_vien_xac_nhan=arr(S),
+    bai_tap_sgk=arr(obj(de=S, dap_an=S, trang=S)), nang_luc_so=arr(S), so_tiet_ppct=I,
+)
+
+
+def web_question(spec: dict) -> str:
+    what = "hoạt động giáo dục" if spec["loai"] == "hoat_dong" else "bài học"
+    book = f", bộ sách {spec['bo_sach']}" if spec["bo_sach"] else ""
+    return f"Tìm nội dung {what} “{spec['ten_bai']}”, môn {spec['mon'] or 'hoạt động giáo dục'} lớp {spec['lop']}{book}, chương trình giáo dục phổ thông 2018 của Việt Nam. Tóm tắt chi tiết: yêu cầu cần đạt, các mục kiến thức chính, ví dụ và bài tập tiêu biểu. Nêu rõ nếu không tìm thấy đúng bài này."
+
+
+def research(gw, spec, texts, images, plan="") -> dict:
+    prompt = f"""Chuẩn bị hồ sơ kiến thức để đồng nghiệp soạn giáo án.
+
+{spec_text(spec)}
+
+{_sources(texts)}
+{'Kèm theo là ảnh các trang SGK hoặc tài liệu, theo đúng thứ tự trang. Đọc kỹ từng trang, gồm cả hình, ví dụ, câu hỏi và bài tập.' if images else ''}
+{_plan(plan)}
+
+Yêu cầu:
+- Ưu tiên tuyệt đối nội dung trong tài liệu nguồn. Phần nào phải dùng hiểu biết chung vì nguồn không có thì ghi vào can_giao_vien_xac_nhan.
+- khop_nguon: "co" nếu nguồn đúng là bài này; "mot_phan" nếu chỉ liên quan; "khong" nếu không có nguồn hoặc nguồn nói về bài khác.
+- ten_bai_chinh_xac: tên bài theo nguồn. Không có nguồn thì chép lại tên giáo viên đưa.
+- kien_thuc: từng đơn vị kiến thức theo thứ tự dạy, chi_tiet đủ để viết giáo án (định nghĩa, quy tắc, ví dụ, đáp án).
+- cho_de_sai: lỗi học sinh hay mắc.
+- bai_tap_sgk: câu hỏi, luyện tập, vận dụng, nhiệm vụ thực hành có trong nguồn, chép đủ đề và tự giải ra đáp án. trang là số trang in trên sách, không thấy thì để rỗng.
+- nang_luc_so: chép nguyên mã và nội dung năng lực số, năng lực AI trong phân phối chương trình (ví dụ "3.1.NC1a. …"). Không có thì để mảng rỗng, không tự nghĩ ra mã.
+- so_tiet_ppct: số tiết của bài theo phân phối chương trình, không có thì 0."""
+    return gw.json("tho", _system("tho"), prompt, BRIEF, images)
+
+
+# ---------- Mèo Lavender ----------
+
+SCRIPT = obj(
+    y_tuong=S,
+    hoat_dong=arr(obj(ten=S, loai=enum("mo_dau", "hinh_thanh", "luyen_tap", "van_dung", "khac"), phut=I, muc_tieu=S, hinh_thuc=S, cac_buoc=arr(S), cau_hoi=arr(obj(hoi=S, dap=S)), san_pham=S)),
+    do_dung=arr(S), phan_hoa=S,
+)
+
+
+def script(gw, spec, brief) -> dict:
+    total = spec["so_tiet"] * spec["phut_moi_tiet"]
+    prompt = f"""Dựng kịch bản cho tiết học. Đồng nghiệp sẽ viết giáo án từ kịch bản này.
+
+{spec_text(spec)}
+
+HỒ SƠ KIẾN THỨC
+{_j(brief)}
+
+{skill_for(spec)}
+
+Yêu cầu:
+- Tổng số phút của các hoạt động phải đúng bằng {total}.
+- Đúng một hoạt động "mo_dau", một "luyen_tap", một "van_dung"; phần kiến thức mới chia thành các hoạt động "hinh_thanh" theo từng mục của bài.
+- Mỗi đơn vị kiến thức là một hoạt động hình thành riêng nếu đủ thời gian.
+- cac_buoc: giáo viên làm gì, học sinh làm gì, theo thứ tự, có câu lệnh cụ thể.
+- cau_hoi: câu hỏi thật để dùng trên lớp, có đáp án.
+- Hình thức đa dạng nhưng làm được trong lớp học bình thường. Chỉ dùng máy chiếu, máy tính khi môn học hoặc yêu cầu cần tới.
+- phan_hoa: cách hỗ trợ học sinh còn yếu và giao thêm cho học sinh khá."""
+    return gw.json("meo", _system("meo"), prompt, SCRIPT)
+
+
+# ---------- Cáo Cam: viết ----------
+
+SLOTS = obj(muc=arr(obj(id=S, noi_dung=S)))
+
+WRITING_RULES = """Cách viết noi_dung:
+- "Bản cũ" là lời văn của chính giáo viên trong một bài khác. Bắt chước thể thức: cách đánh số, kí hiệu đầu dòng, chữ viết tắt (GV, HS), cách gọi các bước, độ dài câu, cách đặt câu hỏi, cách ghi mã năng lực số trong ngoặc, cách chia nội dung giữa các cột. Tuyệt đối không giữ lại kiến thức của bài cũ.
+- Tiêu đề nhỏ nào in đậm trong bản cũ (ví dụ "Bước 1: Chuyển giao nhiệm vụ") thì viết **in đậm** và để riêng một dòng.
+- Mã năng lực số chỉ lấy từ nang_luc_so trong hồ sơ kiến thức. Không có thì mô tả năng lực, không ghi mã.
+- Mục có hướng dẫn trả về (trống): không có thông tin thì noi_dung là đúng chữ (trống).
+- Mục "một dòng": trả về cả dòng hoàn chỉnh, giữ nguyên nhãn và dấu câu của mẫu, chỉ thay phần chỗ trống hoặc phần thông tin của bài cũ. Thông tin chưa biết thì giữ nguyên dấu chấm.
+- Mục "đoạn nội dung": không lặp lại đề mục có sẵn trong mẫu. Mỗi ý một dòng, gạch đầu dòng bằng "- ". Tiêu đề nhỏ viết **in đậm**.
+- Cần bảng thì dùng bảng Markdown (| cột | cột |), xuống dòng trong ô bằng <br>. Mã lệnh đặt giữa ba dấu `.
+- Viết đủ ý, đủ câu hỏi và đáp án. Không viết "như trên", "tương tự", "v.v." thay cho nội dung."""
+
+
+def write(gw, spec, brief, script_, profile, template_text, wanted: list[str], worksheet: bool, problem="") -> dict:
+    prompt = f"""Viết giáo án vào mẫu của giáo viên.
+
+{spec_text(spec)}
+
+HỒ SƠ GIÁO VIÊN
+{profile_text(profile)}
+
+HỒ SƠ KIẾN THỨC (Thỏ Mây)
+{_j(brief)}
+
+KỊCH BẢN TIẾT HỌC (Mèo Lavender)
+{_j(script_)}
+
+{skill_for(spec)}
+
+MẪU GIÁO ÁN. Dòng [giữ nguyên] đã có sẵn trong mẫu. Chỗ cần viết nằm trong << >>.
+{template_text}
+
+{WRITING_RULES}
+{'- Bài này có phiếu học tập đi kèm do Gấu Nâu làm, có thể nhắc tới bằng tên "Phiếu học tập".' if worksheet else '- Không nhắc tới phiếu học tập đi kèm vì bài này không có.'}
+- Ghi số phút của từng hoạt động nếu mẫu có chỗ cho việc đó hoặc ngay đầu phần tổ chức thực hiện.
+- Khi mẫu và khung chuẩn khác nhau thì theo mẫu.
+
+Trả về đủ các mục sau, mỗi mục đúng một lần: {', '.join(wanted)}.
+{problem}"""
+    return _slots(gw.json("cao", _system("cao"), prompt, SLOTS), wanted)
+
+
+def revise(gw, spec, brief, template_text, current: dict, notes: str) -> dict:
+    prompt = f"""Sửa giáo án theo nhận xét.
+
+{spec_text(spec)}
+
+HỒ SƠ KIẾN THỨC
+{_j(brief)}
+
+CẤU TRÚC MẪU
+{template_text}
+
+NỘI DUNG HIỆN TẠI
+{_j(current)}
+
+NHẬN XÉT CẦN XỬ LÝ
+{notes}
+
+{WRITING_RULES}
+
+Chỉ trả về những mục phải thay đổi, mỗi mục viết lại trọn vẹn. Phần nhận xét không nhắc tới thì không đổi, nhưng phải sửa mọi mục liên quan để giáo án vẫn thống nhất."""
+    return _slots(gw.json("cao", _system("cao"), prompt, SLOTS), list(current))
+
+
+def _slots(answer, allowed) -> dict:
+    ok = set(allowed)
+    return {m["id"].strip("<> "): m["noi_dung"] for m in answer["muc"] if m["id"].strip("<> ") in ok and m["noi_dung"].strip()}
+
+
+# ---------- Gấu Nâu ----------
+
+WORKSHEET = obj(
+    tieu_de=S, loi_dan=S,
+    phan=arr(obj(["tieu_de", "loai", "cau"], tieu_de=S, loai=enum("trac_nghiem", "dien_khuyet", "tu_luan", "bang"),
+                 cau=arr(obj(["noi_dung", "dap_an"], noi_dung=S, lua_chon=arr(S), dap_an=S, so_dong=I)),
+                 cot=arr(S), hang=arr(arr(S)))),
+)
+
+
+def worksheet(gw, spec, brief, script_, slots, notes="") -> dict:
+    prompt = f"""Làm phiếu học tập phát cho học sinh, dùng trong tiết học này.
+
+{spec_text(spec)}
+
+HỒ SƠ KIẾN THỨC
+{_j(brief)}
+
+KỊCH BẢN TIẾT HỌC
+{_j(script_)}
+
+NỘI DUNG GIÁO ÁN
+{_j(slots)}
+{f'NHẬN XÉT CẦN SỬA: {notes}' if notes else ''}
+
+Yêu cầu:
+- 2 đến 4 phần, in vừa 1 đến 2 trang A4, đi từ dễ đến khó, đúng với các hoạt động trong giáo án.
+- trac_nghiem: mỗi câu 4 lựa chọn trong lua_chon, không tự ghi A, B, C, D; dap_an ghi chữ cái đúng kèm lý do ngắn.
+- dien_khuyet: chỗ trống viết là "......". tu_luan: so_dong là số dòng kẻ cho học sinh viết.
+- bang: cot là tiêu đề cột, hang là các hàng, ô học sinh phải điền để chuỗi rỗng; cau chứa đúng một mục, noi_dung là câu lệnh, dap_an là đáp án của bảng.
+- Đáp án phải đúng, tự giải lại từng câu trước khi ghi."""
+    return gw.json("gau", _system("gau"), prompt, WORKSHEET)
+
+
+# ---------- Thỏ Mây: kiểm định ----------
+
+REVIEW = obj(nhan_xet_chung=S, van_de=arr(obj(muc_do=enum("nghiem_trong", "nen_sua"), o_dau=S, van_de=S, cach_sua=S)))
+
+
+def review(gw, spec, brief, template_text, slots, worksheet_, facts: list[str]) -> dict:
+    prompt = f"""Soát giáo án trước khi gửi giáo viên duyệt. Người viết là đồng nghiệp khác, hãy đọc với con mắt khắt khe.
+
+{spec_text(spec)}
+
+HỒ SƠ KIẾN THỨC
+{_j(brief)}
+
+CẤU TRÚC MẪU
+{template_text}
+
+GIÁO ÁN
+{_j(slots)}
+
+PHIẾU HỌC TẬP
+{_j(worksheet_) if worksheet_ else 'không có'}
+
+MÁY ĐÃ KIỂM TRA
+{chr(10).join('- ' + f for f in facts) or '- Không phát hiện gì.'}
+
+Kiểm tra: kiến thức đúng hay sai; đáp án có đúng không (tự giải lại); mục tiêu có hoạt động tương ứng không; tổng thời gian; đúng yêu cầu của giáo viên không; có sót nội dung của bài khác không; có nêu số trang hay chi tiết SGK mà hồ sơ không có không.
+- muc_do "nghiem_trong": sai kiến thức, sai đáp án, lạc bài, thiếu phần bắt buộc, sai yêu cầu. Còn lại là "nen_sua".
+- o_dau: ghi mã mục (ví dụ s12) nếu lỗi nằm trong giáo án, hoặc "Phiếu học tập".
+- Không có lỗi thì van_de để mảng rỗng. Không bịa lỗi cho có."""
+    return gw.json("tho", _system("tho"), prompt, REVIEW)

@@ -1,0 +1,505 @@
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from urllib.parse import quote
+
+from fastapi import Depends, FastAPI, File as FormFile, Form, HTTPException, Request, Response, UploadFile
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import func
+
+from . import agents, ai, config, docx_engine, security, sources, workflow
+from .db import File, Job, JobStep, Session, Setting, UsageLog, User, init_db, now
+
+COOKIE = "mimi_session"
+throttle = security.Throttle()
+
+
+@asynccontextmanager
+async def lifespan(_):
+    config.secret_key()
+    init_db()
+    workflow.recover()
+    yield
+
+
+app = FastAPI(title="MIMI WORLD", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+
+@app.middleware("http")
+async def headers(request: Request, call_next):
+    res = await call_next(request)
+    res.headers["X-Content-Type-Options"] = "nosniff"
+    res.headers["X-Frame-Options"] = "DENY"
+    res.headers["Referrer-Policy"] = "no-referrer"
+    res.headers["Content-Security-Policy"] = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data: blob:; connect-src 'self' blob: data:; worker-src 'self' blob:; frame-ancestors 'none'"
+    if request.url.path.startswith("/api/"):
+        res.headers["Cache-Control"] = "no-store"
+    return res
+
+
+@app.exception_handler(ai.AIError)
+async def ai_error(_, exc):
+    return JSONResponse({"detail": str(exc)}, status_code=400)
+
+
+@app.exception_handler(docx_engine.TemplateError)
+@app.exception_handler(sources.SourceError)
+async def file_error(_, exc):
+    return JSONResponse({"detail": str(exc)}, status_code=400)
+
+
+def user_id(request: Request) -> str:
+    uid = security.session_user_id(request.cookies.get(COOKIE))
+    if not uid:
+        raise HTTPException(401, "Bạn cần đăng nhập.")
+    return uid
+
+
+def _iso(t):
+    return t.isoformat() + "Z" if t else None
+
+
+# ---------- tài khoản ----------
+
+class Credentials(BaseModel):
+    username: str = Field(min_length=2, max_length=80)
+    password: str = Field(min_length=8, max_length=200)
+    setup_code: str = ""
+
+
+def _login(res: Response, uid: str):
+    res.set_cookie(COOKIE, security.create_session(uid), max_age=security.SESSION_DAYS * 86400, httponly=True, samesite="lax", secure=config.HTTPS_ONLY, path="/")
+
+
+@app.get("/api/health")
+def health():
+    return {"ok": True}
+
+
+@app.get("/api/session")
+def session(request: Request):
+    uid = security.session_user_id(request.cookies.get(COOKIE))
+    with Session() as db:
+        user = db.get(User, uid) if uid else None
+        return {"user": user.username if user else None, "needs_setup": db.query(User).count() == 0, "needs_code": bool(config.SETUP_CODE)}
+
+
+@app.post("/api/setup")
+def setup(body: Credentials, request: Request, res: Response):
+    who = f"setup:{request.client.host if request.client else ''}"
+    if throttle.blocked(who):
+        raise HTTPException(429, "Sai quá nhiều lần. Thử lại sau 10 phút.")
+    if config.SETUP_CODE and body.setup_code.strip() != config.SETUP_CODE:
+        throttle.fail(who)
+        raise HTTPException(403, "Mã khởi tạo không đúng. Mã này là MIMI_SETUP_CODE bạn đặt trên máy chủ.")
+    with Session.begin() as db:
+        if db.query(User).count():
+            raise HTTPException(409, "Web này đã có tài khoản. Hãy đăng nhập.")
+        user = User(username=body.username.strip(), password_hash=security.hash_password(body.password))
+        db.add(user)
+        db.flush()
+        db.add(Setting(user_id=user.id, profile={}, ai={}, encrypted_keys={}))
+        uid = user.id
+    _login(res, uid)
+    return {"ok": True}
+
+
+@app.post("/api/login")
+def login(body: Credentials, request: Request, res: Response):
+    who = request.client.host if request.client else ""
+    if throttle.blocked(who):
+        raise HTTPException(429, "Sai mật khẩu quá nhiều lần. Thử lại sau 10 phút.")
+    with Session() as db:
+        user = db.query(User).filter_by(username=body.username.strip()).first()
+    if not user or not security.check_password(body.password, user.password_hash):
+        throttle.fail(who)
+        raise HTTPException(401, "Tên đăng nhập hoặc mật khẩu không đúng.")
+    throttle.reset(who)
+    _login(res, user.id)
+    return {"ok": True}
+
+
+@app.post("/api/logout")
+def logout(request: Request, res: Response):
+    security.end_session(request.cookies.get(COOKIE))
+    res.delete_cookie(COOKIE, path="/")
+    return {"ok": True}
+
+
+class PasswordChange(BaseModel):
+    old: str
+    new: str = Field(min_length=8, max_length=200)
+
+
+@app.post("/api/password")
+def change_password(body: PasswordChange, uid: str = Depends(user_id)):
+    if throttle.blocked(uid):
+        raise HTTPException(429, "Sai mật khẩu quá nhiều lần. Thử lại sau 10 phút.")
+    with Session.begin() as db:
+        user = db.get(User, uid)
+        if not security.check_password(body.old, user.password_hash):
+            throttle.fail(uid)
+            raise HTTPException(400, "Mật khẩu hiện tại không đúng.")
+        user.password_hash = security.hash_password(body.new)
+    return {"ok": True}
+
+
+# ---------- cài đặt ----------
+
+PROFILE_KEYS = ("ho_ten", "truong", "to", "mon", "lop", "bo_sach", "so_thich")
+
+
+class SettingsIn(BaseModel):
+    profile: dict | None = None
+    provider: str | None = None
+    model: str | None = None
+    daily_limit: int | None = Field(None, ge=1, le=2000)
+    web_search: bool | None = None
+    ollama_url: str | None = None
+    keys: dict[str, str] | None = None  # chuỗi rỗng = xóa key
+
+
+def _settings(uid):
+    conf, keys = ai.load_settings(uid)
+    with Session() as db:
+        profile = db.get(Setting, uid).profile
+    return {"profile": profile, "ai": conf, "has_key": {p: bool(keys.get(p)) for p in ("gemini", "openrouter")}, "ready": ai.is_ready(uid), "used_today": ai.used_today(uid), "gemini_auto": ai.GEMINI_CHAIN}
+
+
+@app.get("/api/settings")
+def get_settings(uid: str = Depends(user_id)):
+    return _settings(uid)
+
+
+@app.put("/api/settings")
+def put_settings(body: SettingsIn, uid: str = Depends(user_id)):
+    if body.provider and body.provider not in ("gemini", "openrouter", "ollama"):
+        raise HTTPException(400, "Không hỗ trợ dịch vụ AI này.")
+    if body.ollama_url and not body.ollama_url.startswith(("http://", "https://")):
+        raise HTTPException(400, "Địa chỉ Ollama phải bắt đầu bằng http:// hoặc https://")
+    with Session.begin() as db:
+        row = db.get(Setting, uid)
+        if body.profile is not None:
+            row.profile = {**row.profile, **{k: str(v)[:2000].strip() for k, v in body.profile.items() if k in PROFILE_KEYS}}
+        changes = body.model_dump(include={"provider", "model", "daily_limit", "web_search", "ollama_url"}, exclude_none=True)
+        if "provider" in changes and changes["provider"] != row.ai.get("provider", "gemini"):
+            changes.setdefault("model", "")
+        row.ai = {**row.ai, **changes}
+        if body.keys:
+            stored = dict(row.encrypted_keys)
+            for name, value in body.keys.items():
+                if name not in ("gemini", "openrouter"):
+                    continue
+                if value.strip():
+                    stored[name] = security.encrypt(value.strip())
+                else:
+                    stored.pop(name, None)
+            row.encrypted_keys = stored
+    return _settings(uid)
+
+
+class TestIn(BaseModel):
+    provider: str
+    key: str = ""
+    ollama_url: str = ""
+
+
+@app.post("/api/settings/models")
+def test_connection(body: TestIn, uid: str = Depends(user_id)):
+    conf, keys = ai.load_settings(uid)
+    if body.provider not in ("gemini", "openrouter", "ollama"):
+        raise HTTPException(400, "Không hỗ trợ dịch vụ AI này.")
+    key = body.key.strip() or keys.get(body.provider, "")
+    if body.provider != "ollama" and not key:
+        raise HTTPException(400, "Dán API key trước đã.")
+    return {"models": ai.list_models(body.provider, key, body.ollama_url or conf["ollama_url"])}
+
+
+# ---------- thư viện ----------
+
+def _file(f: File):
+    meta = dict(f.meta or {})
+    return {"id": f.id, "kind": f.kind, "name": f.name, "size": f.size, "mime": f.mime, "meta": meta, "job_id": f.job_id, "version": f.version, "created_at": _iso(f.created_at)}
+
+
+def _own_file(db, uid, file_id) -> File:
+    f = db.query(File).filter_by(id=file_id, user_id=uid).first()
+    if not f:
+        raise HTTPException(404, "Không tìm thấy tệp này.")
+    return f
+
+
+@app.get("/api/files")
+def list_files(uid: str = Depends(user_id)):
+    with Session() as db:
+        files = [_file(f) for f in db.query(File).filter_by(user_id=uid).order_by(File.created_at.desc())]
+    builtin = [{"id": f"builtin:{k}", "name": t["ten"], "meta": {"map": t}} for k, t in workflow.builtin_templates().items()]
+    return {"files": files, "builtin": builtin}
+
+
+@app.post("/api/files")
+async def upload(kind: str = Form(...), mon: str = Form(""), lop: str = Form(""), file: UploadFile = FormFile(...), uid: str = Depends(user_id)):
+    if kind not in ("template", "source"):
+        raise HTTPException(400, "Loại tệp không hợp lệ.")
+    limit = config.MAX_UPLOAD_MB * 1024 * 1024
+    content = await file.read(limit + 1)
+    if len(content) > limit:
+        raise HTTPException(413, f"Tệp lớn hơn {config.MAX_UPLOAD_MB} MB. Hãy tách phần cần dùng rồi tải lên.")
+    if not content:
+        raise HTTPException(400, "Tệp này trống.")
+    return await run_in_threadpool(_store, uid, kind, (file.filename or "tep").replace("\\", "/").split("/")[-1][-200:], content, mon.strip()[:80], lop.strip()[:40])
+
+
+def _store(uid, kind, name, content, mon, lop):
+    if kind == "template":
+        if not name.lower().endswith(".docx"):
+            raise docx_engine.TemplateError("Mẫu giáo án phải là tệp .docx. Nếu là .doc, mở bằng Word rồi lưu lại thành .docx.")
+        blocks = docx_engine.list_blocks(docx_engine.open_docx(content))
+        if not any(b.text.strip() for b in blocks):
+            raise docx_engine.TemplateError("Tệp Word này không có chữ nào để làm mẫu.")
+        if len(blocks) > 1200:
+            raise docx_engine.TemplateError("Mẫu này quá dài. Hãy để lại một giáo án duy nhất trong tệp.")
+        mime, pages, meta = workflow.DOCX, None, {}
+    else:
+        mime, pages = sources.extract_pages(name, content)
+        meta = {"mon": mon, "lop": lop, "so_trang": len(pages)}
+        if mime == "application/pdf":
+            meta["scan"] = sources.is_scan(pages)
+    with Session.begin() as db:
+        f = File(user_id=uid, kind=kind, name=name, mime=mime, size=len(content), content=content, pages=pages, meta=meta)
+        db.add(f)
+        db.flush()
+        return _file(f)
+
+
+class FilePatch(BaseModel):
+    name: str | None = Field(None, min_length=1, max_length=200)
+    mon: str | None = Field(None, max_length=80)
+    lop: str | None = Field(None, max_length=40)
+
+
+@app.patch("/api/files/{file_id}")
+def patch_file(file_id: str, body: FilePatch, uid: str = Depends(user_id)):
+    with Session.begin() as db:
+        f = _own_file(db, uid, file_id)
+        if body.name:
+            ext = f.name[f.name.rfind("."):]
+            f.name = body.name.strip() if body.name.strip().lower().endswith(ext.lower()) else body.name.strip() + ext
+        f.meta = {**(f.meta or {}), **body.model_dump(include={"mon", "lop"}, exclude_none=True)}
+        return _file(f)
+
+
+@app.delete("/api/files/{file_id}")
+def delete_file(file_id: str, uid: str = Depends(user_id)):
+    with Session.begin() as db:
+        f = _own_file(db, uid, file_id)
+        for job in db.query(Job).filter(Job.user_id == uid, Job.status.in_(workflow.OPEN)):
+            used = [(job.data.get("template") or {}).get("file_id"), job.options.get("template_id")] + [s["id"] for s in job.options.get("sources") or []]
+            if file_id in used:
+                raise HTTPException(409, f"Tệp đang được dùng trong việc “{job.title}”. Duyệt hoặc hủy việc đó trước.")
+        db.delete(f)
+    return {"ok": True}
+
+
+@app.get("/api/files/{file_id}/content")
+def download(file_id: str, uid: str = Depends(user_id)):
+    if file_id.startswith("builtin:"):
+        name, mime, content = workflow.builtin_templates().get(file_id[8:], {}).get("ten", "mau") + ".docx", workflow.DOCX, workflow.template_bytes(uid, file_id)
+    else:
+        with Session() as db:
+            f = _own_file(db, uid, file_id)
+            name, mime, content = f.name, f.mime, f.content
+    return Response(content, media_type=mime, headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"})
+
+
+@app.post("/api/files/{file_id}/analyze")
+def analyze(file_id: str, uid: str = Depends(user_id)):
+    with Session() as db:
+        if _own_file(db, uid, file_id).kind != "template":
+            raise HTTPException(400, "Chỉ phân tích được tệp mẫu.")
+    workflow.analyze_template(ai.Gateway(uid), file_id)
+    with Session() as db:
+        return _file(_own_file(db, uid, file_id))
+
+
+# ---------- công việc ----------
+
+class SourcePick(BaseModel):
+    id: str
+    pages: str = ""
+
+
+class JobIn(BaseModel):
+    request: str = Field(min_length=3, max_length=4000)
+    template_id: str = ""
+    sources: list[SourcePick] = Field(default_factory=list, max_length=5)
+    worksheet: bool = True
+
+
+class TextIn(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+
+
+def _job(job: Job, full=False, steps=()):
+    out = {"id": job.id, "title": job.title, "status": job.status, "question": job.question, "error": job.error, "created_at": _iso(job.created_at), "finished_at": _iso(job.finished_at)}
+    if steps:
+        out["agent"] = steps[-1].agent if steps[-1].status == "running" else None
+    if full:
+        d = job.data
+        out |= {
+            "request": job.request, "options": job.options, "answers": d.get("answers", []), "spec": d.get("spec"), "sources": d.get("sources"),
+            "confirm": (d.get("brief") or {}).get("can_giao_vien_xac_nhan", []), "review": d.get("review"), "version": d.get("version"),
+            "template": {k: d["template"][k] for k in ("file_id", "ten", "tam")} if d.get("template") else None, "revisions": d.get("revisions", []),
+            "steps": [{"id": s.id, "key": s.key, "agent": s.agent, "status": s.status, "summary": s.summary, "started_at": _iso(s.started_at), "finished_at": _iso(s.finished_at)} for s in steps],
+        }
+    return out
+
+
+def _own_job(db, uid, job_id) -> Job:
+    job = db.query(Job).filter_by(id=job_id, user_id=uid).with_for_update().first()
+    if not job:
+        raise HTTPException(404, "Không tìm thấy công việc này.")
+    return job
+
+
+def _steps(db, job_id):
+    return db.query(JobStep).filter_by(job_id=job_id).order_by(JobStep.id).all()
+
+
+@app.get("/api/jobs")
+def list_jobs(uid: str = Depends(user_id)):
+    with Session() as db:
+        jobs = db.query(Job).filter_by(user_id=uid).order_by(Job.created_at.desc()).limit(200).all()
+        return [_job(j, steps=_steps(db, j.id) if j.status in workflow.ACTIVE else ()) for j in jobs]
+
+
+@app.post("/api/jobs")
+def create_job(body: JobIn, uid: str = Depends(user_id)):
+    if not ai.is_ready(uid):
+        raise HTTPException(400, "Chưa kết nối AI. Vào Cài đặt để dán API key miễn phí trước khi giao việc.")
+    with Session.begin() as db:
+        if body.template_id and not body.template_id.startswith("builtin:") and _own_file(db, uid, body.template_id).kind != "template":
+            raise HTTPException(400, "Tệp được chọn không phải mẫu.")
+        if body.template_id.startswith("builtin:") and body.template_id[8:] not in workflow.builtin_templates():
+            raise HTTPException(400, "Không có mẫu tạm này.")
+        for s in body.sources:
+            f = _own_file(db, uid, s.id)
+            if s.pages.strip() and f.mime == "application/pdf":
+                sources.parse_range(s.pages, len(f.pages or []))
+        text = body.request.strip()
+        job = Job(user_id=uid, title=text.split("\n")[0][:120], request=text, status="PLANNING", options=body.model_dump(exclude={"request"}), data={})
+        db.add(job)
+        db.flush()
+        out = _job(job)
+    workflow.submit(out["id"])
+    return out
+
+
+@app.get("/api/jobs/{job_id}")
+def get_job(job_id: str, uid: str = Depends(user_id)):
+    with Session() as db:
+        job = _own_job(db, uid, job_id)
+        out = _job(job, True, _steps(db, job_id))
+        out["files"] = [_file(f) for f in db.query(File).filter_by(job_id=job_id, user_id=uid, kind="output").order_by(File.version.desc(), File.name)]
+        out["ai_calls"] = db.query(UsageLog).filter_by(job_id=job_id).count()
+        return out
+
+
+def _move(uid, job_id, allowed, status, change=lambda job: None):
+    with Session.begin() as db:
+        job = _own_job(db, uid, job_id)
+        if job.status not in allowed:
+            raise HTTPException(409, "Công việc đã chuyển sang trạng thái khác. Tải lại trang để xem.")
+        change(job)
+        job.status, job.error = status, None
+
+
+@app.post("/api/jobs/{job_id}/reply")
+def reply(job_id: str, body: TextIn, uid: str = Depends(user_id)):
+    def change(job):
+        job.data = {**job.data, "answers": job.data.get("answers", []) + [{"hoi": job.question, "dap": body.text.strip()}]}
+        job.question = None
+    _move(uid, job_id, ("WAITING_INFO",), "PLANNING", change)
+    workflow.submit(job_id)
+    return {"ok": True}
+
+
+@app.post("/api/jobs/{job_id}/approve")
+def approve(job_id: str, uid: str = Depends(user_id)):
+    def change(job):
+        job.finished_at = now()
+    _move(uid, job_id, ("WAITING_APPROVAL",), "COMPLETED", change)
+    return {"ok": True}
+
+
+@app.post("/api/jobs/{job_id}/revise")
+def revise(job_id: str, body: TextIn, uid: str = Depends(user_id)):
+    def change(job):
+        text = body.text.strip()
+        job.data = {**job.data, "revision": text, "revisions": job.data.get("revisions", []) + [text]}
+        job.finished_at = None
+    _move(uid, job_id, ("WAITING_APPROVAL", "COMPLETED"), "REVISING", change)
+    workflow.submit(job_id)
+    return {"ok": True}
+
+
+@app.post("/api/jobs/{job_id}/resume")
+def resume(job_id: str, uid: str = Depends(user_id)):
+    _move(uid, job_id, ("PAUSED", "FAILED"), "RUNNING")
+    workflow.submit(job_id)
+    return {"ok": True}
+
+
+@app.post("/api/jobs/{job_id}/cancel")
+def cancel(job_id: str, uid: str = Depends(user_id)):
+    with Session.begin() as db:
+        job = _own_job(db, uid, job_id)
+        if job.status in workflow.ACTIVE:
+            job.cancel_requested = True  # bước đang chạy sẽ dừng ở điểm kiểm tra gần nhất
+        elif job.status in workflow.OPEN:
+            job.status, job.finished_at = "CANCELLED", now()
+        else:
+            raise HTTPException(409, "Công việc này đã kết thúc.")
+    return {"ok": True}
+
+
+@app.delete("/api/jobs/{job_id}")
+def delete_job(job_id: str, uid: str = Depends(user_id)):
+    with Session.begin() as db:
+        job = _own_job(db, uid, job_id)
+        if job.status in workflow.ACTIVE:
+            raise HTTPException(409, "Việc đang chạy. Hủy trước rồi hãy xóa.")
+        db.query(File).filter_by(job_id=job_id, user_id=uid).delete()
+        db.query(JobStep).filter_by(job_id=job_id).delete()
+        db.delete(job)
+    return {"ok": True}
+
+
+@app.get("/api/team")
+def team(uid: str = Depends(user_id)):
+    with Session() as db:
+        done = dict(db.query(JobStep.agent, func.count()).join(Job, Job.id == JobStep.job_id).filter(Job.user_id == uid, JobStep.status == "done").group_by(JobStep.agent).all())
+        calls = dict(db.query(UsageLog.agent, func.count()).filter(UsageLog.user_id == uid).group_by(UsageLog.agent).all())
+        recent = {}
+        for step, title in db.query(JobStep, Job.title).join(Job, Job.id == JobStep.job_id).filter(Job.user_id == uid).order_by(JobStep.id.desc()).limit(80):
+            recent.setdefault(step.agent, [])
+            if len(recent[step.agent]) < 3:
+                recent[step.agent].append({"job_id": step.job_id, "title": title, "status": step.status, "summary": step.summary})
+    return [{"id": k, **v, "buoc_xong": done.get(k, 0), "luot_ai": calls.get(k, 0), "gan_day": recent.get(k, [])} for k, v in agents.AGENTS.items()]
+
+
+# ---------- giao diện ----------
+
+@app.get("/{path:path}")
+def spa(path: str):
+    if path.startswith("api/"):
+        raise HTTPException(404, "Không có đường dẫn này.")
+    target = (config.STATIC_DIR / path).resolve()
+    if path and target.is_file() and target.is_relative_to(config.STATIC_DIR.resolve()):
+        return FileResponse(target, headers={"Cache-Control": "public, max-age=31536000, immutable"} if path.startswith("assets/") else None)
+    index = config.STATIC_DIR / "index.html"
+    if not index.is_file():
+        raise HTTPException(503, "Chưa có giao diện. Chạy `npm run build` trong thư mục web.")
+    return FileResponse(index, headers={"Cache-Control": "no-cache"})
