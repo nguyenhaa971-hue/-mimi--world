@@ -66,7 +66,9 @@ export function JobView({ id, onChange }: { id: string; onChange: () => void }) 
                 {job.review.may_kiem.map((m) => <li className="warn" key={m}>{m}</li>)}
                 {serious.map((v, i) => <li className="bad" key={i}><b>{v.o_dau}:</b> {v.van_de}<small>Gợi ý: {v.cach_sua}</small></li>)}
                 {job.confirm.map((c) => <li className="warn" key={c}>Cần bạn xác nhận: {c}</li>)}
-                {serious.length === 0 && <li className="ok">Thỏ Mây không còn thấy lỗi nặng về kiến thức hay đáp án. AI vẫn có thể sót, bạn đọc lại một lượt nhé.</li>}
+                {(job.review.da_sua?.length ?? 0) > 0 && <li className="warn">Thỏ Mây tìm ra và đã sửa {job.review.da_sua!.length} lỗi nặng. Bạn xem lại những chỗ này:{job.review.da_sua!.map((t) => <small key={t}>{t}</small>)}</li>}
+                {job.review.chua_soat && <li className="warn">Bản này vừa sửa theo ý bạn, Thỏ Mây chưa soát lại.</li>}
+                {serious.length === 0 && !job.review.da_sua?.length && !job.review.chua_soat && <li className="ok">Thỏ Mây không còn thấy lỗi nặng về kiến thức hay đáp án. AI vẫn có thể sót, bạn đọc lại một lượt nhé.</li>}
               </ul>
               {minor.length > 0 && <details><summary>{minor.length} góp ý nhỏ của Thỏ Mây</summary><ul>{minor.map((v, i) => <li key={i}><b>{v.o_dau}:</b> {v.van_de} {v.cach_sua}</li>)}</ul></details>}
             </div>
@@ -93,7 +95,7 @@ export function JobView({ id, onChange }: { id: string; onChange: () => void }) 
           <ol>
             {job.steps.map((s) => <li key={s.id} className={`log-${s.status}`}><Face id={s.agent} small /><div><Who id={s.agent} /><p>{s.summary}</p></div></li>)}
           </ol>
-          <p className="muted">Đã dùng {job.ai_calls} lượt AI.</p>
+          <p className="muted">Đã dùng {job.ai_calls} lượt AI, khoảng {job.ai_tokens.toLocaleString("vi-VN")} token.{job.ai_failed > 0 && ` ${job.ai_failed} lần gọi hỏng do máy chủ AI bận, không tính vào giới hạn của bạn.`}</p>
           {!["COMPLETED", "CANCELLED"].includes(job.status) && <ConfirmButton label="Hủy việc" ask="Dừng việc này?" disabled={act.busy} onYes={() => send("cancel")} />}
           {!isActive(job.status) && <ConfirmButton label="Xóa việc" ask="Xóa cả tệp đã tạo?" disabled={act.busy} onYes={() => act.run(async () => { await api(`/jobs/${id}`, { method: "DELETE" }); onChange(); go("/viec"); })} />}
         </section>

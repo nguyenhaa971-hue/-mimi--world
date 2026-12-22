@@ -76,6 +76,58 @@ def render_pages(content: bytes, pages: list[int], size=1500) -> list[tuple[str,
     return images
 
 
+def _ink_row(px, x0, x1, y):
+    """Có nét chữ hay đường kẻ không. Xét từng kênh màu nên khung cam, kẻ xanh cũng tính; nền nhạt và hình chìm thì không."""
+    return x1 > x0 and min(px.samples_mv[y * px.stride + x0 * 3: y * px.stride + x1 * 3]) < 150
+
+
+def _ink_col(px, y0, y1, x):
+    return y1 > y0 and any(min(px.samples_mv[y0 * px.stride + x * 3 + c: y1 * px.stride: px.stride]) < 150 for c in range(3))
+
+
+def _snap(edge, step, limit, has_ink, reach):
+    """Đưa một cạnh khung về khe trắng gần nhất: đang cắt vào chữ thì nới ra ngoài, đang thừa trắng thì thu vào."""
+    if has_ink(edge):
+        for k in range(1, reach + 1):
+            at = edge + step * k
+            if not 0 <= at < limit:
+                return max(0, min(limit - 1, at))
+            if not has_ink(at):
+                return at
+        return edge
+    at = edge
+    while 0 <= at - step < limit and abs(at - edge) < limit // 4 and not has_ink(at - step):
+        at -= step
+    return at
+
+
+def crop(content: bytes, mime: str, page_no: int, box: list) -> tuple[bytes, float] | None:
+    """Cắt một vùng của trang sách. box là [trên, trái, dưới, phải] theo thang 0 đến 1000. Trả về (ảnh PNG, bề ngang thật tính bằng cm)."""
+    if len(box) != 4:
+        return None
+    top, left, bottom, right = (max(0, min(1000, float(v))) for v in box)
+    if bottom - top < 15 or right - left < 60 or bottom - top > 700:
+        return None  # quá nhỏ, hoặc gần như cả trang
+    with pymupdf.open(stream=content, filetype=mime.split("/")[1]) as pdf:
+        page = pdf[page_no]
+        zoom = 1700 / max(page.rect.width, page.rect.height)
+        px = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), colorspace=pymupdf.csRGB, alpha=False)
+        w, h = px.width, px.height
+        x0, x1, y0, y1 = int(left * w / 1000), min(w - 1, int(right * w / 1000)), int(top * h / 1000), min(h - 1, int(bottom * h / 1000))
+        reach_x, reach_y = w // 25, h // 45
+        for _ in range(2):  # hai lượt vì cạnh ngang và cạnh dọc ảnh hưởng nhau
+            y0 = _snap(y0, -1, h, lambda y: _ink_row(px, x0, x1, y), reach_y)
+            y1 = _snap(y1, 1, h, lambda y: _ink_row(px, x0, x1, y), reach_y)
+            x0 = _snap(x0, -1, w, lambda x: _ink_col(px, y0, y1, x), reach_x)
+            x1 = _snap(x1, 1, w, lambda x: _ink_col(px, y0, y1, x), reach_x)
+        pad = 5
+        clip = pymupdf.Rect(max(0, x0 - pad), max(0, y0 - pad), min(w, x1 + pad), min(h, y1 + pad)) / zoom
+        if clip.width < 20 or clip.height < 8:
+            return None
+        shot = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), clip=clip, alpha=False)
+        return shot.tobytes("png"), 21.0 * clip.width / page.rect.width
+
+
 def norm(text: str) -> str:
     text = unicodedata.normalize("NFD", text.lower().replace("đ", "d"))
     return " ".join(re.sub(r"[^a-z0-9]+", " ", "".join(c for c in text if not unicodedata.combining(c))).split())

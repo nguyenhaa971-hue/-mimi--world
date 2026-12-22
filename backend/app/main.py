@@ -234,7 +234,7 @@ def _own_file(db, uid, file_id) -> File:
 @app.get("/api/files")
 def list_files(uid: str = Depends(user_id)):
     with Session() as db:
-        files = [_file(f) for f in db.query(File).filter_by(user_id=uid).order_by(File.created_at.desc())]
+        files = [_file(f) for f in db.query(File).filter(File.user_id == uid, File.kind != "hinh").order_by(File.created_at.desc())]
     builtin = [{"id": f"builtin:{k}", "name": t["ten"], "meta": {"map": t}} for k, t in workflow.builtin_templates().items()]
     return {"files": files, "builtin": builtin}
 
@@ -403,7 +403,10 @@ def get_job(job_id: str, uid: str = Depends(user_id)):
         job = _own_job(db, uid, job_id)
         out = _job(job, True, _steps(db, job_id))
         out["files"] = [_file(f) for f in db.query(File).filter_by(job_id=job_id, user_id=uid, kind="output").order_by(File.version.desc(), File.name)]
-        out["ai_calls"] = db.query(UsageLog).filter_by(job_id=job_id).count()
+        log = db.query(UsageLog).filter_by(job_id=job_id)
+        out["ai_calls"] = log.filter(ai.answered()).count()
+        out["ai_failed"] = log.count() - out["ai_calls"]
+        out["ai_tokens"] = db.query(func.coalesce(func.sum(UsageLog.tokens_in + UsageLog.tokens_out), 0)).filter(UsageLog.job_id == job_id).scalar()
         return out
 
 
@@ -481,7 +484,7 @@ def delete_job(job_id: str, uid: str = Depends(user_id)):
 def team(uid: str = Depends(user_id)):
     with Session() as db:
         done = dict(db.query(JobStep.agent, func.count()).join(Job, Job.id == JobStep.job_id).filter(Job.user_id == uid, JobStep.status == "done").group_by(JobStep.agent).all())
-        calls = dict(db.query(UsageLog.agent, func.count()).filter(UsageLog.user_id == uid).group_by(UsageLog.agent).all())
+        calls = dict(db.query(UsageLog.agent, func.count()).filter(UsageLog.user_id == uid, ai.answered()).group_by(UsageLog.agent).all())
         recent = {}
         for step, title in db.query(JobStep, Job.title).join(Job, Job.id == JobStep.job_id).filter(Job.user_id == uid).order_by(JobStep.id.desc()).limit(80):
             recent.setdefault(step.agent, [])

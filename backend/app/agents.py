@@ -45,7 +45,7 @@ def _system(agent: str, extra: str = "") -> str:
 
 
 def _j(value) -> str:
-    return json.dumps(value, ensure_ascii=False, indent=1)
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
 def profile_text(profile: dict) -> str:
@@ -161,8 +161,27 @@ def web_question(spec: dict) -> str:
     return f"Tìm nội dung {what} “{spec['ten_bai']}”, môn {spec['mon'] or 'hoạt động giáo dục'} lớp {spec['lop']}{book}, chương trình giáo dục phổ thông 2018 của Việt Nam. Tóm tắt chi tiết: yêu cầu cần đạt, các mục kiến thức chính, ví dụ và bài tập tiêu biểu. Nêu rõ nếu không tìm thấy đúng bài này."
 
 
-def research(gw, spec, texts, images, plan="") -> dict:
-    prompt = f"""Chuẩn bị hồ sơ kiến thức để đồng nghiệp soạn giáo án.
+SCRIPT = obj(
+    y_tuong=S,
+    hoat_dong=arr(obj(ten=S, loai=enum("mo_dau", "hinh_thanh", "luyen_tap", "van_dung", "khac"), phut=I, muc_tieu=S, hinh_thuc=S, cac_buoc=arr(S), cau_hoi=arr(obj(hoi=S, dap=S)), san_pham=S)),
+    do_dung=arr(S), phan_hoa=S,
+)
+PICTURES = arr(obj(anh=I, box_2d=arr(I), loai=enum("bai_tap", "doan_code", "hinh_ve", "bang", "ghi_nho"), nhan=S, hinh_thanh_thu=I))
+
+
+def plan_lesson(gw, spec, texts, images, plan="", notes="") -> dict:
+    """Thỏ Mây chốt kiến thức và Mèo Lavender dựng kịch bản trong cùng một lượt gọi, để trang sách chỉ phải gửi đi một lần."""
+    minutes = spec["phut_moi_tiet"]
+    total = f"đúng bằng {spec['so_tiet'] * minutes}" if spec["so_tiet"] else f"đúng bằng so_tiet_ppct nhân {minutes}"
+    pictures = """
+
+PHẦN 3. hinh_sgk: chọn những vùng trên ảnh trang sách để CẮT RA dán vào phần hình thành kiến thức.
+- Chọn các hoạt động, câu hỏi, bài luyện, đoạn code, sơ đồ, bảng mà học sinh dùng khi học kiến thức mới. Mỗi hoạt động hình thành cần 1 đến 3 hình, cả bài tối đa 8. Không chọn mục tiêu bài, đoạn văn giảng giải dài, phần Luyện tập và Vận dụng cuối bài.
+- anh: thứ tự ảnh, bắt đầu từ 1. box_2d: [trên, trái, dưới, phải], thang 0 đến 1000 theo chiều cao và chiều rộng của ảnh đó. Khung ôm trọn nội dung, không cắt ngang chữ, không lấn sang đoạn bên cạnh. Một đoạn code phải nằm trọn trong một khung. Cột trong giáo án chỉ rộng khoảng 8 cm nên khung càng hẹp chữ càng dễ đọc: bỏ biểu tượng ở lề và khoảng trống.
+- nhan: tên ngắn đúng như sách, ví dụ "Hoạt động 1. Khái niệm biểu thức lôgic".
+- hinh_thanh_thu: dùng ở hoạt động hinh_thanh thứ mấy trong kịch bản, bắt đầu từ 1.""" if images else ""
+    schema = obj(ho_so=BRIEF, kich_ban=SCRIPT, **({"hinh_sgk": PICTURES} if images else {}))
+    prompt = f"""Chuẩn bị hồ sơ kiến thức và kịch bản tiết học để đồng nghiệp viết giáo án.
 
 {spec_text(spec)}
 
@@ -170,52 +189,42 @@ def research(gw, spec, texts, images, plan="") -> dict:
 {'Kèm theo là ảnh các trang SGK hoặc tài liệu, theo đúng thứ tự trang. Đọc kỹ từng trang, gồm cả hình, ví dụ, câu hỏi và bài tập.' if images else ''}
 {_plan(plan)}
 
-Yêu cầu:
+{skill_for(spec)}
+
+PHẦN 1. ho_so
 - Ưu tiên tuyệt đối nội dung trong tài liệu nguồn. Phần nào phải dùng hiểu biết chung vì nguồn không có thì ghi vào can_giao_vien_xac_nhan.
 - khop_nguon: "co" nếu nguồn đúng là bài này; "mot_phan" nếu chỉ liên quan; "khong" nếu không có nguồn hoặc nguồn nói về bài khác.
 - ten_bai_chinh_xac: tên bài theo nguồn. Không có nguồn thì chép lại tên giáo viên đưa.
-- kien_thuc: từng đơn vị kiến thức theo thứ tự dạy, chi_tiet đủ để viết giáo án (định nghĩa, quy tắc, ví dụ, đáp án).
-- cho_de_sai: lỗi học sinh hay mắc.
-- bai_tap_sgk: câu hỏi, luyện tập, vận dụng, nhiệm vụ thực hành có trong nguồn, chép đủ đề và tự giải ra đáp án. trang là số trang in trên sách, không thấy thì để rỗng.
+- kien_thuc: từng đơn vị kiến thức theo thứ tự dạy, chi_tiet đủ để viết giáo án (định nghĩa, quy tắc, ví dụ, đáp án), viết cô đọng.
+- bai_tap_sgk: hoạt động, câu hỏi, luyện tập, vận dụng, nhiệm vụ thực hành có trong nguồn, chép đúng đề và tự giải ra đáp án. trang là số trang in trên sách, không thấy thì để rỗng.
 - nang_luc_so: chép nguyên mã và nội dung năng lực số, năng lực AI trong phân phối chương trình (ví dụ "3.1.NC1a. …"). Không có thì để mảng rỗng, không tự nghĩ ra mã.
-- so_tiet_ppct: số tiết của bài theo phân phối chương trình, không có thì 0."""
-    return gw.json("tho", _system("tho"), prompt, BRIEF, images)
+- so_tiet_ppct: số tiết của bài theo phân phối chương trình; không có thì ước lượng theo độ dài bài, ít nhất 1.
 
-
-# ---------- Mèo Lavender ----------
-
-SCRIPT = obj(
-    y_tuong=S,
-    hoat_dong=arr(obj(ten=S, loai=enum("mo_dau", "hinh_thanh", "luyen_tap", "van_dung", "khac"), phut=I, muc_tieu=S, hinh_thuc=S, cac_buoc=arr(S), cau_hoi=arr(obj(hoi=S, dap=S)), san_pham=S)),
-    do_dung=arr(S), phan_hoa=S,
-)
-
-
-def script(gw, spec, brief) -> dict:
-    total = spec["so_tiet"] * spec["phut_moi_tiet"]
-    prompt = f"""Dựng kịch bản cho tiết học. Đồng nghiệp sẽ viết giáo án từ kịch bản này.
-
-{spec_text(spec)}
-
-HỒ SƠ KIẾN THỨC
-{_j(brief)}
-
-{skill_for(spec)}
-
-Yêu cầu:
-- Tổng số phút của các hoạt động phải đúng bằng {total}.
+PHẦN 2. kich_ban
+- Tổng số phút của các hoạt động phải {total}.
 - Đúng một hoạt động "mo_dau", một "luyen_tap", một "van_dung"; phần kiến thức mới chia thành các hoạt động "hinh_thanh" theo từng mục của bài.
-- Mỗi đơn vị kiến thức là một hoạt động hình thành riêng nếu đủ thời gian.
-- cac_buoc: giáo viên làm gì, học sinh làm gì, theo thứ tự, có câu lệnh cụ thể.
-- cau_hoi: câu hỏi thật để dùng trên lớp, có đáp án.
+- Hoạt động "hinh_thanh" phải dùng chính các hoạt động, câu hỏi, bài luyện và đoạn code của SGK cho mục đó, không tự nghĩ bài khác thay thế.
+- cac_buoc: giáo viên làm gì, học sinh làm gì, theo thứ tự, có câu lệnh cụ thể. cau_hoi: câu hỏi thật để dùng trên lớp, có đáp án; bài đã có trong bai_tap_sgk thì chỉ nhắc tên, không chép lại đề.
 - Hình thức đa dạng nhưng làm được trong lớp học bình thường. Chỉ dùng máy chiếu, máy tính khi môn học hoặc yêu cầu cần tới.
-- phan_hoa: cách hỗ trợ học sinh còn yếu và giao thêm cho học sinh khá."""
-    return gw.json("meo", _system("meo"), prompt, SCRIPT)
+- phan_hoa: cách hỗ trợ học sinh còn yếu và giao thêm cho học sinh khá.{pictures}"""
+    return gw.json("tho", _system("tho", "Trong lượt này bạn làm cùng Mèo Lavender, biên kịch tiết học."), prompt, schema, images)
 
 
 # ---------- Cáo Cam: viết ----------
 
 SLOTS = obj(muc=arr(obj(id=S, noi_dung=S)))
+WORKSHEET = obj(
+    tieu_de=S, loi_dan=S,
+    phan=arr(obj(["tieu_de", "loai", "cau"], tieu_de=S, loai=enum("trac_nghiem", "dien_khuyet", "tu_luan", "bang"),
+                 cau=arr(obj(["noi_dung", "dap_an"], noi_dung=S, lua_chon=arr(S), dap_an=S, so_dong=I)),
+                 cot=arr(S), hang=arr(arr(S)))),
+)
+WORKSHEET_RULES = """PHIẾU HỌC TẬP (trường phieu), do Gấu Nâu phụ trách, phát cho học sinh trong tiết này:
+- 2 đến 4 phần, in vừa 1 đến 2 trang A4, đi từ dễ đến khó, đúng với các hoạt động trong giáo án.
+- trac_nghiem: mỗi câu 4 lựa chọn trong lua_chon, không tự ghi A, B, C, D; dap_an ghi chữ cái đúng kèm lý do ngắn.
+- dien_khuyet: chỗ trống viết là "......". tu_luan: so_dong là số dòng kẻ cho học sinh viết.
+- bang: cot là tiêu đề cột, hang là các hàng, ô học sinh phải điền để chuỗi rỗng; cau chứa đúng một mục, noi_dung là câu lệnh, dap_an là đáp án của bảng.
+- Đáp án phải đúng, tự giải lại từng câu trước khi ghi."""
 
 WRITING_RULES = """Cách viết noi_dung:
 - "Bản cũ" là lời văn của chính giáo viên trong một bài khác. Bắt chước thể thức: cách đánh số, kí hiệu đầu dòng, chữ viết tắt (GV, HS), cách gọi các bước, độ dài câu, cách đặt câu hỏi, cách ghi mã năng lực số trong ngoặc, cách chia nội dung giữa các cột. Tuyệt đối không giữ lại kiến thức của bài cũ.
@@ -228,7 +237,18 @@ WRITING_RULES = """Cách viết noi_dung:
 - Viết đủ ý, đủ câu hỏi và đáp án. Không viết "như trên", "tương tự", "v.v." thay cho nội dung."""
 
 
-def write(gw, spec, brief, script_, profile, template_text, wanted: list[str], worksheet: bool, problem="") -> dict:
+def _pictures(pictures: list[dict]) -> str:
+    if not pictures:
+        return ""
+    rows = "\n".join(f"- [[{h['id']}]]: {h['nhan']} ({h['loai']}), dùng ở hoạt động hình thành kiến thức thứ {h['thu']}" for h in pictures)
+    return f"""HÌNH CẮT TỪ SGK, chương trình sẽ dán vào chỗ bạn đặt mã
+{rows}
+- Đặt mỗi mã đúng một lần, riêng một dòng, trong phần hình thành kiến thức tương ứng, tại chỗ học sinh cần nhìn vào. Mẫu có cột nội dung thì đặt trong cột nội dung.
+- Đề bài hay đoạn code đã có trong hình thì không chép lại; viết câu lệnh giao việc, rồi đáp án và kiến thức cần chốt ở dưới hình.
+"""
+
+
+def write(gw, spec, brief, script_, profile, template_text, wanted: list[str], worksheet: bool, pictures=(), problem="") -> tuple[dict, dict | None]:
     prompt = f"""Viết giáo án vào mẫu của giáo viên.
 
 {spec_text(spec)}
@@ -248,36 +268,47 @@ MẪU GIÁO ÁN. Dòng [giữ nguyên] đã có sẵn trong mẫu. Chỗ cần v
 {template_text}
 
 {WRITING_RULES}
-{'- Bài này có phiếu học tập đi kèm do Gấu Nâu làm, có thể nhắc tới bằng tên "Phiếu học tập".' if worksheet else '- Không nhắc tới phiếu học tập đi kèm vì bài này không có.'}
+{'- Bài này có phiếu học tập đi kèm, có thể nhắc tới bằng tên "Phiếu học tập".' if worksheet else '- Không nhắc tới phiếu học tập đi kèm vì bài này không có.'}
 - Ghi số phút của từng hoạt động nếu mẫu có chỗ cho việc đó hoặc ngay đầu phần tổ chức thực hiện.
 - Khi mẫu và khung chuẩn khác nhau thì theo mẫu.
 
+{_pictures(pictures)}
+{WORKSHEET_RULES if worksheet else ''}
+
 Trả về đủ các mục sau, mỗi mục đúng một lần: {', '.join(wanted)}.
 {problem}"""
-    return _slots(gw.json("cao", _system("cao"), prompt, SLOTS), wanted)
+    schema = obj(muc=SLOTS["properties"]["muc"], phieu=WORKSHEET) if worksheet else SLOTS
+    answer = gw.json("cao", _system("cao"), prompt, schema)
+    return _slots(answer, wanted), answer.get("phieu")
 
 
-def revise(gw, spec, brief, template_text, current: dict, notes: str) -> dict:
-    prompt = f"""Sửa giáo án theo nhận xét.
+def _content(slots: dict, names: dict) -> str:
+    return "\n".join(f"<<{k} · {names.get(k, '')}>>\n{v}" for k, v in slots.items())
+
+
+def revise(gw, spec, brief, names: dict, current: dict, notes: str, worksheet_: dict | None) -> tuple[dict, dict | None]:
+    prompt = f"""Sửa giáo án theo nhận xét của giáo viên.
 
 {spec_text(spec)}
 
 HỒ SƠ KIẾN THỨC
 {_j(brief)}
 
-CẤU TRÚC MẪU
-{template_text}
-
-NỘI DUNG HIỆN TẠI
-{_j(current)}
+NỘI DUNG HIỆN TẠI, mỗi mục bắt đầu bằng << mã · tên mục >>
+{_content(current, names)}
+{f'PHIẾU HỌC TẬP HIỆN TẠI{chr(10)}{_j(worksheet_)}' if worksheet_ else ''}
 
 NHẬN XÉT CẦN XỬ LÝ
 {notes}
 
 {WRITING_RULES}
+- Mã dạng [[h1]] là hình cắt từ SGK: giữ nguyên trừ khi giáo viên muốn bỏ.
 
-Chỉ trả về những mục phải thay đổi, mỗi mục viết lại trọn vẹn. Phần nhận xét không nhắc tới thì không đổi, nhưng phải sửa mọi mục liên quan để giáo án vẫn thống nhất."""
-    return _slots(gw.json("cao", _system("cao"), prompt, SLOTS), list(current))
+Chỉ trả về những mục phải thay đổi, mỗi mục viết lại trọn vẹn. Phần nhận xét không nhắc tới thì không đổi, nhưng phải sửa mọi mục liên quan để giáo án vẫn thống nhất.
+{'Phiếu học tập có phải đổi thì trả về trọn phiếu mới trong trường phieu, không đổi thì bỏ trường này.' + chr(10) + WORKSHEET_RULES if worksheet_ else ''}"""
+    schema = obj(["muc"], muc=SLOTS["properties"]["muc"], phieu=WORKSHEET) if worksheet_ else SLOTS
+    answer = gw.json("cao", _system("cao"), prompt, schema)
+    return _slots(answer, list(current)), answer.get("phieu")
 
 
 def _slots(answer, allowed) -> dict:
@@ -285,58 +316,24 @@ def _slots(answer, allowed) -> dict:
     return {m["id"].strip("<> "): m["noi_dung"] for m in answer["muc"] if m["id"].strip("<> ") in ok and m["noi_dung"].strip()}
 
 
-# ---------- Gấu Nâu ----------
+# ---------- Thỏ Mây: kiểm định ----------
 
-WORKSHEET = obj(
-    tieu_de=S, loi_dan=S,
-    phan=arr(obj(["tieu_de", "loai", "cau"], tieu_de=S, loai=enum("trac_nghiem", "dien_khuyet", "tu_luan", "bang"),
-                 cau=arr(obj(["noi_dung", "dap_an"], noi_dung=S, lua_chon=arr(S), dap_an=S, so_dong=I)),
-                 cot=arr(S), hang=arr(arr(S)))),
+REVIEW = obj(
+    nhan_xet_chung=S, van_de=arr(obj(muc_do=enum("nghiem_trong", "nen_sua"), o_dau=S, van_de=S, cach_sua=S)),
+    muc_sua=SLOTS["properties"]["muc"], phieu_sua=arr(obj(["phan", "cau", "noi_dung", "dap_an"], phan=I, cau=I, noi_dung=S, dap_an=S, lua_chon=arr(S))),
 )
 
 
-def worksheet(gw, spec, brief, script_, slots, notes="") -> dict:
-    prompt = f"""Làm phiếu học tập phát cho học sinh, dùng trong tiết học này.
+def review(gw, spec, brief, names: dict, slots, worksheet_, facts: list[str]) -> dict:
+    prompt = f"""Soát giáo án trước khi gửi giáo viên duyệt, và sửa luôn các lỗi nặng. Người viết là đồng nghiệp khác, hãy đọc với con mắt khắt khe.
 
 {spec_text(spec)}
 
 HỒ SƠ KIẾN THỨC
 {_j(brief)}
 
-KỊCH BẢN TIẾT HỌC
-{_j(script_)}
-
-NỘI DUNG GIÁO ÁN
-{_j(slots)}
-{f'NHẬN XÉT CẦN SỬA: {notes}' if notes else ''}
-
-Yêu cầu:
-- 2 đến 4 phần, in vừa 1 đến 2 trang A4, đi từ dễ đến khó, đúng với các hoạt động trong giáo án.
-- trac_nghiem: mỗi câu 4 lựa chọn trong lua_chon, không tự ghi A, B, C, D; dap_an ghi chữ cái đúng kèm lý do ngắn.
-- dien_khuyet: chỗ trống viết là "......". tu_luan: so_dong là số dòng kẻ cho học sinh viết.
-- bang: cot là tiêu đề cột, hang là các hàng, ô học sinh phải điền để chuỗi rỗng; cau chứa đúng một mục, noi_dung là câu lệnh, dap_an là đáp án của bảng.
-- Đáp án phải đúng, tự giải lại từng câu trước khi ghi."""
-    return gw.json("gau", _system("gau"), prompt, WORKSHEET)
-
-
-# ---------- Thỏ Mây: kiểm định ----------
-
-REVIEW = obj(nhan_xet_chung=S, van_de=arr(obj(muc_do=enum("nghiem_trong", "nen_sua"), o_dau=S, van_de=S, cach_sua=S)))
-
-
-def review(gw, spec, brief, template_text, slots, worksheet_, facts: list[str]) -> dict:
-    prompt = f"""Soát giáo án trước khi gửi giáo viên duyệt. Người viết là đồng nghiệp khác, hãy đọc với con mắt khắt khe.
-
-{spec_text(spec)}
-
-HỒ SƠ KIẾN THỨC
-{_j(brief)}
-
-CẤU TRÚC MẪU
-{template_text}
-
-GIÁO ÁN
-{_j(slots)}
+GIÁO ÁN, mỗi mục bắt đầu bằng << mã · tên mục >>. Mã dạng [[h1]] là hình cắt từ SGK.
+{_content(slots, names)}
 
 PHIẾU HỌC TẬP
 {_j(worksheet_) if worksheet_ else 'không có'}
@@ -346,6 +343,8 @@ MÁY ĐÃ KIỂM TRA
 
 Kiểm tra: kiến thức đúng hay sai; đáp án có đúng không (tự giải lại); mục tiêu có hoạt động tương ứng không; tổng thời gian; đúng yêu cầu của giáo viên không; có sót nội dung của bài khác không; có nêu số trang hay chi tiết SGK mà hồ sơ không có không.
 - muc_do "nghiem_trong": sai kiến thức, sai đáp án, lạc bài, thiếu phần bắt buộc, sai yêu cầu. Còn lại là "nen_sua".
-- o_dau: ghi mã mục (ví dụ s12) nếu lỗi nằm trong giáo án, hoặc "Phiếu học tập".
-- Không có lỗi thì van_de để mảng rỗng. Không bịa lỗi cho có."""
-    return gw.json("tho", _system("tho"), prompt, REVIEW)
+- o_dau: ghi mã mục (ví dụ s12) nếu lỗi nằm trong giáo án, hoặc "Phiếu phần 1 câu 2".
+- Không có lỗi thì van_de để mảng rỗng. Không bịa lỗi cho có. Góp ý "nen_sua" tối đa 5.
+- muc_sua: với mỗi lỗi nghiem_trong trong giáo án, viết lại TRỌN VẸN mục đó sau khi sửa, giữ nguyên thể thức, chữ in đậm và mã hình. phieu_sua: viết lại câu sai trong phiếu, phan và cau đếm từ 1. Mục không có lỗi nặng thì không đưa vào."""
+    answer = gw.json("tho", _system("tho"), prompt, REVIEW)
+    return {**answer, "muc_sua": _slots({"muc": answer["muc_sua"]}, list(slots))}

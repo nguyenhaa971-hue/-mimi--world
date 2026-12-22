@@ -21,6 +21,8 @@ Thành phố 3D có một đội trợ lý AI soạn giáo án. Bạn nói tên 
 
 macOS và Linux: chạy `./chay-mimi.sh`.
 
+**Cập nhật bản mới:** đóng cửa sổ đang chạy, giải nén bản mới đè lên thư mục cũ, chọn thay thế tệp trùng tên, rồi mở lại `chay-mimi.bat`. Tài khoản, key, mẫu và giáo án nằm trong thư mục `data/` nên vẫn còn.
+
 ## Dùng lần đầu
 
 1. **Cài đặt**: tạo key miễn phí ở [Google AI Studio](https://aistudio.google.com/apikey), dán vào ô API key, bấm **Kiểm tra và lưu**.
@@ -28,12 +30,14 @@ macOS và Linux: chạy `./chay-mimi.sh`.
 3. **Thư viện, SGK và tài liệu**: tải SGK và phân phối chương trình. SGK bản scan phải ghi **Lớp** để đội tự tìm bài theo mục lục.
 4. Về **Thành phố**, gõ ví dụ `Soạn bài 19 Tin học 10` rồi bấm **Giao việc**.
 
+Khi SGK là PDF hoặc ảnh, đội cắt bài luyện, đoạn code, sơ đồ từ trang sách rồi dán vào phần Hình thành kiến thức.
+
 Chưa có mẫu riêng thì web dùng một mẫu tạm và ghi rõ là mẫu tạm.
 
 ## Chi phí và giới hạn
 
 - Phần mềm không tốn phí. AI dùng bậc miễn phí của Gemini hoặc OpenRouter, hoặc [Ollama](https://ollama.com) chạy ngay trên máy.
-- Một giáo án thường tốn 6 đến 10 lượt AI. Bạn đặt giới hạn lượt mỗi ngày trong Cài đặt. Hết lượt thì việc tạm dừng, bấm **Tiếp tục** để chạy tiếp từ bước dở.
+- Một giáo án thường tốn 3 lượt AI. Lần đầu dùng một mẫu mới hoặc một cuốn SGK bản scan mới tốn thêm mỗi thứ 1 lượt để đọc. Bạn đặt giới hạn lượt mỗi ngày trong Cài đặt. Hết lượt thì việc tạm dừng, bấm **Tiếp tục** để chạy tiếp từ bước dở.
 - AI có thể sai. Hãy đọc lại trước khi duyệt.
 
 ## Riêng tư

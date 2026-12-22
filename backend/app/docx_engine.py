@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from docx import Document
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
+from docx.shared import Cm
 from docx.text.paragraph import Paragraph
 
 W_P, W_TBL, W_TC, W_TR, W_R, W_T = (qn(f"w:{n}") for n in ("p", "tbl", "tc", "tr", "r", "t"))
@@ -307,8 +308,13 @@ def normalize_groups(blocks: list[Block], raw: list[dict], slots: list[dict]) ->
 
 # ---------- điền ----------
 
-def fill(content: bytes, slots: list[dict], values: dict[str, str]) -> bytes:
+PICTURE = re.compile(r"\[\[(h\d+)\]\]")
+
+
+def fill(content: bytes, slots: list[dict], values: dict[str, str], pictures: dict[str, tuple[bytes, float]] | None = None) -> bytes:
+    """pictures: mã hình -> (ảnh, bề ngang cm). Dòng chỉ có [[h1]] trong nội dung sẽ thành hình h1."""
     doc = open_docx(content)
+    doc.pictures = pictures or {}
     blocks = list_blocks(doc)
     by_id = {b.id: b for b in blocks}
     default = _default_exemplar(blocks)
@@ -324,10 +330,11 @@ def fill(content: bytes, slots: list[dict], values: dict[str, str]) -> bytes:
             value = ""
         start, end = by_id[s["start"]], by_id[s["end"]]
         if s["kind"] == "line":
+            value = PICTURE.sub("", value)
             set_line(start.p, _keep_label(start.text, value) if value else "")
         elif s["kind"] == "insert":
             anchor = start.p
-            for el in _build(value, default, doc):
+            for el in _build(value, default, doc, _room(start.p, doc)):
                 anchor.addnext(el)
                 anchor = el
             _cell_needs_paragraph(start.p.getparent())
@@ -448,7 +455,7 @@ def _replace_block(start, end, value, default, doc):
             sample = default
     parent, anchor = elements[0].getparent(), elements[0]
     sect = [s for e in elements for s in e.iter(qn("w:sectPr"))]
-    new = _build(value, sample, doc)
+    new = _build(value, sample, doc, _room(start, doc))
     for el in new:
         anchor.addprevious(el)
     for el in elements:
@@ -601,10 +608,61 @@ def _table(rows, sample):
     return tbl
 
 
-def _build(value: str, sample, doc) -> list:
-    out, lines, k = [], value.split("\n"), 0
+def _room(p, doc) -> int:
+    """Bề ngang còn trống cho hình tại vị trí này (EMU): theo cột bảng nếu nằm trong bảng, không thì theo khổ giấy."""
+    sec = doc.sections[0]
+    page = (sec.page_width or Cm(21)) - (sec.left_margin or 0) - (sec.right_margin or 0)
+    cell = next((el for el in _ancestors(p) if el.tag == W_TC), None)
+    if cell is None:
+        return page
+    # Mẫu Word hay ghi bề ngang cột không khớp nhau: lấy số nhỏ nhất trong các số có được
+    row = cell.getparent()
+    cells = row.findall(W_TC)
+    grid = [int(float(g.get(qn("w:w")) or 0)) for g in row.getparent().find(qn("w:tblGrid")) or []]
+    tcws = [c.find(f"{qn('w:tcPr')}/{qn('w:tcW')}") for c in cells]
+    own = [int(float(w.get(qn("w:w")))) if w is not None and w.get(qn("w:type")) == "dxa" else 0 for w in tcws]
+    sizes = []
+    for widths in (grid, own):
+        if len(widths) == len(cells) and all(widths):
+            total = sum(widths) * 635
+            sizes.append(widths[cells.index(cell)] * 635 * min(1, page / total))
+    return int(max(Cm(2), min(sizes or [page / len(cells)]) - Cm(0.45)))
+
+
+def _picture(doc, key, room):
+    data, cm = doc.pictures[key]
+    inline = doc.part.new_pic_inline(io.BytesIO(data), width=int(min(room, Cm(cm))))
+    for side in "TBLR":
+        inline.set(f"dist{side}", "0")
+    p, r, d, ppr, jc = (OxmlElement(f"w:{t}") for t in ("p", "r", "drawing", "pPr", "jc"))
+    jc.set(qn("w:val"), "center")
+    ind = OxmlElement("w:ind")  # bỏ thụt đầu dòng của mẫu để hình không tràn khỏi cột
+    for side in ("left", "right", "firstLine"):
+        ind.set(qn(f"w:{side}"), "0")
+    ppr.extend([ind, jc])
+    p.append(ppr)
+    d.append(inline)
+    r.append(d)
+    p.append(r)
+    return p
+
+
+def _build(value: str, sample, doc, room=0) -> list:
+    out, lines, k = [], [], 0
+    for line in value.split("\n"):  # tách mã hình lẫn trong câu thành dòng riêng, bỏ mã không có hình
+        found = PICTURE.findall(line)
+        if not found or line.strip().startswith("|"):
+            lines.append(PICTURE.sub("", line))
+            continue
+        if rest := PICTURE.sub("", line).strip(" -*•"):
+            lines.append(rest)
+        lines += [f"[[{key}]]" for key in found if key in doc.pictures]
     while k < len(lines):
         line = lines[k]
+        if m := PICTURE.fullmatch(line.strip()):
+            out.append(_picture(doc, m.group(1), room))
+            k += 1
+            continue
         if line.strip().startswith("```"):
             k += 1
             while k < len(lines) and not lines[k].strip().startswith("```"):

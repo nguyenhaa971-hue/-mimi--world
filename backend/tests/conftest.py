@@ -23,18 +23,25 @@ def default_answers(kind, prompt, body):
                 "hoat_dong_con": [{"start": "b5", "end": "b6"}], "lop": "7", "dung_cho": "bai_hoc", "nhan_xet": "Mẫu thử"}
     if kind == "search":
         return "Bài 5 nói về an toàn thông tin.", [("Trang A", "https://example.com/a")]
-    if kind == "brief":
-        return {"ten_bai_chinh_xac": "Bài 5. An toàn thông tin", "khop_nguon": "co", "yeu_cau_can_dat": ["x"], "kien_thuc": [{"y": "a", "chi_tiet": "b"}], "thuat_ngu": [], "cho_de_sai": [], "lien_he_thuc_te": [], "can_giao_vien_xac_nhan": [], "bai_tap_sgk": [], "nang_luc_so": [], "so_tiet_ppct": 1}
-    if kind == "script":
-        return {"y_tuong": "", "hoat_dong": [activity("Mở đầu", "mo_dau", 5), activity("Phần 1", "hinh_thanh", 15), activity("Phần 2", "hinh_thanh", 10), activity("Luyện tập", "luyen_tap", 10), activity("Vận dụng", "van_dung", 5)], "do_dung": [], "phan_hoa": ""}
-    if kind == "worksheet":
-        return {"tieu_de": "Phiếu", "loi_dan": "", "phan": [{"tieu_de": "Phần 1", "loai": "trac_nghiem", "cau": [{"noi_dung": "Câu hỏi", "lua_chon": ["1", "2", "3", "4"], "dap_an": "A"}]}]}
+    if kind == "plan":
+        out = {"ho_so": {"ten_bai_chinh_xac": "Bài 5. An toàn thông tin", "khop_nguon": "co", "yeu_cau_can_dat": ["x"], "kien_thuc": [{"y": "a", "chi_tiet": "b"}], "thuat_ngu": [], "cho_de_sai": [], "lien_he_thuc_te": [], "can_giao_vien_xac_nhan": [], "bai_tap_sgk": [], "nang_luc_so": [], "so_tiet_ppct": 1},
+               "kich_ban": {"y_tuong": "", "hoat_dong": [activity("Mở đầu", "mo_dau", 5), activity("Phần 1", "hinh_thanh", 15), activity("Phần 2", "hinh_thanh", 10), activity("Luyện tập", "luyen_tap", 10), activity("Vận dụng", "van_dung", 5)], "do_dung": [], "phan_hoa": ""}}
+        if "hinh_sgk" in body["generationConfig"]["responseJsonSchema"]["properties"]:
+            box = lambda anh, b, thu, nhan: {"anh": anh, "box_2d": b, "loai": "bai_tap", "nhan": nhan, "hinh_thanh_thu": thu}
+            out["hinh_sgk"] = [box(1, [90, 90, 210, 900], 1, "Hoạt động 1"), box(1, [95, 95, 205, 890], 1, "trùng"), box(1, [390, 90, 510, 900], 2, "Câu hỏi"), box(9, [0, 0, 100, 500], 1, "sai trang"), box(1, [0, 0, 1000, 1000], 1, "cả trang")]
+        return out
     if kind == "review":
-        return {"nhan_xet_chung": "Ổn.", "van_de": []}
-    ids = re.findall(r"<<(s\d+) · [^·]+ · (.+?)>>", prompt)
+        return {"nhan_xet_chung": "Ổn.", "van_de": [], "muc_sua": [], "phieu_sua": []}
+    sheet = {"tieu_de": "Phiếu", "loi_dan": "", "phan": [{"tieu_de": "Phần 1", "loai": "trac_nghiem", "cau": [{"noi_dung": "Câu hỏi", "lua_chon": ["1", "2", "3", "4"], "dap_an": "A"}]}]}
     if kind == "revise":
-        return {"muc": [{"id": ids[1][0], "noi_dung": "- Nội dung đã sửa"}]}
-    return {"muc": [{"id": i, "noi_dung": f"Viết mới cho {name}"} for i, name in ids]}
+        ids = re.findall(r"<<(s\d+) · ", prompt)
+        return {"muc": [{"id": ids[1], "noi_dung": "- Nội dung đã sửa"}]}
+    ids = re.findall(r"<<(s\d+) · [^·]+ · (.+?)>>", prompt)
+    # chỉ đặt hình h1, hình h2 để chương trình tự thêm
+    out = {"muc": [{"id": i, "noi_dung": f"Viết mới cho {name}" + ("\n[[h1]]\nĐáp án" if "[[h1]]" in prompt and "thứ 1/2: Tiến trình" in name else "")} for i, name in ids]}
+    if "phieu" in body["generationConfig"]["responseJsonSchema"]["properties"]:
+        out["phieu"] = sheet
+    return out
 
 
 @pytest.fixture(scope="session")
@@ -61,7 +68,10 @@ def api(client, fake):
     with Session.begin() as db:
         for table in reversed(Base.metadata.sorted_tables):
             db.execute(table.delete())
-    fake.answers, fake.calls, fake.fail_next = default_answers, [], []
+    from app import ai
+    fake.answers, fake.calls, fake.fail_next, fake.hits, fake.busy = default_answers, [], [], [], set()
+    ai._resting.clear()
+    ai.ROUND_WAITS = (0.05, 0.05)
     main.throttle = type(main.throttle)()
     client.cookies.clear()
     ok(client.post("/api/setup", json={"username": "co-giao", "password": "matkhau123"}))
@@ -96,6 +106,19 @@ def make_template():
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue()
+
+
+def make_book():
+    """Sách một trang tự chế: hai khung bài tập có chữ, cách nhau bằng khoảng trắng."""
+    import pymupdf
+    pdf = pymupdf.open()
+    for n in range(3):
+        page = pdf.new_page(width=595, height=842)
+        page.insert_text((60, 60), f"Bài {n + 4}. {'An toàn thông tin' if n == 1 else 'Bài khác'}", fontname="helv", fontsize=16)
+        for y in (110, 360):
+            for k in range(4):
+                page.insert_text((70, y + k * 18), f"Noi dung hoc tap dong {k} cua khung tai {y} trong trang sach", fontsize=12)
+    return pdf.tobytes()
 
 
 def text_of(api, file_id):
