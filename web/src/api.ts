@@ -8,11 +8,11 @@ export interface FileItem { id: string; kind: "template" | "source" | "output"; 
 export interface Builtin { id: string; name: string; meta: { map: TemplateMap } }
 export interface Issue { muc_do: "nghiem_trong" | "nen_sua"; o_dau: string; van_de: string; cach_sua: string }
 export interface Job extends JobSummary {
-  request: string; steps: Step[]; files: FileItem[]; ai_calls: number; version?: number; confirm: string[]; revisions: string[];
+  request: string; steps: Step[]; files: FileItem[]; ai_calls: number; ai_failed: number; ai_tokens: number; version?: number; confirm: string[]; revisions: string[];
   answers: { hoi: string; dap: string }[];
   sources: { muc: "sgk" | "web" | "khong"; thu_vien: string[]; web: { ten: string; url: string }[]; ghi_chu: string[] } | null;
   template: { file_id: string; ten: string; tam: boolean } | null;
-  review: { nhan_xet_chung: string; van_de: Issue[]; da_sua?: string[]; may_kiem: string[] } | null;
+  review: { nhan_xet_chung: string; van_de: Issue[]; da_sua?: string[]; chua_soat?: boolean; may_kiem: string[] } | null;
 }
 export interface Settings {
   profile: Record<string, string>; ready: boolean; used_today: number; has_key: { gemini: boolean; openrouter: boolean }; gemini_auto: string[];

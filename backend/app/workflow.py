@@ -17,6 +17,7 @@ DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 ACTIVE = ("PLANNING", "RUNNING", "REVISING")
 OPEN = ACTIVE + ("WAITING_INFO", "WAITING_APPROVAL", "PAUSED", "FAILED")
 MAX_SOURCE_CHARS = 45_000
+MAX_PICTURES = 8
 _pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mimi")
 
 
@@ -139,7 +140,9 @@ class Runner:
             self.revise()
         else:
             self._set(status="RUNNING", error=None)
-            for key, action in (("template", self.template), ("brief", self.research), ("script", self.script), ("slots", self.write), ("worksheet", self.worksheet), ("review", self.review)):
+            if "slots" in d and "worksheet" not in d:
+                d.pop("slots")  # việc dở từ bản trước: phiếu học tập nay được viết cùng lượt với giáo án
+            for key, action in (("template", self.template), ("script", self.research), ("slots", self.write), ("review", self.review)):
                 if key not in d:
                     action()
         self._check()
@@ -148,7 +151,8 @@ class Runner:
 
     def intake(self):
         with self.step("intake", "mimi", "Đọc yêu cầu") as done:
-            spec = agents.intake(self.gw, self.request, self.data.get("answers", []), self.profile)
+            answers = self.data.get("answers", [])
+            spec = (None if answers else quick_spec(self.request, self.profile)) or agents.intake(self.gw, self.request, answers, self.profile)
             question = spec.pop("cau_hoi").strip()
             if spec["loai"] == "khac":
                 question = "Hiện nhóm mình chỉ soạn giáo án bài học và kế hoạch hoạt động. Bạn muốn soạn bài hoặc hoạt động nào, cho lớp mấy?"
@@ -203,7 +207,7 @@ class Runner:
     def research(self):
         spec = self.data["spec"]
         with self.step("research", "tho", "Tìm bài trong Thư viện") as done:
-            texts, images, used, notes = self._library(spec)
+            texts, images, used, notes, places = self._library(spec)
             plan = self._plan_rows(spec)
             web = []
             if not texts and not images:
@@ -221,13 +225,16 @@ class Runner:
                         notes.append(f"Không tra cứu được web: {exc}")
                 else:
                     notes.append("Tra cứu web đang tắt hoặc chưa có key Gemini.")
-            self._note("Đọc nguồn và chốt kiến thức trọng tâm")
-            brief = agents.research(self.gw, spec, texts, images, plan)
+            self._note("Đọc nguồn, chốt kiến thức và cùng Mèo Lavender dựng kịch bản")
+            answer = agents.plan_lesson(self.gw, spec, texts, images, plan)
+            brief, script = answer["ho_so"], answer["kich_ban"]
             if not spec["so_tiet"]:
                 spec["so_tiet"] = max(1, min(int(brief["so_tiet_ppct"]), 12))
             if not texts and not images:
                 brief["khop_nguon"] = "khong"
             self.data["brief"] = brief
+            pictures = self._crop(answer.get("hinh_sgk") or [], places, script) if brief["khop_nguon"] != "khong" else []
+            self.data["hinh"] = pictures
             exact = brief["ten_bai_chinh_xac"].strip()
             if brief["khop_nguon"] == "co" and exact and len(exact) < 200:
                 spec["ten_bai"] = exact  # giáo viên chỉ nói "bài 19" thì từ đây có tên đầy đủ
@@ -235,8 +242,41 @@ class Runner:
             level = "sgk" if used and brief["khop_nguon"] != "khong" else "web" if web and brief["khop_nguon"] != "khong" else "khong"
             self.data["sources"] = {"muc": level, "thu_vien": used, "web": web, "ghi_chu": notes}
             where = {"sgk": "Đọc từ " + "; ".join(used), "web": f"Thư viện chưa có bài này nên tra web, {len(web)} nguồn", "khong": "Không có nguồn khớp bài này, đang dựa vào hiểu biết chung của AI"}[level]
-            done["summary"] = f"{where}. Chốt {len(brief['kien_thuc'])} ý kiến thức trọng tâm, {spec['so_tiet']} tiết." + (" Đã đối chiếu phân phối chương trình." if plan else "")
+            done["summary"] = f"{where}. Chốt {len(brief['kien_thuc'])} ý kiến thức trọng tâm, {spec['so_tiet']} tiết." + (" Đã đối chiếu phân phối chương trình." if plan else "") + (f" Cắt {len(pictures)} hình từ SGK." if pictures else "")
+        with self.step("script", "meo", "Chia thời gian cho từng hoạt động") as done:
+            fit_minutes(script["hoat_dong"], spec["so_tiet"] * spec["phut_moi_tiet"])
+            self.data["script"] = script
+            done["summary"] = f"{len(script['hoat_dong'])} hoạt động, tổng {sum(int(h['phut']) for h in script['hoat_dong'])} phút: " + "; ".join(f"{h['ten']} ({h['phut']} phút)" for h in script["hoat_dong"])
             self._set()
+
+    def _crop(self, wanted, places, script) -> list[dict]:
+        """Cắt hình theo khung AI chỉ ra. Khung hỏng hoặc trùng thì bỏ, không làm hỏng cả bài."""
+        count = max(1, sum(h["loai"] == "hinh_thanh" for h in script["hoat_dong"]))
+        out, taken = [], []
+        with Session.begin() as db:
+            db.query(File).filter_by(job_id=self.id, kind="hinh").delete()
+            for h in wanted:
+                if len(out) == MAX_PICTURES:
+                    break
+                if not 1 <= h["anh"] <= len(places) or len(h["box_2d"]) != 4:
+                    continue
+                file_id, mime, page = places[int(h["anh"]) - 1]
+                if any(where == (file_id, page) and _overlap(box, h["box_2d"]) > 0.6 for where, box in taken):
+                    continue
+                try:
+                    cut = sources.crop(db.get(File, file_id).content, mime, page, h["box_2d"])
+                except Exception:
+                    log.exception("Không cắt được hình từ %s trang %s", file_id, page + 1)
+                    continue
+                if not cut:
+                    continue
+                taken.append(((file_id, page), h["box_2d"]))
+                item = {"id": f"h{len(out) + 1}", "nhan": h["nhan"].strip()[:160], "loai": h["loai"], "thu": max(1, min(count, int(h["hinh_thanh_thu"])))}
+                f = File(user_id=self.user_id, kind="hinh", name=f"{item['id']}.png", mime="image/png", size=len(cut[0]), content=cut[0], job_id=self.id, meta={"cm": cut[1]})
+                db.add(f)
+                db.flush()
+                out.append({**item, "file_id": f.id})
+        return out
 
     def _plan_rows(self, spec) -> str:
         if spec["loai"] != "bai_hoc":
@@ -264,7 +304,7 @@ class Runner:
 
     def _library(self, spec):
         picked = self.options.get("sources") or []
-        texts, images, used, notes = [], [], [], []
+        texts, images, used, notes, places = [], [], [], [], []
         with Session() as db:
             q = db.query(File).filter_by(user_id=self.user_id, kind="source")
             if picked:
@@ -272,7 +312,7 @@ class Runner:
                     f = q.filter_by(id=item["id"]).first()
                     if not f:
                         raise sources.SourceError("Một tài liệu bạn chọn đã bị xóa khỏi Thư viện.")
-                    self._take(f, item.get("pages") or "", spec, texts, images, used)
+                    self._take(f, item.get("pages") or "", spec, texts, images, used, places)
             else:
                 for f in q.order_by(File.created_at.desc()).limit(60):
                     if f.mime != "application/pdf" and not f.pages:
@@ -283,18 +323,20 @@ class Runner:
                         # Chỉ tự mở sách scan đã ghi đúng lớp, để không tốn lượt AI đọc nhầm sách
                         if images or not f.meta.get("lop") or len(f.pages) <= sources.MAX_IMAGE_PAGES or not (hit := self._toc_pages(f, spec)):
                             continue
-                        self._take_scan(f, hit[1], images, used, hit[0])
+                        self._take_scan(f, hit[1], images, used, places, hit[0])
                         continue
                     found = sources.find_lesson(f.pages or [], spec["ten_bai"])
                     if found:
                         self._add_text(f, found, texts, used)
+                        self._add_pictures(f, found, images, places)
                         if len(used) == 2:
                             break
-        return texts, images[: sources.MAX_IMAGE_PAGES], used, notes
+        return texts, images[: sources.MAX_IMAGE_PAGES], used, notes, places[: sources.MAX_IMAGE_PAGES]
 
-    def _take(self, f, page_spec, spec, texts, images, used):
+    def _take(self, f, page_spec, spec, texts, images, used, places):
         if f.mime.startswith("image/"):
             images.append((f.mime, f.content))
+            places.append((f.id, f.mime, 0))
             used.append(f.name)
             return
         total = len(f.pages or [])
@@ -309,16 +351,24 @@ class Runner:
             pages = pages or list(range(total))
             if len(pages) > sources.MAX_IMAGE_PAGES and not name:
                 raise sources.SourceError(f"Mỗi lần chỉ đọc được {sources.MAX_IMAGE_PAGES} trang scan. Hãy ghi khoảng trang ngắn hơn.")
-            self._take_scan(f, pages, images, used, name)
+            self._take_scan(f, pages, images, used, places, name)
             return
         if pages is None:
             pages = sources.find_lesson(f.pages, spec["ten_bai"]) or list(range(min(total, 15)))
         self._add_text(f, pages, texts, used)
+        self._add_pictures(f, pages, images, places)
 
-    def _take_scan(self, f, pages, images, used, name=""):
+    def _take_scan(self, f, pages, images, used, places, name=""):
         pages = pages[: sources.MAX_IMAGE_PAGES]
         images += sources.render_pages(f.content, pages)
+        places += [(f.id, f.mime, n) for n in pages]
         used.append(f"{f.name}, trang tệp {pages[0] + 1} đến {pages[-1] + 1}" + (f" ({name})" if name else ""))
+
+    def _add_pictures(self, f, pages, images, places):
+        """PDF có chữ: gửi kèm ảnh trang nếu bài ngắn, để cắt được hình. Ollama thường không đọc được ảnh nên bỏ qua."""
+        if f.mime == "application/pdf" and len(pages) <= 8 and self.gw.ai["provider"] != "ollama":
+            images += sources.render_pages(f.content, pages)
+            places += [(f.id, f.mime, n) for n in pages]
 
     def _add_text(self, f, pages, texts, used):
         room = MAX_SOURCE_CHARS - sum(len(t["chu"]) for t in texts)
@@ -327,15 +377,6 @@ class Runner:
             texts.append({"ten": f.name, "chu": docx_engine.mask_names(body, self.profile.get("ho_ten", ""))})
             unit = "trang" if f.mime == "application/pdf" else "phần"
             used.append(f"{f.name}, {unit} {pages[0] + 1} đến {pages[-1] + 1}")
-
-    def script(self):
-        spec = self.data["spec"]
-        with self.step("script", "meo", "Dựng kịch bản tiết học") as done:
-            result = agents.script(self.gw, spec, self.data["brief"])
-            total = sum(int(h["phut"]) for h in result["hoat_dong"])
-            self.data["script"] = result
-            done["summary"] = f"{len(result['hoat_dong'])} hoạt động, tổng {total} phút: " + "; ".join(f"{h['ten']} ({h['phut']} phút)" for h in result["hoat_dong"])
-            self._set()
 
     def _prepare(self) -> tuple[bytes, list[dict]]:
         """Mẫu đã nhân đủ số hoạt động hình thành kiến thức theo kịch bản. Tính lại từ mẫu gốc nên luôn cho cùng kết quả."""
@@ -355,7 +396,37 @@ class Runner:
     def _render(self, values) -> bytes:
         content, slots = self._prepare()
         own = {s["id"]: self.profile.get(s["tu_dien"], "") for s in slots if s.get("tu_dien")}
-        return docx_engine.fill(content, slots, {**values, **own})
+        return docx_engine.fill(content, slots, {**values, **own}, self._pictures())
+
+    def _pictures(self) -> dict[str, tuple[bytes, float]]:
+        items = self.data.get("hinh") or []
+        if not items:
+            return {}
+        with Session() as db:
+            files = {f.id: f for f in db.query(File).filter_by(job_id=self.id, kind="hinh")}
+            return {h["id"]: (files[h["file_id"]].content, files[h["file_id"]].meta["cm"]) for h in items if h["file_id"] in files}
+
+    def _place_pictures(self, values, slots):
+        """Hình nào AI quên đặt thì thêm vào cuối phần hình thành kiến thức tương ứng; hình đặt nhiều lần chỉ giữ lần đầu."""
+        seen = set()
+        for s in slots:
+            if s["id"] not in values:
+                continue
+            inline = s["kind"] == "line"
+
+            def once(m):
+                if inline or m.group(1) in seen:
+                    return ""
+                seen.add(m.group(1))
+                return m.group(0)
+            values[s["id"]] = docx_engine.PICTURE.sub(once, values[s["id"]])
+        for h in self.data.get("hinh") or []:
+            if h["id"] in seen:
+                continue
+            body = [s for s in slots if s["kind"] != "line" and s["id"] in values and values[s["id"]].strip() != docx_engine.EMPTY]
+            home = [s for s in body if s.get("lan") == h["thu"]] or [s for s in body if "hinh thanh" in sources.norm(s["ten"])]
+            if home:
+                values[home[-1]["id"]] += f"\n[[{h['id']}]]"
 
     def write(self):
         d = self.data
@@ -366,30 +437,27 @@ class Runner:
             text = self._template_text()
             args = (self.gw, d["spec"], d["brief"], d["script"], self.profile, text)
             want_sheet = bool(self.options.get("worksheet"))
-            values = agents.write(*args, ids, want_sheet)
+            pictures = d.get("hinh") or []
+            values, sheet = agents.write(*args, ids, want_sheet, pictures)
             missing = [i for i in ids if i not in values]
             if missing:
                 self._note(f"Còn thiếu {len(missing)} mục, đang viết bù")
-                values |= agents.write(*args, missing, want_sheet, "Các mục khác đã viết xong, lần này chỉ viết những mục trên.")
+                values |= agents.write(*args, missing, False, pictures, "Các mục khác đã viết xong, lần này chỉ viết những mục trên.")[0]
                 missing = [i for i in ids if i not in values]
             if len(missing) > len(ids) / 3:
                 raise ai.AIError("output", f"AI bỏ trống {len(missing)}/{len(ids)} mục của mẫu. Thử lại hoặc chọn model mạnh hơn.")
+            self._place_pictures(values, slots)
             self._render(values)  # thử điền ngay để lỗi lộ ra sớm
-            d["slots"] = values
-            done["summary"] = f"Đã viết {len(values)}/{len(ids)} mục của mẫu"
-            self._set()
+            done["summary"] = f"Đã viết {len(values)}/{len(ids)} mục của mẫu" + (f", dán {len(pictures)} hình cắt từ SGK" if pictures else "")
+        if sheet:
+            self._sheet(sheet, "Dựng phiếu học tập")
+        d["slots"], d["worksheet"] = values, sheet
+        self._set()
 
-    def worksheet(self, notes=""):
-        d = self.data
-        if not self.options.get("worksheet"):
-            d["worksheet"] = None
-            return
-        with self.step("worksheet", "gau", "Sửa phiếu học tập" if notes else "Làm phiếu học tập") as done:
-            data = agents.worksheet(self.gw, d["spec"], d["brief"], d["script"], d["slots"], notes)
-            worksheet.build(data, d["spec"])
-            d["worksheet"] = data
-            done["summary"] = f"{len(data['phan'])} phần, {sum(len(p['cau']) for p in data['phan'])} câu, có đáp án"
-            self._set()
+    def _sheet(self, sheet, doing):
+        with self.step("worksheet", "gau", doing) as done:
+            worksheet.build(sheet, self.data["spec"])
+            done["summary"] = f"{len(sheet['phan'])} phần, {sum(len(p['cau']) for p in sheet['phan'])} câu, có đáp án"
 
     def _facts(self) -> list[str]:
         """Những điều máy đếm được, không cần AI."""
@@ -402,59 +470,49 @@ class Runner:
             out.append(f"Kịch bản dài {total} phút trong khi thời lượng là {want} phút.")
         return out
 
-    def _ask_review(self):
-        d = self.data
-        return agents.review(self.gw, d["spec"], d["brief"], self._template_text(), d["slots"], d["worksheet"], self._facts())
-
     def review(self):
-        d = self.data
+        """Một lượt vừa soát vừa sửa lỗi nặng. Chỗ đã sửa được liệt kê để giáo viên nhìn lại, không gọi AI soát thêm lần nữa."""
+        d, names = self.data, self.data["ten_muc"]
         with self.step("review", "tho", "Soát kiến thức, đáp án và thời lượng") as done:
-            result = self._ask_review()
+            result = agents.review(self.gw, d["spec"], d["brief"], names, d["slots"], d["worksheet"], self._facts())
+            fixes, sheet_fixes = result.pop("muc_sua"), result.pop("phieu_sua")
             serious = [v for v in result["van_de"] if v["muc_do"] == "nghiem_trong"]
+            fixes = {k: v for k, v in fixes.items() if any(k in re.findall(r"\bs\d+\b", v["o_dau"]) for v in serious)}
             done["summary"] = f"{len(serious)} lỗi nặng, {len(result['van_de']) - len(serious)} góp ý nhỏ. {result['nhan_xet_chung']}"
-        if serious:
-            notes = _notes(serious)
-            sheet = [v for v in serious if "phiếu" in v["o_dau"].lower()]
-            if len(sheet) < len(serious):
-                self._apply(notes, "Sửa các lỗi Thỏ Mây tìm ra")
-            if sheet and d["worksheet"]:
-                self.worksheet(_notes(sheet))
-            with self.step("review", "tho", "Soát lại sau khi sửa") as done:
-                first, result = result, self._ask_review()
-                left = [v for v in result["van_de"] if v["muc_do"] == "nghiem_trong"]
-                result["da_sua"] = [f"{v['o_dau']}: {v['van_de']}" for v in first["van_de"] if v["muc_do"] == "nghiem_trong"]
-                done["summary"] = f"Còn {len(left)} lỗi nặng cần bạn xem" if left else "Không còn lỗi nặng"
-        names = d["ten_muc"]
+        fixed = [v for v in serious if set(re.findall(r"\bs\d+\b", v["o_dau"])) & set(fixes)]
+        if fixes:
+            with self.step("revise", "cao", "Sửa các lỗi Thỏ Mây tìm ra") as done:
+                merged = {**d["slots"], **fixes}
+                self._place_pictures(merged, self._prepare()[1])
+                self._render(merged)
+                d["slots"] = merged
+                done["summary"] = "Đã sửa: " + "; ".join(names.get(k, k) for k in fixes)
+        if d["worksheet"] and (changed := _fix_sheet(d["worksheet"], sheet_fixes)):
+            self._sheet(d["worksheet"], "Sửa phiếu học tập")
+            fixed += [v for v in serious if v not in fixed and any(sources.norm(v["o_dau"]) == f"phieu phan {a} cau {b}" for a, b in changed)]
         for v in result["van_de"]:
             v["o_dau"] = re.sub(r"\bs\d+\b", lambda m: names.get(m.group(0), m.group(0)), v["o_dau"])
+        result["da_sua"] = [f"{v['o_dau']}: {v['van_de']}" for v in fixed]
+        result["van_de"] = [v for v in result["van_de"] if v not in fixed]
         d["review"] = {**result, "may_kiem": self._facts()}
         self._set()
 
-    def _apply(self, notes, doing):
+    def revise(self):
+        """Giáo viên yêu cầu sửa: một lượt AI, chỉ sửa phần liên quan."""
         d = self.data
-        with self.step("revise", "cao", doing) as done:
-            changed = agents.revise(self.gw, d["spec"], d["brief"], self._template_text(), d["slots"], notes)
+        with self.step("revise", "cao", "Sửa theo nhận xét của bạn") as done:
+            changed, sheet = agents.revise(self.gw, d["spec"], d["brief"], d["ten_muc"], d["slots"], d["revision"], d.get("worksheet"))
             merged = {**d["slots"], **changed}
             self._render(merged)
-            d["slots"] = merged
-            names = d["ten_muc"]
-            done["summary"] = "Đã sửa: " + "; ".join(names[k] for k in changed) if changed else "Không có mục nào trong giáo án phải đổi"
-            self._set()
-        return bool(changed)
-
-    def revise(self):
-        """Giáo viên yêu cầu sửa: chỉ sửa phần liên quan rồi soát lại."""
-        d, notes = self.data, self.data["revision"]
-        if "applied" not in d:
-            d["applied"] = self._apply(f"Giáo viên yêu cầu: {notes}", "Sửa theo nhận xét của bạn")
-            self._set()
-        if d["worksheet"] and "sheet_done" not in d and (d["applied"] or "phiếu" in notes.lower()):
-            self.worksheet(notes)
-            d["sheet_done"] = True
-        d.pop("review", None)
-        self.review()
+            done["summary"] = "Đã sửa: " + "; ".join(d["ten_muc"][k] for k in changed) if changed else "Không có mục nào trong giáo án phải đổi"
+        if sheet:
+            self._sheet(sheet, "Sửa phiếu học tập")
+            d["worksheet"] = sheet
+        d["slots"] = merged
+        d["review"] = {"nhan_xet_chung": "", "van_de": [], "da_sua": [], "chua_soat": True, "may_kiem": self._facts()}
         for key in ("revision", "applied", "sheet_done"):
             d.pop(key, None)
+        self._set()
 
     def publish(self):
         """Ghi tệp thật. Mỗi lần sửa là một phiên bản mới, bản cũ và mẫu gốc không bị ghi đè."""
@@ -497,8 +555,57 @@ def _profile_slot(name: str) -> str | None:
     return None
 
 
-def _notes(items) -> str:
-    return "\n".join(f"- [{v['o_dau']}] {v['van_de']} Cách sửa: {v['cach_sua']}" for v in items)
+def _overlap(a, b) -> float:
+    """Phần giao nhau so với khung nhỏ hơn."""
+    high, wide = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
+    small = min((x[2] - x[0]) * (x[3] - x[1]) for x in (a, b))
+    return high * wide / small if high > 0 and wide > 0 and small > 0 else 0.0
+
+
+def _fix_sheet(sheet, fixes) -> list[tuple[int, int]]:
+    changed = []
+    for x in fixes:
+        parts = sheet["phan"]
+        if not (1 <= x["phan"] <= len(parts) and 1 <= x["cau"] <= len(parts[x["phan"] - 1]["cau"])):
+            continue
+        q = parts[x["phan"] - 1]["cau"][x["cau"] - 1]
+        q.update(noi_dung=x["noi_dung"], dap_an=x["dap_an"])
+        if x.get("lua_chon"):
+            q["lua_chon"] = x["lua_chon"]
+        changed.append((x["phan"], x["cau"]))
+    return changed
+
+
+def fit_minutes(parts: list[dict], total: int) -> None:
+    """AI cộng phút hay lệch vài phút: dồn phần lệch vào hoạt động dài nhất. Lệch nhiều thì để nguyên và báo giáo viên."""
+    gap = total - sum(int(h["phut"]) for h in parts)
+    if parts and gap and abs(gap) <= max(5, total // 9):
+        longest = max(parts, key=lambda h: h["phut"])
+        if longest["phut"] + gap >= 5:
+            longest["phut"] = int(longest["phut"]) + gap
+
+
+SUBJECTS = {"tin hoc": "Tin học", "toan": "Toán", "ngu van": "Ngữ văn", "tieng viet": "Tiếng Việt", "tieng anh": "Tiếng Anh", "vat li": "Vật lí", "vat ly": "Vật lí", "hoa hoc": "Hóa học", "sinh hoc": "Sinh học", "lich su": "Lịch sử", "dia li": "Địa lí", "dia ly": "Địa lí", "cong nghe": "Công nghệ", "khoa hoc tu nhien": "Khoa học tự nhiên", "giao duc cong dan": "Giáo dục công dân", "dao duc": "Đạo đức", "am nhac": "Âm nhạc", "mi thuat": "Mĩ thuật", "my thuat": "Mĩ thuật"}
+
+
+def quick_spec(request: str, profile: dict) -> dict | None:
+    """Câu quen thuộc như “Soạn bài 19 Tin học 10” thì tự hiểu, khỏi tốn một lượt AI. Không chắc thì trả None để MIMI đọc."""
+    text = sources.norm(request)
+    lessons = re.findall(r"\bbai (\d{1,2})\b", text)
+    if len(lessons) != 1 or not re.match(r"(hay |giup minh |giup em )?(soan|lam|viet)( cho (minh|em))?( giao an| khbd| ke hoach bai day)?( tin hoc| tin)? bai \d", text) or re.search(r"\b(hoat dong trai nghiem|sinh hoat|ngoai khoa|on tap|kiem tra)\b", text):
+        return None
+    subjects = {v for k, v in SUBJECTS.items() if re.search(rf"\b{k}\b", text)}
+    if len(subjects) > 1:
+        return None
+    subject = subjects.pop() if subjects else (profile.get("mon") or "").strip()
+    grades = set(re.findall(r"\b(?:lop|khoi|" + "|".join(SUBJECTS) + r") (1[0-2]|[1-9])\b", text)) or set(re.findall(r"\b(1[0-2]|[1-9])\b", profile.get("lop") or ""))
+    if not subject or "," in subject or len(grades) != 1:
+        return None
+    grade = int(grades.pop())
+    periods = re.search(r"\b(\d{1,2}) tiet\b", text)
+    level = "tieu_hoc" if grade < 6 else "thcs" if grade < 10 else "thpt"
+    return {"loai": "bai_hoc", "ten_bai": f"Bài {lessons[0]}", "mon": subject, "lop": str(grade), "cap": level, "bo_sach": (profile.get("bo_sach") or "").strip(), "so_tiet": int(periods.group(1)) if periods else 0,
+            "phut_moi_tiet": 35 if grade < 6 else 45, "yeu_cau_them": request.strip(), "cau_hoi": ""}
 
 
 def builtin_templates() -> dict[str, dict]:

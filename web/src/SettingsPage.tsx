@@ -67,7 +67,7 @@ function Ai({ data, reload }: { data: Settings; reload: () => void }) {
             {models?.map((m) => <option key={m.id} value={m.id}>{m.ten && m.ten !== m.id ? `${m.ten} (${m.id})` : m.id}</option>)}
           </select>
         </label>
-        <label>Giới hạn lượt AI mỗi ngày<input className="short" type="number" min={1} max={2000} value={limit} onChange={(e) => setLimit(e.target.value)} required /><small>Hôm nay đã dùng {data.used_today} lượt. Một giáo án thường tốn 6 đến 10 lượt. Hết lượt thì việc tạm dừng, không mất phần đã làm.</small></label>
+        <label>Giới hạn lượt AI mỗi ngày<input className="short" type="number" min={1} max={2000} value={limit} onChange={(e) => setLimit(e.target.value)} required /><small>Hôm nay đã dùng {data.used_today} lượt. Một giáo án thường tốn 3 lượt, lần đầu dùng mẫu hoặc SGK mới tốn thêm 1 đến 2 lượt. Hết lượt thì việc tạm dừng, không mất phần đã làm.</small></label>
         {p === "gemini" && <label className="check"><input type="checkbox" checked={web} onChange={(e) => setWeb(e.target.checked)} />Cho Thỏ Mây tra web khi Thư viện không có bài</label>}
         <Fault>{act.error}</Fault>
         {ok && <p className="done" role="status">{ok}</p>}
