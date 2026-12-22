@@ -1,0 +1,122 @@
+{
+ "ten": "Mẫu tạm: Kế hoạch bài dạy Tiểu học",
+ "dung_cho": "bai_hoc",
+ "cap": [
+  "tieu_hoc"
+ ],
+ "nhan_xet": "Khung dựng theo Phụ lục 3 Công văn 2345, dùng tạm khi bạn chưa tải mẫu riêng.",
+ "slots": [
+  {
+   "kind": "line",
+   "start": "b1",
+   "end": "b1",
+   "ten": "Họ tên giáo viên",
+   "huong_dan": "",
+   "id": "s1"
+  },
+  {
+   "kind": "line",
+   "start": "b2",
+   "end": "b2",
+   "ten": "Môn học và lớp",
+   "huong_dan": "",
+   "id": "s2"
+  },
+  {
+   "kind": "line",
+   "start": "b3",
+   "end": "b3",
+   "ten": "Tên bài và số tiết",
+   "huong_dan": "",
+   "id": "s3"
+  },
+  {
+   "kind": "line",
+   "start": "b4",
+   "end": "b4",
+   "ten": "Ngày dạy",
+   "huong_dan": "Giáo viên không cho biết thì giữ dấu chấm.",
+   "id": "s4"
+  },
+  {
+   "kind": "block",
+   "start": "b6",
+   "end": "b6",
+   "ten": "Yêu cầu cần đạt",
+   "huong_dan": "Kiến thức, kĩ năng; năng lực; phẩm chất.",
+   "id": "s5"
+  },
+  {
+   "kind": "block",
+   "start": "b8",
+   "end": "b8",
+   "ten": "Đồ dùng dạy học",
+   "huong_dan": "Tách phần giáo viên và phần học sinh.",
+   "id": "s6"
+  },
+  {
+   "kind": "block",
+   "start": "b13",
+   "end": "b13",
+   "ten": "Khởi động, kết nối, hoạt động của giáo viên",
+   "huong_dan": "Đánh số bước 1, 2, 3… để hai cột khớp nhau.",
+   "id": "s7"
+  },
+  {
+   "kind": "block",
+   "start": "b14",
+   "end": "b14",
+   "ten": "Khởi động, kết nối, hoạt động của học sinh",
+   "huong_dan": "Đánh số bước 1, 2, 3… để hai cột khớp nhau.",
+   "id": "s8"
+  },
+  {
+   "kind": "block",
+   "start": "b16",
+   "end": "b16",
+   "ten": "Khám phá, hoạt động của giáo viên",
+   "huong_dan": "Đánh số bước 1, 2, 3… để hai cột khớp nhau. Tiết ôn tập thì ghi: Không có trong tiết này.",
+   "id": "s9"
+  },
+  {
+   "kind": "block",
+   "start": "b17",
+   "end": "b17",
+   "ten": "Khám phá, hoạt động của học sinh",
+   "huong_dan": "Đánh số bước 1, 2, 3… để hai cột khớp nhau. Tiết ôn tập thì ghi: Không có trong tiết này.",
+   "id": "s10"
+  },
+  {
+   "kind": "block",
+   "start": "b19",
+   "end": "b19",
+   "ten": "Luyện tập, thực hành, hoạt động của giáo viên",
+   "huong_dan": "Đánh số bước 1, 2, 3… để hai cột khớp nhau.",
+   "id": "s11"
+  },
+  {
+   "kind": "block",
+   "start": "b20",
+   "end": "b20",
+   "ten": "Luyện tập, thực hành, hoạt động của học sinh",
+   "huong_dan": "Đánh số bước 1, 2, 3… để hai cột khớp nhau.",
+   "id": "s12"
+  },
+  {
+   "kind": "block",
+   "start": "b22",
+   "end": "b22",
+   "ten": "Vận dụng, trải nghiệm, hoạt động của giáo viên",
+   "huong_dan": "Đánh số bước 1, 2, 3… để hai cột khớp nhau.",
+   "id": "s13"
+  },
+  {
+   "kind": "block",
+   "start": "b23",
+   "end": "b23",
+   "ten": "Vận dụng, trải nghiệm, hoạt động của học sinh",
+   "huong_dan": "Đánh số bước 1, 2, 3… để hai cột khớp nhau.",
+   "id": "s14"
+  }
+ ]
+}

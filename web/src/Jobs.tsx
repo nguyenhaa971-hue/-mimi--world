@@ -1,0 +1,133 @@
+import { useEffect, useRef, useState } from "react";
+import { api, contentUrl, isActive, type FileItem, type Job, type JobSummary, type Settings, when } from "./api";
+import Composer from "./Composer";
+import { ConfirmButton, Face, Fault, go, StatusChip, useAction, useData, Who } from "./ui";
+
+export function JobList({ jobs, error, settings, reload }: { jobs: JobSummary[] | null; error?: string; settings: Settings | null; reload: () => void }) {
+  return (
+    <>
+      <h1 className="hand">Giao việc</h1>
+      <Composer settings={settings} onSent={(id) => { reload(); go(`/viec/${id}`); }} />
+      <h2>Đã giao</h2>
+      <Fault>{error}</Fault>
+      {jobs?.length === 0 && <p className="empty">Chưa có việc nào. Nói tên một bài ở trên, đội sẽ bắt đầu ngay.</p>}
+      <ul className="rows">
+        {jobs?.map((j) => <li key={j.id}><a href={`#/viec/${j.id}`}><b>{j.title}</b><time>{when(j.created_at)}</time><StatusChip status={j.status} /></a></li>)}
+      </ul>
+    </>
+  );
+}
+
+const SOURCE: Record<string, string> = {
+  sgk: "Bám tài liệu trong Thư viện của bạn",
+  web: "Thư viện chưa có bài này, nội dung dựa vào kết quả tra web",
+  khong: "Không có nguồn khớp bài này. Nội dung dựa vào hiểu biết chung của AI, cần bạn đọc kỹ",
+};
+
+export function JobView({ id, onChange }: { id: string; onChange: () => void }) {
+  const [pace, setPace] = useState<number | null>(1500);
+  const { data: job, error, reload } = useData<Job>(`/jobs/${id}`, pace);
+  const act = useAction();
+  const [note, setNote] = useState("");
+  const [reply, setReply] = useState("");
+  useEffect(() => { if (job) { setPace(isActive(job.status) ? 1500 : null); onChange(); } }, [job?.status]);
+  if (error && !job) return <><p><a href="#/viec">Về danh sách việc</a></p><Fault>{error.message}</Fault></>;
+  if (!job) return <p>Đang mở…</p>;
+  const send = (path: string, body?: unknown) => act.run(async () => { await api(`/jobs/${id}/${path}`, { method: "POST", body }); setNote(""); setReply(""); await reload(); onChange(); });
+  const latest = job.files.filter((f) => f.version === job.version);
+  const older = job.files.filter((f) => f.version !== job.version);
+  const lesson = latest.find((f) => f.meta.vai_tro === "giao_an");
+  const serious = job.review?.van_de.filter((v) => v.muc_do === "nghiem_trong") ?? [], minor = job.review?.van_de.filter((v) => v.muc_do === "nen_sua") ?? [];
+  const finished = job.status === "WAITING_APPROVAL" || job.status === "COMPLETED";
+  return (
+    <>
+      <p className="back"><a href="#/viec">Tất cả công việc</a></p>
+      <header className="job-head"><h1>{job.title}</h1><StatusChip status={job.status} /></header>
+      <p className="quote">{job.request}</p>
+
+      {job.status === "WAITING_INFO" && (
+        <form className="panel panel-ask" onSubmit={(e) => { e.preventDefault(); send("reply", { text: reply }); }}>
+          <div className="speech"><Face id="mimi" /><p>{job.question}</p></div>
+          <div className="ask"><label className="sr" htmlFor="reply">Trả lời MIMI</label><input id="reply" value={reply} onChange={(e) => setReply(e.target.value)} required autoFocus placeholder="Trả lời MIMI" /><button className="btn" disabled={act.busy}>Gửi</button></div>
+        </form>
+      )}
+      {job.error && <div className="panel panel-stop"><p>{job.error}</p>{(job.status === "PAUSED" || job.status === "FAILED") && <button className="btn" disabled={act.busy} onClick={() => send("resume")}>Tiếp tục</button>}</div>}
+
+      <div className="job-grid">
+        <section aria-label="Kết quả">
+          {finished && job.review && (
+            <div className="panel">
+              <h2>Trước khi duyệt</h2>
+              <ul className="checks">
+                {job.sources && <li className={job.sources.muc === "sgk" ? "ok" : "warn"}>{SOURCE[job.sources.muc]}.{job.sources.thu_vien.length > 0 && <small>{job.sources.thu_vien.join("; ")}</small>}
+                  {job.sources.web.length > 0 && <small>{job.sources.web.map((w) => <a key={w.url} href={w.url} target="_blank" rel="noreferrer noopener">{w.ten}</a>)}</small>}
+                  {job.sources.ghi_chu.map((g) => <small key={g}>{g}</small>)}</li>}
+                {job.template && <li className={job.template.tam ? "warn" : "ok"}>{job.template.tam ? `Đang dùng ${job.template.ten.replace("Mẫu tạm", "mẫu tạm")}. Tải mẫu của bạn lên Thư viện để đúng thể thức trường.` : `Viết trên mẫu “${job.template.ten}”.`}</li>}
+                {job.review.may_kiem.map((m) => <li className="warn" key={m}>{m}</li>)}
+                {serious.map((v, i) => <li className="bad" key={i}><b>{v.o_dau}:</b> {v.van_de}<small>Gợi ý: {v.cach_sua}</small></li>)}
+                {job.confirm.map((c) => <li className="warn" key={c}>Cần bạn xác nhận: {c}</li>)}
+                {serious.length === 0 && <li className="ok">Thỏ Mây không còn thấy lỗi nặng về kiến thức hay đáp án. AI vẫn có thể sót, bạn đọc lại một lượt nhé.</li>}
+              </ul>
+              {minor.length > 0 && <details><summary>{minor.length} góp ý nhỏ của Thỏ Mây</summary><ul>{minor.map((v, i) => <li key={i}><b>{v.o_dau}:</b> {v.van_de} {v.cach_sua}</li>)}</ul></details>}
+            </div>
+          )}
+          {latest.length > 0 && <div className="files">{latest.map((f) => <a key={f.id} className="btn btn-soft" href={contentUrl(f.id)} download>Tải {f.meta.vai_tro === "phieu" ? "phiếu học tập" : "giáo án"}</a>)}</div>}
+          {finished && (
+            <div className="decide">
+              {job.status === "WAITING_APPROVAL" && <button className="btn" disabled={act.busy} onClick={() => send("approve")}>Duyệt</button>}
+              <form className="ask" onSubmit={(e) => { e.preventDefault(); send("revise", { text: note }); }}>
+                <label className="sr" htmlFor="note">Điều cần sửa</label>
+                <input id="note" value={note} onChange={(e) => setNote(e.target.value)} required placeholder="Cần sửa gì? Ví dụ: phần khởi động đổi thành trò chơi" />
+                <button className="btn btn-soft" disabled={act.busy}>Yêu cầu sửa</button>
+              </form>
+            </div>
+          )}
+          <Fault>{act.error}</Fault>
+          {latest.length > 0 && <Preview files={latest} first={lesson?.id} />}
+          {latest.length === 0 && isActive(job.status) && <p className="empty">Giáo án sẽ hiện ở đây khi Cáo Cam viết xong.</p>}
+          {older.length > 0 && <details><summary>Các bản trước</summary><ul>{older.map((f) => <li key={f.id}><a href={contentUrl(f.id)} download>{f.name}</a></li>)}</ul></details>}
+        </section>
+
+        <section className="log" aria-label="Nhật ký làm việc" aria-live="polite">
+          <h2>Nhật ký</h2>
+          <ol>
+            {job.steps.map((s) => <li key={s.id} className={`log-${s.status}`}><Face id={s.agent} small /><div><Who id={s.agent} /><p>{s.summary}</p></div></li>)}
+          </ol>
+          <p className="muted">Đã dùng {job.ai_calls} lượt AI.</p>
+          {!["COMPLETED", "CANCELLED"].includes(job.status) && <ConfirmButton label="Hủy việc" ask="Dừng việc này?" disabled={act.busy} onYes={() => send("cancel")} />}
+          {!isActive(job.status) && <ConfirmButton label="Xóa việc" ask="Xóa cả tệp đã tạo?" disabled={act.busy} onYes={() => act.run(async () => { await api(`/jobs/${id}`, { method: "DELETE" }); onChange(); go("/viec"); })} />}
+        </section>
+      </div>
+    </>
+  );
+}
+
+function Preview({ files, first }: { files: FileItem[]; first?: string }) {
+  const [id, setId] = useState(first ?? files[0].id);
+  const box = useRef<HTMLDivElement>(null);
+  const [state, setState] = useState("Đang mở bản xem trước…");
+  const current = files.some((f) => f.id === id) ? id : first ?? files[0].id;
+  useEffect(() => {
+    let live = true;
+    setState("Đang mở bản xem trước…");
+    (async () => {
+      try {
+        const [{ renderAsync }, res] = await Promise.all([import("docx-preview"), fetch(contentUrl(current))]);
+        if (!res.ok) throw new Error();
+        const blob = await res.blob();
+        if (!live || !box.current) return;
+        const page = document.createElement("div");
+        await renderAsync(blob, page, undefined, { inWrapper: false, ignoreLastRenderedPageBreak: true, useBase64URL: true });
+        if (live && box.current) { box.current.replaceChildren(page); setState(""); }
+      } catch { if (live) setState("Không xem trước được tệp này. Bạn vẫn tải về và mở bằng Word được."); }
+    })();
+    return () => { live = false; };
+  }, [current]);
+  return (
+    <div className="preview">
+      {files.length > 1 && <div className="seg" role="group" aria-label="Chọn tệp xem trước">{files.map((f) => <button key={f.id} aria-pressed={f.id === current} onClick={() => setId(f.id)}>{f.meta.vai_tro === "phieu" ? "Phiếu học tập" : "Giáo án"}</button>)}</div>}
+      {state && <p className="muted">{state}</p>}
+      <div className="sheet" ref={box} />
+    </div>
+  );
+}

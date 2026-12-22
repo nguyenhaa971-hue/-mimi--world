@@ -1,0 +1,58 @@
+export type AgentId = "mimi" | "tho" | "meo" | "cao" | "gau";
+export type JobStatus = "PLANNING" | "RUNNING" | "REVISING" | "WAITING_INFO" | "WAITING_APPROVAL" | "PAUSED" | "FAILED" | "COMPLETED" | "CANCELLED";
+export interface JobSummary { id: string; title: string; status: JobStatus; question: string | null; error: string | null; created_at: string; finished_at: string | null; agent?: AgentId | null }
+export interface Step { id: number; key: string; agent: AgentId; status: "running" | "done" | "failed"; summary: string; started_at: string; finished_at: string | null }
+export interface Slot { id: string; ten: string; kind: string }
+export interface TemplateMap { slots: Slot[]; nhan_xet: string; dung_cho: string; lop?: string; nhom?: unknown[]; ghi_chu?: string[] }
+export interface FileItem { id: string; kind: "template" | "source" | "output"; name: string; size: number; mime: string; version: number; job_id: string | null; created_at: string; meta: { map?: TemplateMap; mon?: string; lop?: string; so_trang?: number; scan?: boolean; vai_tro?: string; muc_luc?: { bai: { so: number; ten: string; trang: number }[] } } }
+export interface Builtin { id: string; name: string; meta: { map: TemplateMap } }
+export interface Issue { muc_do: "nghiem_trong" | "nen_sua"; o_dau: string; van_de: string; cach_sua: string }
+export interface Job extends JobSummary {
+  request: string; steps: Step[]; files: FileItem[]; ai_calls: number; version?: number; confirm: string[]; revisions: string[];
+  answers: { hoi: string; dap: string }[];
+  sources: { muc: "sgk" | "web" | "khong"; thu_vien: string[]; web: { ten: string; url: string }[]; ghi_chu: string[] } | null;
+  template: { file_id: string; ten: string; tam: boolean } | null;
+  review: { nhan_xet_chung: string; van_de: Issue[]; da_sua?: string[]; may_kiem: string[] } | null;
+}
+export interface Settings {
+  profile: Record<string, string>; ready: boolean; used_today: number; has_key: { gemini: boolean; openrouter: boolean }; gemini_auto: string[];
+  ai: { provider: "gemini" | "openrouter" | "ollama"; model: string; daily_limit: number; web_search: boolean; ollama_url: string };
+}
+export interface TeamMember { id: AgentId; ten: string; vai: string; viec: string; buoc_xong: number; luot_ai: number; gan_day: { job_id: string; title: string; status: string; summary: string }[] }
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) { super(message); }
+}
+
+export async function api<T = unknown>(path: string, options: { method?: string; body?: unknown; form?: FormData } = {}): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`/api${path}`, {
+      method: options.method ?? (options.body || options.form ? "POST" : "GET"),
+      headers: options.body ? { "content-type": "application/json" } : undefined,
+      body: options.form ?? (options.body ? JSON.stringify(options.body) : undefined),
+    });
+  } catch {
+    throw new ApiError(0, "Không kết nối được máy chủ. Kiểm tra cửa sổ chạy web còn mở không.");
+  }
+  if (res.ok) return res.json();
+  const detail = (await res.json().catch(() => null))?.detail;
+  if (res.status === 401 && path !== "/login") window.dispatchEvent(new Event("mimi:logout"));
+  throw new ApiError(res.status, typeof detail === "string" ? detail : res.status === 422 ? "Thông tin nhập chưa đủ hoặc quá dài." : `Máy chủ báo lỗi ${res.status}.`);
+}
+
+export const contentUrl = (id: string) => `/api/files/${encodeURIComponent(id)}/content`;
+export const isActive = (s: JobStatus) => s === "PLANNING" || s === "RUNNING" || s === "REVISING";
+export const STATUS: Record<JobStatus, string> = {
+  PLANNING: "Đang nhận việc", RUNNING: "Đang làm", REVISING: "Đang sửa", WAITING_INFO: "Cần bạn trả lời", WAITING_APPROVAL: "Chờ bạn duyệt",
+  PAUSED: "Tạm dừng", FAILED: "Gặp lỗi", COMPLETED: "Đã duyệt", CANCELLED: "Đã hủy",
+};
+export const AGENT: Record<AgentId, { ten: string; mau: string; noi: string }> = {
+  mimi: { ten: "MIMI", mau: "#d99a00", noi: "Trường Mimi" },
+  tho: { ten: "Thỏ Mây", mau: "#3f78c9", noi: "Thư viện" },
+  meo: { ten: "Mèo Lavender", mau: "#7d5bd0", noi: "Nhà hát" },
+  cao: { ten: "Cáo Cam", mau: "#d9601a", noi: "Tòa soạn" },
+  gau: { ten: "Gấu Nâu", mau: "#8a5a3a", noi: "Xưởng học liệu" },
+};
+export const when = (iso: string) => new Date(iso).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" });
+export const size = (n: number) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);

@@ -1,0 +1,103 @@
+import { useRef, useState } from "react";
+import { api, contentUrl, size, type Builtin, type FileItem, when } from "./api";
+import { ConfirmButton, Fault, useAction, useData } from "./ui";
+
+type Data = { files: FileItem[]; builtin: Builtin[] };
+
+export default function Library({ ready }: { ready: boolean }) {
+  const { data, error, reload } = useData<Data>("/files");
+  const [find, setFind] = useState("");
+  const files = (data?.files ?? []).filter((f) => f.name.toLowerCase().normalize("NFC").includes(find.toLowerCase().normalize("NFC")));
+  const of = (k: FileItem["kind"]) => files.filter((f) => f.kind === k);
+  return (
+    <>
+      <header className="job-head"><h1 className="hand">Thư viện</h1><input className="find" type="search" placeholder="Tìm theo tên tệp" aria-label="Tìm theo tên tệp" value={find} onChange={(e) => setFind(e.target.value)} /></header>
+      <Fault>{error?.message}</Fault>
+      <section>
+        <h2>Mẫu giáo án</h2>
+        <p>Tải lên khung trống hoặc một giáo án .docx bạn đã soạn. Cáo Cam giữ nguyên thể thức, chỉ thay phần nội dung theo bài. Có nhiều mẫu thì đội chọn mẫu cùng khối lớp, mẫu mới nhất trước.</p>
+        <Upload kind="template" accept=".docx" label="Tải mẫu lên" done={reload} />
+        <ul className="rows">{of("template").map((f) => <TemplateRow key={f.id} f={f} ready={ready} reload={reload} />)}</ul>
+        {data && !data.files.some((f) => f.kind === "template") && <p className="empty">Chưa có mẫu riêng nên đội đang dùng mẫu tạm: {data.builtin.map((b, i) => <span key={b.id}>{i > 0 && ", "}<a href={contentUrl(b.id)} download>{b.name.replace("Mẫu tạm: ", "")}</a></span>)}.</p>}
+      </section>
+      <section>
+        <h2>SGK và tài liệu</h2>
+        <p>Thỏ Mây đọc ở đây trước khi viết. Nên có SGK và phân phối chương trình. SGK bản scan phải ghi lớp để đội tự tìm bài theo mục lục.</p>
+        <Upload kind="source" accept=".pdf,.docx,.txt,.md,.png,.jpg,.jpeg" label="Tải tài liệu lên" done={reload} />
+        <ul className="rows">{of("source").map((f) => <SourceRow key={f.id} f={f} reload={reload} />)}</ul>
+      </section>
+      <section>
+        <h2>Tệp đội đã tạo</h2>
+        {data && !data.files.some((f) => f.kind === "output") && <p className="empty">Giáo án và phiếu học tập sẽ nằm ở đây.</p>}
+        <ul className="rows">{of("output").map((f) => <li key={f.id}><div className="row"><a href={contentUrl(f.id)} download><b>{f.name}</b></a><time>{when(f.created_at)}</time>{f.job_id && <a href={`#/viec/${f.job_id}`}>Xem công việc</a>}</div></li>)}</ul>
+      </section>
+    </>
+  );
+}
+
+function Upload({ kind, accept, label, done }: { kind: string; accept: string; label: string; done: () => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [meta, setMeta] = useState({ mon: "", lop: "" });
+  const [progress, setProgress] = useState("");
+  const [faults, setFaults] = useState<string[]>([]);
+  const [over, setOver] = useState(false);
+  const send = async (list: FileList | null) => {
+    if (!list?.length) return;
+    const bad: string[] = [];
+    let n = 0;
+    for (const file of Array.from(list)) {
+      setProgress(`Đang tải ${++n}/${list.length}: ${file.name}`);
+      const form = new FormData();
+      form.append("kind", kind);
+      form.append("mon", meta.mon);
+      form.append("lop", meta.lop);
+      form.append("file", file);
+      try { await api("/files", { form }); } catch (e) { bad.push(`${file.name}: ${(e as Error).message}`); }
+    }
+    setProgress("");
+    setFaults(bad);
+    if (input.current) input.current.value = "";
+    done();
+  };
+  return (
+    <div className={over ? "drop over" : "drop"} onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={(e) => { e.preventDefault(); setOver(false); send(e.dataTransfer.files); }}>
+      {kind === "source" && <><label>Môn<input value={meta.mon} onChange={(e) => setMeta({ ...meta, mon: e.target.value })} placeholder="Tin học" /></label><label>Lớp<input className="short" value={meta.lop} onChange={(e) => setMeta({ ...meta, lop: e.target.value })} placeholder="10" /></label></>}
+      <button className="btn btn-soft" disabled={!!progress} onClick={() => input.current?.click()}>{label}</button>
+      <span className="muted">{progress || "hoặc kéo tệp vào đây, chọn được nhiều tệp"}</span>
+      <input ref={input} type="file" hidden multiple accept={accept} onChange={(e) => send(e.target.files)} />
+      {faults.map((f) => <Fault key={f}>{f}</Fault>)}
+    </div>
+  );
+}
+
+function TemplateRow({ f, ready, reload }: { f: FileItem; ready: boolean; reload: () => void }) {
+  const act = useAction();
+  const map = f.meta.map;
+  return (
+    <li>
+      <div className="row"><a href={contentUrl(f.id)} download><b>{f.name}</b></a><span className="muted">{size(f.size)}</span>
+        <button className="btn-text" disabled={act.busy || !ready} onClick={() => act.run(async () => { await api(`/files/${f.id}/analyze`, { method: "POST" }); reload(); })}>{act.busy ? "Cáo Cam đang đọc" : map ? "Đọc lại mẫu" : "Đọc mẫu ngay"}</button>
+        <ConfirmButton label="Xóa" ask="Xóa mẫu này?" onYes={() => act.run(async () => { await api(`/files/${f.id}`, { method: "DELETE" }); reload(); })} /></div>
+      <Fault>{act.error}</Fault>
+      {map ? <details><summary>{map.nhan_xet} {map.slots.length} chỗ thay đổi theo bài{map.lop ? `, khối ${map.lop}` : ""}.</summary><ol className="slots">{map.slots.map((s) => <li key={s.id}>{s.ten}</li>)}</ol></details>
+        : <p className="muted">Chưa đọc. Cáo Cam sẽ tự đọc mẫu ở lần soạn đầu tiên{ready ? "" : ", sau khi bạn kết nối AI"}.</p>}
+    </li>
+  );
+}
+
+function SourceRow({ f, reload }: { f: FileItem; reload: () => void }) {
+  const act = useAction();
+  const [meta, setMeta] = useState({ mon: f.meta.mon ?? "", lop: f.meta.lop ?? "" });
+  const dirty = meta.mon !== (f.meta.mon ?? "") || meta.lop !== (f.meta.lop ?? "");
+  const lessons = f.meta.muc_luc?.bai.length;
+  return (
+    <li>
+      <div className="row"><a href={contentUrl(f.id)} download><b>{f.name}</b></a><span className="muted">{size(f.size)}{f.mime === "application/pdf" && `, ${f.meta.so_trang} trang${f.meta.scan ? ", bản scan" : ""}`}{lessons ? `, đã nhớ mục lục ${lessons} bài` : ""}</span>
+        <label>Môn<input value={meta.mon} onChange={(e) => setMeta({ ...meta, mon: e.target.value })} /></label><label>Lớp<input className="short" value={meta.lop} onChange={(e) => setMeta({ ...meta, lop: e.target.value })} /></label>
+        {dirty && <button className="btn-text" disabled={act.busy} onClick={() => act.run(async () => { await api(`/files/${f.id}`, { method: "PATCH", body: meta }); reload(); })}>Lưu</button>}
+        <ConfirmButton label="Xóa" ask="Xóa tài liệu này?" onYes={() => act.run(async () => { await api(`/files/${f.id}`, { method: "DELETE" }); reload(); })} /></div>
+      {f.meta.scan && !f.meta.lop && <p className="muted">Ghi lớp cho sách này để Thỏ Mây tự tìm bài.</p>}
+      <Fault>{act.error}</Fault>
+    </li>
+  );
+}

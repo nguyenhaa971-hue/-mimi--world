@@ -1,0 +1,23 @@
+# Chạy online miễn phí trên Render, dữ liệu nằm ở Supabase. Hướng dẫn: README.md
+services:
+  - type: web
+    name: mimi-world
+    runtime: python
+    plan: free
+    region: singapore
+    buildCommand: pip install -r backend/requirements.txt
+    startCommand: uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips='*'
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.13.5
+      - key: MIMI_HTTPS
+        value: "1"
+      - key: MIMI_MAX_UPLOAD_MB
+        value: "30"
+      - key: MIMI_SECRET
+        generateValue: true
+      - key: MIMI_SETUP_CODE
+        sync: false
+      - key: DATABASE_URL
+        sync: false
