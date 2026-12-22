@@ -1,0 +1,9 @@
+# Dữ liệu riêng: tài khoản, API key, mẫu giáo án, SGK, giáo án đã soạn
+data/
+.env
+*.db
+.venv/
+node_modules/
+__pycache__/
+.pytest_cache/
+*.tsbuildinfo
