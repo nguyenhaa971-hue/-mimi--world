@@ -1,13 +1,13 @@
-import { Component, lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Component, lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AGENT, api, isActive, type AgentId, type JobSummary, type Settings } from "./api";
-import type { CityState, Mood } from "./City";
+import { Director, TEAM, type Line, type SceneData } from "./scene";
 import Library from "./Library";
 import { JobList, JobView } from "./Jobs";
 import SettingsPage from "./SettingsPage";
 import Login from "./Login";
 import Team from "./Team";
 import Composer from "./Composer";
-import { Face, go, StatusChip, useData, useRoute } from "./ui";
+import { Face, go, StatusChip, useData, useRoute, Who } from "./ui";
 
 const City = lazy(() => import("./City"));
 interface Session { user: string | null; needs_setup: boolean; needs_code: boolean }
@@ -28,7 +28,6 @@ export default function App() {
 }
 
 const NAV: [string, string][] = [["", "Thành phố"], ["viec", "Công việc"], ["thu-vien", "Thư viện"], ["doi-ngu", "Đội ngũ"], ["cai-dat", "Cài đặt"]];
-const STEP_NOTE: Record<AgentId, string> = { mimi: "Đang phân việc", tho: "Đang đọc tài liệu", meo: "Đang dựng kịch bản", cao: "Đang viết giáo án", gau: "Đang làm phiếu" };
 
 function Main({ onLogout, user }: { onLogout: () => void; user: string }) {
   const route = useRoute();
@@ -62,26 +61,22 @@ function Main({ onLogout, user }: { onLogout: () => void; user: string }) {
   );
 }
 
-function useCityState(jobs: JobSummary[]): CityState {
-  const current = [...jobs].reverse().find((j) => isActive(j.status) && j.agent) ?? jobs.find((j) => isActive(j.status));
-  const agent = current?.agent ?? (current ? "mimi" : null);
-  const last = useRef<AgentId | null>(null);
-  const [hop, setHop] = useState<{ from: AgentId | null; to: AgentId | null }>({ from: null, to: null });
+/* Bot chỉ diễn lại các bước có thật của công việc, lấy từ /api/scene */
+function useDirector(still: boolean) {
+  const [pace, setPace] = useState(1500);
+  const scene = useData<SceneData | null>("/scene", pace);
+  const [director] = useState(() => new Director(still));
   useEffect(() => {
-    if (agent && last.current && agent !== last.current) setHop({ from: last.current, to: agent });
-    if (!agent) setHop({ from: null, to: null });
-    last.current = agent;
-  }, [agent]);
-  const ask = jobs.find((j) => j.status === "WAITING_INFO"), approve = jobs.find((j) => j.status === "WAITING_APPROVAL");
-  const broken = jobs.find((j) => j.status === "FAILED" || j.status === "PAUSED");
-  return useMemo(() => {
-    const moods: Partial<Record<AgentId, Mood>> = {}, notes: Partial<Record<AgentId, string>> = {};
-    if (ask) { moods.mimi = "waiting"; notes.mimi = "Có điều muốn hỏi bạn"; }
-    else if (approve) { moods.mimi = "waiting"; notes.mimi = "Giáo án chờ bạn duyệt"; }
-    else if (broken) { moods.mimi = "error"; notes.mimi = "Có việc đang dừng"; }
-    if (agent) { moods[agent] = agent === "tho" ? "reviewing" : "working"; notes[agent] = STEP_NOTE[agent]; }
-    return { moods, notes, ...hop };
-  }, [agent, ask?.id, approve?.id, broken?.id, hop]);
+    if (!scene.error) director.feed(scene.data);
+    setPace(scene.data && isActive(scene.data.status) ? 1500 : 6000);
+  }, [scene.data, scene.error]);
+  useEffect(() => { director.still = still; }, [still]);
+  useEffect(() => {
+    let last = performance.now(), frame = requestAnimationFrame(function turn(t) { director.tick((t - last) / 1000); last = t; frame = requestAnimationFrame(turn); });
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  useSyncExternalStore(director.subscribe, director.snapshot);
+  return { director, reload: scene.reload };
 }
 
 class Guard extends Component<{ fallback: ReactNode; children: ReactNode }, { broken: boolean }> {
@@ -95,15 +90,15 @@ function canRender3D() {
 
 function Home({ jobs, settings, reload }: { jobs: JobSummary[]; settings: Settings | null; reload: () => void }) {
   const [flat, setFlat] = useState(() => localStorage.getItem("mimi-flat") === "1" || !canRender3D());
-  const state = useCityState(jobs);
+  const { director, reload: reloadScene } = useDirector(flat || matchMedia("(prefers-reduced-motion: reduce)").matches);
   const open = jobs.filter((j) => j.status !== "COMPLETED" && j.status !== "CANCELLED").slice(0, 4);
   const visit = (id: AgentId) => go(id === "mimi" ? "/viec" : `/doi-ngu/${id}`);
   const toggle = () => { localStorage.setItem("mimi-flat", flat ? "0" : "1"); setFlat(!flat); };
-  const plain = <FlatCity state={state} visit={visit} />;
+  const plain = <FlatCity director={director} visit={visit} />;
   return (
     <main className="home">
       <div className="stage">
-        {flat ? plain : <Guard fallback={plain}><Suspense fallback={<div className="center">Đang dựng thành phố…</div>}><City state={state} onOpen={visit} /></Suspense></Guard>}
+        {flat ? plain : <Guard fallback={plain}><Suspense fallback={<div className="center">Đang dựng thành phố…</div>}><City director={director} onOpen={visit} /></Suspense></Guard>}
       </div>
       <button className="view-switch btn-text" onClick={toggle}>{flat ? "Xem 3D" : "Xem bản phẳng"}</button>
       {open.length > 0 && (
@@ -112,19 +107,38 @@ function Home({ jobs, settings, reload }: { jobs: JobSummary[]; settings: Settin
           {open.map((j) => <a key={j.id} href={`#/viec/${j.id}`}><b>{j.title}</b><StatusChip status={j.status} /></a>)}
         </aside>
       )}
-      <Composer settings={settings} onSent={(id) => { reload(); if (flat) go(`/viec/${id}`); }} compact />
+      <div className="foot">
+        <Talk lines={director.lines} />
+        <Composer settings={settings} onSent={() => { reload(); reloadScene(); }} compact />
+      </div>
     </main>
   );
 }
 
-function FlatCity({ state, visit }: { state: CityState; visit: (id: AgentId) => void }) {
+function FlatCity({ director, visit }: { director: Director; visit: (id: AgentId) => void }) {
   return (
     <div className="flat">
-      {(Object.keys(AGENT) as AgentId[]).map((id) => (
-        <button key={id} onClick={() => visit(id)} className={state.moods[id] && state.moods[id] !== "idle" ? "on" : ""}>
-          <Face id={id} /><b style={{ color: AGENT[id].mau }}>{AGENT[id].ten}</b><span>{state.notes[id] ?? AGENT[id].noi}</span>
+      {TEAM.map((id) => { const a = director.actors[id]; return (
+        <button key={id} onClick={() => visit(id)} className={a.note || a.say ? "on" : ""}>
+          <Face id={id} /><b style={{ color: AGENT[id].mau }}>{AGENT[id].ten}</b><span>{a.note || AGENT[id].noi}</span>
         </button>
-      ))}
+      ); })}
     </div>
+  );
+}
+
+/* Thanh hội thoại: câu mới nhất luôn hiện, bấm để xem lại cả cuộc trò chuyện */
+function Talk({ lines }: { lines: Line[] }) {
+  const [open, setOpen] = useState(false);
+  const list = useRef<HTMLOListElement>(null), last = lines.at(-1);
+  useEffect(() => { if (open && list.current) list.current.scrollTop = list.current.scrollHeight; }, [open, last?.id]);
+  if (!last) return null;
+  const row = (l: Line) => <><Face id={l.who} small /><p><Who id={l.who} /> {l.text}</p></>;
+  return (
+    <section className="talk" aria-label="Hội thoại của cả đội">
+      {open && <ol ref={list} tabIndex={0}>{lines.slice(0, -1).map((l) => <li key={l.id}>{row(l)}</li>)}</ol>}
+      <div className="talk-now"><div key={last.id} className="talk-line" aria-live="polite">{row(last)}</div>
+        {lines.length > 1 && <button className="btn-text" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Thu gọn" : "Xem lại"}</button>}</div>
+    </section>
   );
 }

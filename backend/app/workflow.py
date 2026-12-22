@@ -117,6 +117,9 @@ class Runner:
         try:
             yield done
             status = "done"
+        except NeedInfo:
+            status = "done"  # đọc xong yêu cầu, chỉ còn thiếu một điều cần giáo viên trả lời
+            raise
         except BaseException as exc:
             status = "failed"
             done["summary"] = "Đã dừng" if isinstance(exc, Cancelled) else str(exc) if isinstance(exc, (ai.AIError, ValueError)) else "Lỗi chương trình"
@@ -479,6 +482,10 @@ class Runner:
             serious = [v for v in result["van_de"] if v["muc_do"] == "nghiem_trong"]
             fixes = {k: v for k, v in fixes.items() if any(k in re.findall(r"\bs\d+\b", v["o_dau"]) for v in serious)}
             done["summary"] = f"{len(serious)} lỗi nặng, {len(result['van_de']) - len(serious)} góp ý nhỏ. {result['nhan_xet_chung']}"
+            # Lưu trước khi bước này báo xong, để thành phố diễn đúng kết quả soát thật
+            sheet_errors = sum("phieu" in sources.norm(v["o_dau"]) for v in serious)
+            d["cham"] = {"buoc": self.step_id, "cao": len(serious) - sheet_errors, "gau": sheet_errors}
+            self._set()
         fixed = [v for v in serious if set(re.findall(r"\bs\d+\b", v["o_dau"])) & set(fixes)]
         if fixes:
             with self.step("revise", "cao", "Sửa các lỗi Thỏ Mây tìm ra") as done:

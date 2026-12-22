@@ -32,6 +32,8 @@ macOS và Linux: chạy `./chay-mimi.sh`.
 
 Khi SGK là PDF hoặc ảnh, đội cắt bài luyện, đoạn code, sơ đồ từ trang sách rồi dán vào phần Hình thành kiến thức.
 
+Trong lúc làm, các bot diễn lại đúng tiến trình thật: MIMI nhận lệnh rồi đi giao việc, từng bạn làm ở bàn của mình, chạy đi nộp bài, Thỏ Mây soát. Không có lỗi nặng thì cả nhóm được khen; có lỗi nặng thì bị phạt và về sửa. Hoạt cảnh và lời thoại không gọi AI nên không tốn lượt, và không đi vào giáo án.
+
 Chưa có mẫu riêng thì web dùng một mẫu tạm và ghi rõ là mẫu tạm.
 
 ## Chi phí và giới hạn

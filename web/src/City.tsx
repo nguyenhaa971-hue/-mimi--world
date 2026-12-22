@@ -1,20 +1,16 @@
 /* Thành phố trên các đảo khối nổi giữa mặt nước. Mọi hình đều tự dựng bằng khối cơ bản, không dùng mô hình hay ảnh có sẵn. */
 import { OrbitControls, RoundedBox } from "@react-three/drei";
 import { Canvas, useFrame, type ThreeEvent } from "@react-three/fiber";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import * as THREE from "three";
 import { AGENT, type AgentId } from "./api";
+import { HOME, TEAM, type Actor, type Director } from "./scene";
 
-export type Mood = "idle" | "working" | "reviewing" | "waiting" | "error";
-export interface CityState { moods: Partial<Record<AgentId, Mood>>; notes: Partial<Record<AgentId, string>>; from: AgentId | null; to: AgentId | null }
 type Vec = [number, number, number];
 
-const HOME: Record<AgentId, { house: Vec; stand: Vec; turn: number }> = {
-  tho: { house: [-6.6, 0, -3.7], stand: [-4.5, 0, -1.5], turn: 0.12 },
-  mimi: { house: [0, 0, -3.8], stand: [0.1, 0, -1.35], turn: 0 },
-  meo: { house: [6.6, 0, -3.7], stand: [4.5, 0, -1.5], turn: -0.12 },
-  cao: { house: [-6.3, 0, 3.7], stand: [-3.9, 0, 5.35], turn: 0.12 },
-  gau: { house: [6.3, 0, 3.7], stand: [3.9, 0, 5.35], turn: -0.12 },
+const HOUSE_AT: Record<AgentId, { at: Vec; turn: number }> = {
+  tho: { at: [-6.6, 0, -3.7], turn: 0.12 }, mimi: { at: [0, 0, -3.8], turn: 0 }, meo: { at: [6.6, 0, -3.7], turn: -0.12 },
+  cao: { at: [-6.3, 0, 3.7], turn: 0.12 }, gau: { at: [6.3, 0, 3.7], turn: -0.12 },
 };
 const reduced = typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 const GRASS = "#a9c65a", GRASS2 = "#bfd672", SOIL = "#7b5638", SAND = "#e79a5c", ROAD = "#646d7c", STONE = "#e9e2d3", CREAM = "#fbeccb", GLASS = "#a9d3e6";
@@ -127,12 +123,20 @@ function Fountain() {
     <group ref={jet} position={[0, 0.84, 0]}><Ball at={[0, 0.16, 0]} r={0.08} c="#dff4fa" s={[1, 2.4, 1]} />{[0, 1, 2, 3, 4].map((i) => <Ball key={i} at={[Math.cos(i * 1.257) * 0.2, 0.08, Math.sin(i * 1.257) * 0.2]} r={0.055} c="#dff4fa" />)}</group>
   </group>;
 }
-function Car({ c, z, dir, speed, start, van }: { c: string; z: number; dir: 1 | -1; speed: number; start: number; van?: boolean }) {
-  const ref = useRef<THREE.Group>(null);
-  useFrame(({ clock }) => {
+/* Xe dừng lại nhường đường khi có bot đang chạy ngang, và giữ khoảng cách với xe trước */
+const ROAD_LENGTH = 18.6;
+function Car({ c, z, dir, speed, start, van, id, traffic, actors }: { c: string; z: number; dir: 1 | -1; speed: number; start: number; van?: boolean; id: number; traffic: number[]; actors: Record<AgentId, Actor> }) {
+  const ref = useRef<THREE.Group>(null), pace = useRef(1);
+  if (traffic[id] === undefined) traffic[id] = start;
+  useFrame((_, dt) => {
     if (!ref.current) return;
-    const span = 18.6, p = ((start + (reduced ? 0 : clock.elapsedTime * speed)) % span) / span;
-    ref.current.position.x = dir * (p * span - span / 2);
+    const at = traffic[id], x = dir * (at - ROAD_LENGTH / 2);
+    const blocked = TEAM.some((k) => { const a = actors[k], ahead = (a.x - x) * dir; return a.z > -0.3 && a.z < 1.6 && ahead > -0.2 && ahead < 1.7; })
+      || traffic.some((o, i) => i !== id && (i < 2) === (id < 2) && o > at && o - at < 1.9);
+    pace.current = THREE.MathUtils.damp(pace.current, blocked ? 0 : 1, 9, dt);
+    if (!reduced) traffic[id] = (at + dt * speed * pace.current) % ROAD_LENGTH;
+    const p = traffic[id] / ROAD_LENGTH;
+    ref.current.position.x = dir * (p * ROAD_LENGTH - ROAD_LENGTH / 2);
     ref.current.scale.setScalar(Math.max(0.001, Math.min(1, p * 14, (1 - p) * 14))); // hiện dần và khuất dần ở hai đầu đường
   });
   return <group ref={ref} position={[0, 0.05, z]} rotation={[0, dir > 0 ? 0 : Math.PI, 0]}>
@@ -149,8 +153,9 @@ function Boat({ at, c, turn }: { at: Vec; c: string; turn: number }) {
   useFrame(({ clock }) => { if (ref.current && !reduced) { const t = clock.elapsedTime + at[0]; ref.current.position.y = at[1] + Math.sin(t * 1.1) * 0.05; ref.current.rotation.z = Math.sin(t * 0.9) * 0.04; } });
   return <group ref={ref} position={at} rotation={[0, turn, 0]}><Ball at={[0, 0.12, 0]} r={0.5} c={c} s={[1.7, 0.5, 0.75]} /><Box at={[0, 0.3, 0]} s={[1.35, 0.1, 0.6]} c="#fffaf0" radius={0.05} /><Box at={[-0.15, 0.52, 0]} s={[0.55, 0.38, 0.42]} c="#fffaf0" /><Box at={[0.02, 0.56, 0]} s={[0.26, 0.16, 0.44]} c={GLASS} /><Box at={[-0.15, 0.73, 0]} s={[0.66, 0.07, 0.5]} c={c} /></group>;
 }
-function Decor() {
-  const bush: [number, number, string, number][] = [[-9.2, -1.4, "#7da852", 0.3], [-8.7, -1.25, "#c98bb9", 0.2], [-2.6, -1.2, "#7da852", 0.27], [2.6, -1.2, "#e8875a", 0.22], [9.3, -1.4, "#7da852", 0.3], [8.8, -1.2, "#e6b64c", 0.2], [-9.3, 6.6, "#7da852", 0.32], [-8.8, 6.75, "#e8875a", 0.22], [-3.0, 6.7, "#c98bb9", 0.2], [9.3, 6.6, "#7da852", 0.32], [8.85, 6.75, "#c98bb9", 0.2], [3.0, 6.7, "#7da852", 0.24], [-1.7, 5.9, "#7da852", 0.27], [1.7, 5.9, "#e6b64c", 0.22], [-9.5, 0.55 - 1.05, "#7da852", 0.2], [-2.75, 2.35, "#7da852", 0.24], [2.75, 2.35, "#7da852", 0.24]];
+function Decor({ actors }: { actors: Record<AgentId, Actor> }) {
+  const traffic = useMemo<number[]>(() => [], []);
+  const bush: [number, number, string, number][] = [[-9.2, -1.4, "#7da852", 0.3], [-8.7, -1.25, "#c98bb9", 0.2], [-2.7, -3.2, "#7da852", 0.27], [2.7, -3.4, "#e8875a", 0.22], [9.3, -1.4, "#7da852", 0.3], [8.8, -1.2, "#e6b64c", 0.2], [-9.3, 6.6, "#7da852", 0.32], [-8.8, 6.75, "#e8875a", 0.22], [-3.0, 6.7, "#c98bb9", 0.2], [9.3, 6.6, "#7da852", 0.32], [8.85, 6.75, "#c98bb9", 0.2], [3.0, 6.7, "#7da852", 0.24], [-1.7, 5.9, "#7da852", 0.27], [1.7, 5.9, "#e6b64c", 0.22], [-9.5, 0.55 - 1.05, "#7da852", 0.2], [-2.75, 2.35, "#7da852", 0.24], [2.75, 2.35, "#7da852", 0.24]];
   return (
     <group>
       <Fountain />
@@ -161,9 +166,9 @@ function Decor() {
       <Tree x={-9.9} z={-6.3} y={1.15} k={0.7} c="#6fa04d" /><Tree x={-3.3} z={-6.7} y={2.1} kind={1} k={0.75} c="#4f8a58" /><Tree x={-10.4} z={6.6} y={0.35} k={0.75} c="#6fa04d" /><Tree x={10.4} z={6.7} y={0.15} kind={1} k={0.9} c="#4f8a58" /><Tree x={14.5} z={-8} y={0.4} k={0.8} />
       {bush.map(([x, z, c, r], i) => <Ball key={i} at={[x, r * 0.75, z]} r={r} c={c} />)}
       <Fence x={-9.6} z={-0.95} n={6} /><Fence x={7.9} z={-0.95} n={10} /><Fence x={-9.6} z={6.95} n={14} /><Fence x={7.3} z={6.95} n={14} /><Fence x={-1.0} z={6.35} n={13} />
-      {[[-3.2, -0.45], [3.2, -0.45], [-0.6, 1.62], [7.9, 1.62], [-7.9, 1.62]].map(([x, z], i) => <group key={i} position={[x, 0, z]}><Cyl at={[0, 0.6, 0]} r={0.035} h={1.2} c="#5b5470" /><Ball at={[0, 1.26, 0]} r={0.12} c="#fff0b5" /></group>)}
+      {[[-7.6, -0.5], [7.4, -0.5], [-0.6, 1.62], [7.9, 1.62], [-7.9, 1.62]].map(([x, z], i) => <group key={i} position={[x, 0, z]}><Cyl at={[0, 0.6, 0]} r={0.035} h={1.2} c="#5b5470" /><Ball at={[0, 1.26, 0]} r={0.12} c="#fff0b5" /></group>)}
       <group position={[-1.75, 0, 1.6]}><Box at={[0, 0.22, 0]} s={[0.2, 0.44, 0.2]} c="#d94f45" /><Ball at={[0, 0.46, 0]} r={0.11} c="#d94f45" /></group>
-      <Car c="#e2574c" z={0.95} dir={1} speed={0.95} start={3} /><Car c="#7fb8d9" z={0.95} dir={1} speed={0.95} start={12} van /><Car c="#c98bb9" z={0.15} dir={-1} speed={0.75} start={7} />
+      <Car id={0} c="#e2574c" z={0.95} dir={1} speed={0.95} start={3} traffic={traffic} actors={actors} /><Car id={1} c="#7fb8d9" z={0.95} dir={1} speed={0.95} start={12} van traffic={traffic} actors={actors} /><Car id={2} c="#c98bb9" z={0.15} dir={-1} speed={0.75} start={7} traffic={traffic} actors={actors} />
       <Boat at={[-13.2, -1.1, 7.6]} c="#8d6cc4" turn={0.5} /><Boat at={[-11.6, -1.1, 9.3]} c="#e8a14f" turn={0.35} /><Boat at={[13.8, -1.1, -2]} c="#e2574c" turn={-0.7} />
     </group>
   );
@@ -333,26 +338,135 @@ function Clothes({ id }: { id: AgentId }) {
   </>;
 }
 
-function Critter({ id, mood }: { id: AgentId; mood: Mood }) {
-  const { main, soft, dark } = FUR[id];
-  const root = useRef<THREE.Group>(null), head = useRef<THREE.Group>(null), arms = useRef<THREE.Group>(null), eyes = useRef<THREE.Group>(null);
-  const phase = useMemo(() => Math.random() * 6, []);
-  const busy = mood === "working" || mood === "reviewing";
+/* ---------- bàn làm việc: mỗi bạn một bộ đồ nghề ---------- */
+
+function Desk({ id, actor }: { id: AgentId; actor: Actor }) {
+  const paper = useRef<THREE.Group>(null), busy = !actor.away && ["type", "write", "read", "craft"].includes(actor.pose);
+  useFrame(({ clock }) => { if (paper.current && !reduced) paper.current.position.y = busy ? 0.02 + (clock.elapsedTime % 1.6) * 0.05 : 0; });
+  const wood = { mimi: "#c98d58", tho: "#d9b48a", meo: "#b9a0d8", cao: "#c77b4a", gau: "#a97850" }[id];
+  return (
+    <group position={[0, 0, 0.74]}>
+      <Box at={[0, 0.4, 0]} s={[1.12, 0.07, 0.52]} c={wood} radius={0.03} />
+      {[-0.48, 0.48].map((x) => <Box key={x} at={[x, 0.19, 0]} s={[0.08, 0.38, 0.42]} c={wood} radius={0.02} />)}
+      <group position={[0, 0.44, 0]}>
+        {(id === "cao" || id === "mimi") && <group position={[0, 0, 0.02]}>
+          <Box at={[0, 0.015, -0.05]} s={[0.46, 0.03, 0.28]} c="#d5dae6" radius={0.01} /><Box at={[0, 0.034, -0.07]} s={[0.4, 0.012, 0.16]} c="#4a5068" radius={0.005} />
+          <group position={[0, 0.02, 0.1]} rotation={[0.3, 0, 0]}><Box at={[0, 0.13, 0]} s={[0.46, 0.27, 0.025]} c="#d5dae6" radius={0.015} /><Ball at={[0, 0.14, 0.016]} r={0.03} c={FUR[id].main} s={[1, 1, 0.3]} /><mesh position={[0, 0.135, -0.015]} rotation={[0, Math.PI, 0]}><planeGeometry args={[0.41, 0.22]} /><meshBasicMaterial color={busy ? "#cfe9ff" : "#5b6480"} /></mesh></group>
+        </group>}
+        {id === "cao" && <group ref={paper} position={[0.42, 0, -0.02]}><Box at={[0, 0.02, 0]} s={[0.2, 0.03, 0.27]} c="#fffdf4" radius={0.005} /></group>}
+        {id === "mimi" && <group position={[0.42, 0, 0]}><Cyl at={[0, 0.03, 0]} r={0.07} h={0.05} c="#c0392b" /><Cyl at={[0, 0.1, 0]} r={0.025} h={0.12} c="#8a5a3a" /></group>}
+        {id === "tho" && <>
+          {[-1, 1].map((k) => <group key={k} rotation={[0, 0, k * 0.1]}><Box at={[k * 0.15, 0.025, -0.04]} s={[0.29, 0.035, 0.36]} c="#fffdf4" radius={0.008} />{[-0.14, -0.05, 0.04].map((z) => <Box key={z} at={[k * 0.15, 0.046, z]} s={[0.21, 0.008, 0.022]} c="#8ea2d8" radius={0.003} />)}</group>)}
+          {["#dd5a48", "#4f79b8", "#ffd257"].map((c, i) => <Box key={c} at={[0.43, 0.035 + i * 0.065, 0]} s={[0.22, 0.06, 0.32]} c={c} rot={[0, i * 0.2, 0]} radius={0.01} />)}
+        </>}
+        {id === "meo" && <>
+          <Box at={[0, 0.012, -0.05]} s={[0.36, 0.02, 0.34]} c="#fffdf4" radius={0.005} rot={[0, 0.12, 0]} />{[-0.13, -0.05, 0.03].map((z) => <Box key={z} at={[-0.02, 0.026, z]} s={[0.24, 0.006, 0.02]} c="#a78bd6" radius={0.002} rot={[0, 0.12, 0]} />)}
+          <Cyl at={[0.42, 0.07, 0.03]} r={0.065} h={0.14} c="#ea93ac" />{[-0.03, 0.03].map((x) => <Cyl key={x} at={[0.42 + x, 0.18, 0.03]} r={0.012} h={0.16} c={x < 0 ? "#ffd257" : "#7fb8d9"} rot={[0, 0, -x * 6]} />)}
+        </>}
+        {id === "gau" && <>
+          {([["#ffd257", -0.15, 0.2], ["#ea93ac", 0.03, -0.25], ["#8fcbd0", 0.14, 0.4]] as const).map(([c, x, r], i) => <Box key={c} at={[x, 0.01 + i * 0.012, -0.05]} s={[0.26, 0.012, 0.3]} c={c} rot={[0, r, 0]} radius={0.004} />)}
+          <Cyl at={[0.43, 0.07, 0]} r={0.05} h={0.14} c="#fffaf0" /><Cyl at={[0.43, 0.17, 0]} r={0.045} r2={0.012} h={0.07} c="#dd5a48" />
+        </>}
+      </group>
+    </group>
+  );
+}
+
+/* Nét mặt: mắt thường, mắt cười, mắt nhắm khóc, mắt nhăn "> <", và lông mày khi giận */
+const frown = (x: number) => line([face(x - 0.065, 0.015), face(x - 0.03, -0.02), face(x + 0.03, -0.02), face(x + 0.065, 0.015)], 0.0125);
+const wince = (x: number, k: number) => line([face(x + k * 0.055, 0.045), face(x - k * 0.05, 0), face(x + k * 0.055, -0.045)], 0.0125);
+const cryL = frown(-0.23), cryR = frown(0.23), winceL = wince(-0.23, -1), winceR = wince(0.23, 1);
+const sadMouth = line([face(-0.06, -0.155), face(-0.025, -0.125), face(0.025, -0.125), face(0.06, -0.155)], 0.0125);
+const heartGeo = (() => {
+  const s = new THREE.Shape();
+  s.moveTo(0, -0.1); s.bezierCurveTo(-0.16, 0.02, -0.1, 0.13, 0, 0.05); s.bezierCurveTo(0.1, 0.13, 0.16, 0.02, 0, -0.1);
+  return new THREE.ExtrudeGeometry(s, { depth: 0.03, bevelEnabled: true, bevelSize: 0.012, bevelThickness: 0.012, bevelSegments: 2 });
+})();
+const starGeo = (() => {
+  const s = new THREE.Shape();
+  for (let i = 0; i < 16; i++) { const r = i % 2 ? 0.1 : 0.24, a = (i * Math.PI) / 8; s[i ? "lineTo" : "moveTo"](Math.cos(a) * r, Math.sin(a) * r); }
+  return new THREE.ShapeGeometry(s);
+})();
+const lashGeo = line([[0, 0, 0], [0, 0.32, 0.22], [0, 0.3, 0.62], [0, 0.02, 0.92], [0, -0.28, 1.16]], 0.022);
+
+/* Tim bay khi vui, nước mắt khi khóc, mồ hôi khi hồi hộp */
+function Feeling({ kind }: { kind: "heart" | "tear" | "sweat" }) {
+  const ref = useRef<THREE.Group>(null), n = kind === "sweat" ? 2 : 4;
+  useFrame(({ clock }) => ref.current?.children.forEach((o, i) => {
+    const t = reduced ? 0.4 : (clock.elapsedTime * (kind === "heart" ? 0.7 : 1.3) + i / n) % 1, side = i % 2 ? 1 : -1;
+    if (kind === "heart") o.position.set(side * (0.35 + (i > 1 ? 0.3 : 0)) + Math.sin(t * 6 + i) * 0.06, 1.35 + t * 0.75, 0.25);
+    else if (kind === "tear") o.position.set(side * (0.27 + t * 0.3), 0.98 + Math.sin(t * Math.PI) * 0.16 - t * 0.6, 0.48 + t * 0.12);
+    else o.position.set(side * 0.62, 1.35 - t * 0.3, 0.2);
+    o.scale.setScalar(kind === "heart" ? Math.sin(t * Math.PI) * 1.25 : 1 - t * 0.4);
+  }));
+  return <group ref={ref}>{Array.from({ length: n }, (_, i) => kind === "heart" ? <mesh key={i} geometry={heartGeo}><meshBasicMaterial color={i % 2 ? "#ff7a93" : "#f0506e"} /></mesh>
+    : <mesh key={i}><sphereGeometry args={[kind === "tear" ? 0.062 : 0.05, 10, 8]} /><meshStandardMaterial color="#5fb6ee" roughness={0.2} /></mesh>)}</group>;
+}
+function Whip({ actor }: { actor: Actor }) {
+  const lash = useRef<THREE.Group>(null), star = useRef<THREE.Mesh>(null);
   useFrame(({ clock }) => {
-    if (reduced || !root.current || !head.current || !arms.current) return;
-    const t = clock.elapsedTime + phase;
-    root.current.position.y = mood === "waiting" ? Math.abs(Math.sin(t * 3.2)) * 0.2 : busy ? Math.abs(Math.sin(t * 5)) * 0.045 : 0;
+    if (!lash.current || !star.current) return;
+    const t = actor.pose === "whip" && !reduced ? (clock.elapsedTime * 1.7) % 1 : 0;
+    lash.current.rotation.x = t < 0.45 ? -1.1 * (t / 0.45) : -1.1 + 1.55 * Math.min(1, (t - 0.45) / 0.16) - 0.45 * Math.max(0, (t - 0.61) / 0.39);
+    star.current.visible = t > 0.58 && t < 0.85;
+    star.current.scale.setScalar(0.7 + (t - 0.58) * 3);
+  });
+  return <><group ref={lash} position={[0.36, 0.55, 0.3]}><Cyl at={[0, 0.02, 0]} r={0.035} h={0.24} c="#8a4f2d" rot={[0.5, 0, 0]} /><Mesh g={lashGeo} c="#b5683a" at={[0, 0.1, 0.05]} /></group>
+    <mesh ref={star} geometry={starGeo} position={[0.36, 0.3, 1.35]} visible={false}><meshBasicMaterial color="#ffd23f" side={THREE.DoubleSide} /></mesh></>;
+}
+
+type ArmPose = [x: number, z: number];
+/* Góc hai tay (trái, phải) theo động tác */
+function armsAt(a: Actor, t: number): [ArmPose, ArmPose] {
+  if (a.doc && a.pose !== "bow") return [[-1.45, 0.1], [-1.45, -0.1]];
+  switch (a.pose) {
+    case "type": return [[-1.15 + Math.max(0, Math.sin(t * 17)) * 0.3, 0.12], [-1.15 + Math.max(0, Math.sin(t * 17 + 2.4)) * 0.3, -0.12]];
+    case "write": return [[-1.05, 0.3], [-1.2 + Math.sin(t * 9) * 0.1, -0.25 + Math.sin(t * 3.2) * 0.28]];
+    case "read": return [[-1.05, 0.2], [-1.15 + Math.sin(t * 1.4) * 0.12, -0.15 + Math.sin(t * 1.1) * 0.3]];
+    case "craft": return [[-1.15, 0.05], [-1.25 + Math.sin(t * 11) * 0.22, -0.2 + Math.sin(t * 2) * 0.2]];
+    case "run": return [[Math.sin(t * 13) * 1.1, -0.3], [-Math.sin(t * 13) * 1.1, 0.3]];
+    case "talk": return [[-0.3, -0.35], [-1.1 + Math.sin(t * 5) * 0.35, 0.35]];
+    case "bow": return [[-1.35, 0.55], [-1.35, -0.55]];
+    case "cheer": return [[-2.75 + Math.sin(t * 12) * 0.2, -0.45], [-2.75 - Math.sin(t * 12) * 0.2, 0.45]];
+    case "cry": return [[-2.1 + Math.sin(t * 14) * 0.12, 0.25], [-2.1 - Math.sin(t * 14) * 0.12, -0.25]];
+    case "whip": { const k = (t * 1.7) % 1; return [[-0.2, -0.7], [k < 0.45 ? -1.2 - (k / 0.45) * 1.5 : k < 0.61 ? -2.7 + ((k - 0.45) / 0.16) * 2 : -0.7 - (k - 0.61) * 1.2, 0.1]]; }
+    case "jump": return [[-1.9 + Math.sin(t * 20) * 0.4, -0.7], [-1.9 - Math.sin(t * 20) * 0.4, 0.7]];
+    case "nervous": return [[-1.3 + Math.sin(t * 15) * 0.05, 0.6], [-1.3 + Math.sin(t * 15) * 0.05, -0.6]];
+    case "wait": return [[-0.12, -0.35], [-2.5, 0.5 + Math.sin(t * 7) * 0.3]];
+    default: return [[-0.12, -0.35], [-0.12, 0.35]];
+  }
+}
+
+function Critter({ id, actor }: { id: AgentId; actor: Actor }) {
+  const { main, soft, dark } = FUR[id];
+  const root = useRef<THREE.Group>(null), head = useRef<THREE.Group>(null), arms = useRef<THREE.Group>(null), feet = useRef<THREE.Group>(null), eyes = useRef<THREE.Group>(null);
+  const phase = useMemo(() => TEAM.indexOf(id) * 1.3, [id]);
+  useFrame(({ clock }, dt) => {
+    if (!root.current || !head.current || !arms.current || !feet.current) return;
+    const p = actor.pose, now = reduced ? 0 : clock.elapsedTime, t = p === "whip" ? now : now + phase, ease = (v: number, to: number) => (reduced ? to : THREE.MathUtils.damp(v, to, 14, dt));
+    const hop = { idle: 0, type: Math.abs(Math.sin(t * 8)) * 0.02, write: 0, read: 0, craft: Math.abs(Math.sin(t * 5)) * 0.03, run: Math.abs(Math.sin(t * 13)) * 0.13, talk: Math.abs(Math.sin(t * 5)) * 0.04, bow: 0, cheer: Math.abs(Math.sin(t * 7)) * 0.38, cry: 0, whip: 0.03, jump: Math.abs(Math.sin(t * 5.4)) * 0.42, nervous: 0, wait: Math.abs(Math.sin(t * 3.2)) * 0.16, error: 0 }[p];
+    root.current.position.set(p === "nervous" || p === "cry" ? Math.sin(t * 22) * 0.012 : 0, ease(root.current.position.y, reduced ? 0 : hop), 0);
+    root.current.rotation.x = ease(root.current.rotation.x, p === "bow" ? 0.42 + Math.sin(t * 3) * 0.14 : p === "run" ? 0.16 : p === "whip" ? 0.08 : 0);
     root.current.scale.set(1.18, 1.18 * (1 + Math.sin(t * 2) * 0.012), 1.18);
-    head.current.rotation.set(busy ? 0.1 : 0, mood === "reviewing" ? Math.sin(t * 1.6) * 0.3 : busy ? 0 : Math.sin(t * 0.5) * 0.24, mood === "error" ? 0.18 : Math.sin(t) * 0.035);
-    arms.current.children.forEach((a, i) => { a.rotation.x = busy ? -1.15 + Math.sin(t * 13 + i * Math.PI) * 0.2 : mood === "waiting" && i ? -2.5 : -0.12; a.rotation.z = (i ? 1 : -1) * (mood === "waiting" && i ? 0.5 + Math.sin(t * 7) * 0.3 : 0.35); });
+    const nod = { type: 0.16, write: 0.24, read: 0.22, craft: 0.2, cry: 0.26, error: 0.3, cheer: -0.12, bow: 0.1, whip: 0.1 }[p as string] ?? 0;
+    const look = { idle: Math.sin(t * 0.5) * 0.24, type: Math.sin(t * 1.3) * 0.1, write: Math.sin(t * 1.6) * 0.12, read: Math.sin(t * 1.5) * 0.3, cry: Math.sin(t * 6) * 0.14, nervous: Math.sin(t * 1.9) * 0.25 }[p as string] ?? 0;
+    head.current.rotation.set(ease(head.current.rotation.x, nod), ease(head.current.rotation.y, look), p === "error" ? 0.18 : p === "cheer" ? Math.sin(t * 7) * 0.12 : Math.sin(t) * 0.035);
+    armsAt(actor, t).forEach(([x, z], i) => { const a = arms.current!.children[i]; a.rotation.x = ease(a.rotation.x, x); a.rotation.z = ease(a.rotation.z, z); });
+    feet.current.children.forEach((f, i) => { const s = p === "run" ? Math.sin(t * 13 + i * Math.PI) : 0; f.position.z = 0.05 + s * 0.16; f.position.y = 0.07 + Math.max(0, s) * 0.08; });
     if (eyes.current) eyes.current.scale.y = t % 4.2 < 0.13 ? 0.12 : 1;
   });
+  const look = actor.look, drawn = look === "happy" ? [smileL, smileR] : look === "hurt" ? [winceL, winceR] : actor.pose === "cry" ? [cryL, cryR] : null;
+  const tool = actor.doc ? null : actor.pose;
   return (
     <group ref={root} scale={1.18}>
       <Mesh g={bodyGeo} c={main} at={[0, 0.32, 0]} />
       <Clothes id={id} />
-      {[-1, 1].map((k) => <Ball key={k} at={[k * 0.14, 0.07, 0.05]} r={0.11} c={main} s={[1, 0.75, 1.25]} />)}
-      <group ref={arms}>{[-1, 1].map((k) => <group key={k} position={[k * 0.28, 0.48, 0.03]} rotation={[-0.12, 0, k * 0.35]}><Ball at={[0, -0.08, 0]} r={0.095} c={FUR[id].shirt} s={[1, 1.25, 1]} /><Ball at={[0, -0.2, 0]} r={0.08} c={main} /></group>)}</group>
+      <group ref={feet}>{[-1, 1].map((k) => <Ball key={k} at={[k * 0.14, 0.07, 0.05]} r={0.11} c={main} s={[1, 0.75, 1.25]} />)}</group>
+      <group ref={arms}>{[-1, 1].map((k) => <group key={k} position={[k * 0.28, 0.48, 0.03]} rotation={[-0.12, 0, k * 0.35]}><Ball at={[0, -0.08, 0]} r={0.095} c={FUR[id].shirt} s={[1, 1.25, 1]} /><Ball at={[0, -0.2, 0]} r={0.08} c={main} />
+        {k > 0 && tool === "write" && <group position={[0, -0.26, 0.05]} rotation={[1.2, 0, 0]}><Cyl at={[0, 0, 0]} r={0.02} h={0.3} c="#ffd257" seg={6} /></group>}
+        {k > 0 && tool === "read" && id === "tho" && <group position={[0, -0.33, 0]} rotation={[0.3, 0, 0]}><mesh><torusGeometry args={[0.1, 0.02, 8, 24]} /><M c="#5a6fb0" /></mesh><mesh><circleGeometry args={[0.095, 20]} /><meshStandardMaterial color="#cfeaf7" transparent opacity={0.55} side={THREE.DoubleSide} /></mesh></group>}
+        {k > 0 && tool === "craft" && <group position={[0, -0.3, 0.02]}>{[-1, 1].map((s) => <group key={s} rotation={[0, 0, s * 0.28]}><Box at={[0, -0.08, 0]} s={[0.03, 0.2, 0.015]} c="#c9cdd8" radius={0.005} /><mesh position={[s * 0.02, 0.05, 0]}><torusGeometry args={[0.035, 0.012, 6, 14]} /><M c="#dd5a48" /></mesh></group>)}</group>}
+      </group>)}</group>
       <Tail id={id} />
       <group ref={head} position={[0, 0.98, 0.02]}>
         <Mesh g={headGeo} c={main} />
@@ -361,52 +475,32 @@ function Critter({ id, mood }: { id: AgentId; mood: Mood }) {
         {id === "gau" && <Ball at={[0, -0.12, 0.34]} r={0.19} c={soft} s={[1.2, 0.85, 0.75]} />}
         <Ears id={id} />
         <Outfit id={id} />
-        {mood === "waiting" ? <><Mesh g={smileL} c="#2a2036" /><Mesh g={smileR} c="#2a2036" /></>
+        {drawn ? drawn.map((g, i) => <Mesh key={i} g={g} c="#2a2036" />)
           : <group ref={eyes}>{[-1, 1].map((k) => <group key={k}><Ball at={face(k * 0.23, 0, -0.012)} r={0.048} c="#2a2036" s={[1, 1.2, 0.6]} /><mesh position={face(k * 0.23 + 0.014, 0.022, 0.018)}><sphereGeometry args={[0.013, 8, 8]} /><meshBasicMaterial color="#fff" /></mesh></group>)}</group>}
-        <group position={[0, 0, id === "gau" ? 0.035 : 0]}><Ball at={face(0, -0.075, 0)} r={0.028} c={id === "cao" || id === "gau" ? "#4a3024" : "#ef93a3"} s={[1.35, 0.9, 0.8]} /><Mesh g={mouthGeo} c="#2a2036" /></group>
+        {(look === "angry" || look === "sad") && [-1, 1].map((k) => <Box key={k} at={face(k * 0.23, 0.12, 0.02)} s={[0.17, 0.034, 0.03]} c="#2a2036" radius={0.01} rot={[0, 0, k * (look === "angry" ? 0.45 : -0.35)]} />)}
+        <group position={[0, 0, id === "gau" ? 0.035 : 0]}><Ball at={face(0, -0.075, 0)} r={0.028} c={id === "cao" || id === "gau" ? "#4a3024" : "#ef93a3"} s={[1.35, 0.9, 0.8]} /><Mesh g={look === "sad" || look === "hurt" || look === "angry" ? sadMouth : mouthGeo} c="#2a2036" /></group>
         {[-1, 1].map((k) => <Ball key={k} at={face(k * 0.34, -0.12, -0.02)} r={0.058} c="#f7a7ae" s={[1.2, 0.7, 0.5]} />)}
         {id !== "gau" && id !== "tho" && [-1, 1].map((k) => [0.02, -0.07, -0.16].map((y, i) => <Box key={`${k}${y}`} at={[k * 0.6, y, 0.2]} s={[0.24, 0.018, 0.018]} c="#3a3048" radius={0.008} rot={[0, k * -0.35, k * (0.16 - i * 0.16)]} />))}
       </group>
-      {busy && <group position={[0, 0.4, 0.5]}>
-        {mood === "reviewing" ? <group rotation={[-0.75, 0, 0]}>{[-1, 1].map((k) => <group key={k} rotation={[0, 0, k * 0.2]}><Box at={[k * 0.17, 0, 0]} s={[0.33, 0.035, 0.38]} c="#4f79b8" radius={0.01} /><Box at={[k * 0.165, 0.03, 0]} s={[0.3, 0.035, 0.34]} c="#fffdf4" radius={0.01} /></group>)}</group>
-          : <group rotation={[-0.45, 0, 0]}><Box at={[0, 0, 0]} s={[0.56, 0.035, 0.4]} c="#fffdf4" radius={0.01} />{[0.1, 0, -0.1].map((z) => <Box key={z} at={[0, 0.022, z]} s={[0.4, 0.01, 0.028]} c="#8ea2d8" radius={0.004} />)}</group>}
-      </group>}
+      {actor.doc && <group position={[0, 0.5, 0.42]} rotation={[-0.95, 0, 0]}><Box at={[0, 0, 0]} s={[0.46, 0.05, 0.56]} c="#4b35a0" radius={0.01} /><Box at={[0, -0.03, 0]} s={[0.4, 0.05, 0.5]} c="#fffdf4" radius={0.01} /><Box at={[0, 0.03, 0.06]} s={[0.26, 0.012, 0.12]} c="#ffd257" radius={0.005} /></group>}
+      {actor.whip && <Whip actor={actor} />}
+      {actor.pose === "cheer" && <Feeling kind="heart" />}
+      {(actor.pose === "cry" || actor.pose === "jump") && <Feeling kind="tear" />}
+      {actor.pose === "nervous" && <Feeling kind="sweat" />}
     </group>
   );
 }
 
-/* ---------- máy bay giấy chở việc từ bot này sang bot kia ---------- */
-
-function PaperPlane({ from, to }: { from: AgentId; to: AgentId }) {
-  const ref = useRef<THREE.Group>(null), start = useRef<number | null>(null);
-  const curve = useMemo(() => {
-    const a = new THREE.Vector3(...HOME[from].stand).setY(1.6), b = new THREE.Vector3(...HOME[to].stand).setY(1.7);
-    return new THREE.QuadraticBezierCurve3(a, a.clone().lerp(b, 0.5).setY(4.4), b);
-  }, [from, to]);
-  const shape = useMemo(() => {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.Float32BufferAttribute([0, 0, 0.5, -0.34, 0.1, -0.35, 0, 0, -0.3, 0, 0, 0.5, 0, 0, -0.3, 0.34, 0.1, -0.35, 0, 0, 0.5, 0, -0.17, -0.3, 0, 0, -0.3], 3));
-    g.computeVertexNormals();
-    return g;
-  }, []);
-  useFrame(({ clock }) => {
-    if (!ref.current) return;
-    start.current ??= clock.elapsedTime;
-    const t = Math.min(1, (clock.elapsedTime - start.current) / 2);
-    ref.current.visible = t < 1;
-    ref.current.position.copy(curve.getPoint(t));
-    ref.current.lookAt(ref.current.position.clone().add(curve.getTangent(t)));
-  });
-  return <group ref={ref}><mesh geometry={shape} castShadow><meshStandardMaterial color="#fff" side={THREE.DoubleSide} /></mesh></group>;
-}
-
 /* ---------- lắp ghép ---------- */
 
-function Office({ id, state, onOpen }: { id: AgentId; state: CityState; onOpen: (id: AgentId) => void }) {
+function Office({ id, actor, onOpen }: { id: AgentId; actor: Actor; onOpen: (id: AgentId) => void }) {
   const [hover, setHover] = useState(false);
-  const lift = useRef<THREE.Group>(null);
-  const House = HOUSE[id], spot = HOME[id], mood = state.moods[id] ?? "idle";
-  useFrame((_, dt) => { if (lift.current) lift.current.position.y = THREE.MathUtils.damp(lift.current.position.y, hover ? 0.14 : 0, 10, dt); });
+  const lift = useRef<THREE.Group>(null), body = useRef<THREE.Group>(null);
+  const House = HOUSE[id], spot = HOUSE_AT[id], home = HOME[id];
+  useFrame((_, dt) => {
+    if (lift.current) lift.current.position.y = THREE.MathUtils.damp(lift.current.position.y, hover ? 0.14 : 0, 10, dt);
+    if (body.current) { body.current.position.set(actor.x, 0.03, actor.z); body.current.rotation.y = actor.yaw; }
+  });
   useEffect(() => { document.body.style.cursor = hover ? "pointer" : ""; return () => { document.body.style.cursor = ""; }; }, [hover]);
   const events = {
     onClick: (e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); if (e.delta < 6) onOpen(id); },
@@ -415,27 +509,29 @@ function Office({ id, state, onOpen }: { id: AgentId; state: CityState; onOpen: 
   };
   return (
     <group {...events}>
-      <group ref={lift}><group position={spot.house} rotation={[0, spot.turn, 0]}><House /></group></group>
-      <group position={spot.stand} rotation={[0, spot.turn * 2 + 0.3, 0]}>
-        {mood !== "idle" && <mesh position={[0, 0.06, 0]} rotation={[-Math.PI / 2, 0, 0]}><ringGeometry args={[0.6, 0.74, 40]} /><meshBasicMaterial color={mood === "error" ? "#d94f45" : "#ffd257"} /></mesh>}
-        <Critter id={id} mood={mood} />
+      <group ref={lift}><group position={spot.at} rotation={[0, spot.turn, 0]}><House /></group></group>
+      <group position={[home.stand[0], 0.02, home.stand[1]]} rotation={[0, home.yaw, 0]}><Desk id={id} actor={actor} /></group>
+      <group ref={body}>
+        {actor.note && <mesh position={[0, 0.05, 0]} rotation={[-Math.PI / 2, 0, 0]}><ringGeometry args={[0.6, 0.74, 40]} /><meshBasicMaterial color={actor.pose === "error" ? "#d94f45" : "#ffd257"} /></mesh>}
+        <Critter id={id} actor={actor} />
       </group>
     </group>
   );
 }
 
-/* Bảng tên là chữ HTML nằm trên khung 3D, mỗi khung hình được dời theo vị trí nhân vật */
+/* Bảng tên và lời nói là chữ HTML nằm trên khung 3D, mỗi khung hình được dời theo nhân vật */
 type TagRefs = React.RefObject<Partial<Record<AgentId, HTMLDivElement | null>>>;
-function TagMover({ tags }: { tags: TagRefs }) {
+function TagMover({ tags, actors }: { tags: TagRefs; actors: Record<AgentId, Actor> }) {
   const v = useMemo(() => new THREE.Vector3(), []);
   useFrame(({ camera, size }) => {
-    for (const id of Object.keys(HOME) as AgentId[]) {
+    for (const id of TEAM) {
       const el = tags.current[id];
       if (!el) continue;
-      const [x, , z] = HOME[id].stand;
-      v.set(x, id === "tho" ? 2.75 : 2.3, z).project(camera);
+      const a = actors[id];
+      v.set(a.x, id === "tho" ? 2.5 : 2.05, a.z).project(camera);
       const half = el.offsetWidth / 2 + 6, px = Math.min(size.width - half, Math.max(half, (v.x * 0.5 + 0.5) * size.width));
-      el.style.transform = `translate(${px}px, ${(-v.y * 0.5 + 0.5) * size.height}px) translate(-50%, -50%)`;
+      const py = Math.max(el.offsetHeight + 6, (-v.y * 0.5 + 0.5) * size.height);
+      el.style.transform = `translate(${px}px, ${py}px) translate(-50%, -100%)`;
       el.style.visibility = "visible";
     }
   });
@@ -451,7 +547,9 @@ function Fit() {
   return null;
 }
 
-export default function City({ state, onOpen }: { state: CityState; onOpen: (id: AgentId) => void }) {
+export default function City({ director, onOpen }: { director: Director; onOpen: (id: AgentId) => void }) {
+  useSyncExternalStore(director.subscribe, director.snapshot);
+  const actors = director.actors;
   const tags: TagRefs = useRef({});
   return (
     <>
@@ -460,15 +558,17 @@ export default function City({ state, onOpen }: { state: CityState; onOpen: (id:
       <fog attach="fog" args={["#a9d9dc", 36, 70]} />
       <hemisphereLight args={["#fffdf6", "#b9cfa8", 1.7]} />
       <directionalLight position={[-8, 15, 9]} intensity={2.2} color="#fff0d6" castShadow shadow-mapSize={[2048, 2048]} shadow-camera-left={-15} shadow-camera-right={15} shadow-camera-top={14} shadow-camera-bottom={-13} shadow-bias={-0.0004} shadow-normalBias={0.03} />
-      <Fit /><TagMover tags={tags} />
-      <Water /><Land /><Decor />
-      {(Object.keys(HOME) as AgentId[]).map((id) => <Office key={id} id={id} state={state} onOpen={onOpen} />)}
-      {state.from && state.to && state.from !== state.to && !reduced && <PaperPlane key={`${state.from}-${state.to}`} from={state.from} to={state.to} />}
+      <Fit /><TagMover tags={tags} actors={actors} />
+      <Water /><Land /><Decor actors={actors} />
+      {TEAM.map((id) => <Office key={id} id={id} actor={actors[id]} onOpen={onOpen} />)}
       <OrbitControls target={[0, 0, 1.7]} enablePan={false} minDistance={11} maxDistance={34} minPolarAngle={0.5} maxPolarAngle={1.25} minAzimuthAngle={-0.75} maxAzimuthAngle={0.95} enableDamping />
     </Canvas>
-    {(Object.keys(HOME) as AgentId[]).map((id) => (
-      <div key={id} ref={(el) => { tags.current[id] = el; }} className={`tag tag-${state.moods[id] ?? "idle"}`} style={{ "--c": AGENT[id].mau } as React.CSSProperties}><b>{AGENT[id].ten}</b>{state.notes[id] && <span>{state.notes[id]}</span>}</div>
-    ))}
+    {TEAM.map((id) => { const a = actors[id]; return (
+      <div key={id} ref={(el) => { tags.current[id] = el; }} className={`tag${a.say ? " tag-say" : ""}`} style={{ "--c": AGENT[id].mau } as React.CSSProperties}>
+        {a.say && <p className="bubble" aria-hidden="true">{a.say}</p>}
+        {!(a.away && !a.say) && <div className={`plate${a.note ? " plate-on" : ""}${a.pose === "error" ? " plate-error" : ""}`}><b>{AGENT[id].ten}</b>{a.note && <span>{a.note}</span>}</div>}
+      </div>
+    ); })}
     </>
   );
 }
