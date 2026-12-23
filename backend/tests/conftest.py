@@ -1,6 +1,8 @@
 import io
+import os
 import re
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -9,9 +11,52 @@ import pytest
 sys.path[:0] = [str(Path(__file__).parent), str(Path(__file__).parent.parent)]
 from fake_ai import FakeAI  # noqa: E402
 
+# Đặt trước khi tệp thử nào nạp ứng dụng, vì cấu hình được đọc một lần lúc nạp
+FAKE = FakeAI(lambda *a: default_answers(*a))
+os.environ["GEMINI_BASE_URL"] = FAKE.url
+os.environ.setdefault("MIMI_DATA_DIR", tempfile.mkdtemp(prefix="mimi-test-"))
+
 
 def activity(ten, loai, phut):
     return {"ten": ten, "loai": loai, "phut": phut, "muc_tieu": "", "hinh_thuc": "", "cac_buoc": [], "cau_hoi": [], "san_pham": ""}
+
+
+def question(i, tag=""):
+    """Phương án đúng luôn có chữ ĐÚNG để đối chiếu với đáp án."""
+    n, q = i[1:], {"id": i, "hoi": f"Câu hỏi {tag}{i} về bài học là gì?"}
+    if i[0] == "N":
+        return {**q, "a": [f"ĐÚNG {tag}{i}", f"sai một {tag}{n}", f"sai hai {tag}{n}", f"sai ba {tag}{n}"], "dung": "A"}
+    if i[0] == "D":
+        return {**q, "y": [{"noi_dung": f"Ý {'ĐÚNG' if k % 2 else 'sai'} {k} của {tag}{i}.", "dung": "Đ" if k % 2 else "S"} for k in range(4)]}
+    if i[0] == "T":
+        return {**q, "dap_an": n}
+    return {**q, "y_cham": [{"noi_dung": f"Ý một {tag}", "diem": 0.5}, {"noi_dung": "Ý hai", "diem": 1.0}]}
+
+
+GROUP = {"N": "nlc", "D": "ds", "T": "tln", "L": "tl"}
+
+
+def grouped(ids, tag="", **more):
+    out = {}
+    for i in ids:
+        out.setdefault(GROUP[i[0]], []).append({**question(i, tag), **more})
+    return out
+
+
+def exam_answers(kind, prompt):
+    ids = re.findall(r"^([NDTL]\d+) \| ", prompt, re.M)
+    if kind == "questions":
+        n = int(re.search(r"đúng (\d) phần tử", prompt).group(1))
+        return {"de": [grouped(ids, "xy"[k]) for k in range(n)]}
+    if kind == "review_exam":
+        return {"nhan_xet_chung": "Đạt.", "van_de": [], "sua": {k: [] for k in ("nlc", "ds", "tl")}}
+    if kind == "fix":
+        return {"sua": {}}
+    if kind == "outline":
+        ids = [f"{c}{n}" for c, m in (("N", 24), ("D", 6), ("L", 3)) for n in range(1, m + 1)]
+        return {"tom_tat": [{"bai": "Bài 5. Internet", "y": ["Internet là mạng toàn cầu."]}], **grouped(ids, "", bai="Bài 5. Internet", muc=0)}
+    row = lambda bai, nlc, ds, tl: {"chu_de": "Chủ đề 5", "bai": bai, "ycd_biet": "Nêu được khái niệm", "ycd_hieu": "", "ycd_vd": "", "nang_luc": "NLa", "nlc": nlc, "ds": ds, "tln": [0, 0, 0], "tl": tl}
+    return {"dong": [row("Bài 10. Sơ đồ tư duy", [4, 2, 0], [1, 1, 0], [0, 1, 0]), row("Bài 11. Định dạng văn bản", [4, 1, 1], [1, 1, 0], [0, 0, 1])], "ghi_chu": []}
 
 
 def default_answers(kind, prompt, body):
@@ -30,6 +75,10 @@ def default_answers(kind, prompt, body):
             box = lambda anh, b, thu, nhan: {"anh": anh, "box_2d": b, "loai": "bai_tap", "nhan": nhan, "hinh_thanh_thu": thu}
             out["hinh_sgk"] = [box(1, [90, 90, 210, 900], 1, "Hoạt động 1"), box(1, [95, 95, 205, 890], 1, "trùng"), box(1, [390, 90, 510, 900], 2, "Câu hỏi"), box(9, [0, 0, 100, 500], 1, "sai trang"), box(1, [0, 0, 1000, 1000], 1, "cả trang")]
         return out
+    if kind in ("questions", "outline", "matrix", "review_exam", "fix"):
+        return exam_answers(kind, prompt)
+    if kind == "chat":
+        return {"tra_loi": "Dạ, nô tài nghe.", "hanh_dong": "khong"}
     if kind == "review":
         return {"nhan_xet_chung": "Ổn.", "van_de": [], "muc_sua": [], "phieu_sua": []}
     sheet = {"tieu_de": "Phiếu", "loi_dan": "", "phan": [{"tieu_de": "Phần 1", "loai": "trac_nghiem", "cau": [{"noi_dung": "Câu hỏi", "lua_chon": ["1", "2", "3", "4"], "dap_an": "A"}]}]}
@@ -46,14 +95,11 @@ def default_answers(kind, prompt, body):
 
 @pytest.fixture(scope="session")
 def fake():
-    return FakeAI(default_answers)
+    return FAKE
 
 
 @pytest.fixture(scope="session")
-def client(fake, tmp_path_factory):
-    import os
-    os.environ["GEMINI_BASE_URL"] = fake.url
-    os.environ.setdefault("MIMI_DATA_DIR", str(tmp_path_factory.mktemp("data")))
+def client(fake):
     from fastapi.testclient import TestClient
     from app.main import app
     with TestClient(app) as c:

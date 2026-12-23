@@ -73,7 +73,7 @@ class FakeAI:
     @staticmethod
     def kind(schema, prompt):
         keys = schema["properties"]
-        for name, key in (("intake", "cau_hoi"), ("map", "slots"), ("toc", "so_trang"), ("plan", "ho_so"), ("review", "van_de")):
+        for name, key in (("chat", "hanh_dong"), ("questions", "de"), ("outline", "tom_tat"), ("matrix", "dong"), ("review_exam", "nhan_xet_chung") if "sua" in keys else ("", " "), ("fix", "sua"), ("intake", "cau_hoi"), ("map", "slots"), ("toc", "so_trang"), ("plan", "ho_so"), ("review", "van_de")):
             if key in keys:
                 return name
         return "revise" if prompt.startswith("Sửa giáo án") else "write"

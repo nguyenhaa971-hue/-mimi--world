@@ -12,6 +12,7 @@ h1 { font-size: 1.75rem; line-height: 1.3; text-wrap: balance; }
 h2 { font-size: 1.125rem; line-height: 1.4; }
 .hand { font-family: "Playwrite VN", cursive; font-weight: 400; }
 h1.hand { font-size: 2rem; line-height: 1.9; }
+.page > h1.hand + p { margin-top: 10px; }
 small { font-size: .84rem; color: var(--ink-2); font-weight: 400; }
 a { color: var(--violet); text-underline-offset: 3px; }
 :focus-visible { outline: 3px solid var(--yellow); outline-offset: 2px; box-shadow: 0 0 0 2px var(--ink); }
@@ -82,19 +83,40 @@ label.check { display: flex; align-items: center; gap: 10px; }
 .talk-now, .talk-line, .talk li { display: flex; align-items: center; gap: 10px; }
 .talk-line { flex: 1; min-width: 0; }
 .talk ol { list-style: none; margin: 0 0 8px; padding: 0 0 8px; display: grid; gap: 8px; max-height: min(34vh, 280px); overflow: auto; border-bottom: 1px solid rgb(255 255 255 / .22); }
+.home-chat { display: grid; grid-template-columns: minmax(0, 1fr) clamp(320px, 29vw, 420px); }
+.view { position: relative; height: 100%; min-width: 0; overflow: hidden; }
+.foot > .btn { align-self: center; }
+.chat { min-height: 0; height: 100%; display: flex; flex-direction: column; background: var(--paper); border-left: 3px solid var(--violet); }
+.chat > header { display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; padding: 12px 16px; border-bottom: 1px solid var(--line); font-size: .9rem; }
+.chat > header h2 { flex: 1; }
+.chat-log { flex: 1; min-height: 0; overflow: auto; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.msg { align-self: flex-start; max-width: 88%; padding: 9px 13px; background: #e9eefe; border-radius: 4px 14px 14px 14px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
+.msg-me { align-self: flex-end; background: var(--violet); color: #fff; border-radius: 14px 14px 4px 14px; }
+.msg small { display: block; color: inherit; opacity: .9; }
+.job-card { align-self: flex-start; width: 88%; display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 10px 13px; border: 1.5px solid var(--line); border-left: 4px solid var(--red); border-radius: 4px 10px 10px 4px; color: inherit; text-decoration: none; font-size: .92rem; }
+.job-card b { flex: 1 1 150px; font-weight: 500; }
+.job-card p { flex-basis: 100%; }
+.job-card > span:last-child { flex-basis: 100%; color: var(--violet); text-decoration: underline; text-underline-offset: 3px; }
+.chat-start { display: grid; gap: 8px; margin-top: auto; }
+.chat-start button { text-align: left; padding: 9px 13px; border: 1.5px solid var(--line); border-radius: 10px; background: #fff; color: var(--violet); cursor: pointer; }
+.chat-start button:hover { border-color: var(--violet); }
+.chat form { display: grid; gap: 8px; padding: 12px 16px 14px; border-top: 1px solid var(--line); }
+.chat textarea { resize: none; field-sizing: content; min-height: 62px; max-height: 180px; }
+.chat-tools { display: flex; justify-content: space-between; align-items: center; }
+.clips { list-style: none; padding: 0; display: grid; gap: 4px; font-size: .86rem; }
+.clips li { display: flex; justify-content: space-between; gap: 10px; overflow-wrap: anywhere; }
+.sheet-form { margin-top: 14px; }
+.sheet-form > .composer { margin-top: 12px; max-width: 860px; }
+.row select { width: auto; padding: 5px 8px; font-size: .9rem; }
+.files > b { flex-basis: 100%; font-weight: 500; }
 .flat { height: 100%; display: flex; flex-wrap: wrap; align-content: center; justify-content: center; gap: 14px; padding: 60px 24px 90px; overflow: auto; }
 .flat button { display: grid; justify-items: center; gap: 4px; width: 170px; padding: 18px 10px; background: var(--paper); border: 2px solid transparent; border-radius: 14px; cursor: pointer; }
 .flat button:hover, .flat .on { border-color: var(--violet); }
 .flat span { font-size: .85rem; color: var(--ink-2); }
 
-.page > .composer { margin-top: 10px; }
 .composer { display: grid; gap: 10px; }
-.page > .composer { max-width: 860px; }
-.composer-home { min-height: 0; overflow: auto; padding: 14px 16px 8px; background: var(--paper); border-radius: 14px; border: 2px solid var(--violet); }
-.composer-home > .btn-text { justify-self: start; font-size: .9rem; }
 .ask { display: flex; gap: 10px; align-items: flex-start; }
 .ask > :is(textarea, input) { flex: 1; }
-.composer-home textarea { resize: none; field-sizing: content; max-height: 140px; }
 .options { display: grid; gap: 14px; padding: 4px 0 8px; }
 fieldset { margin: 0; padding: 0; border: 0; display: grid; gap: 6px; justify-items: start; }
 legend { font-weight: 500; padding: 0 0 4px; }
@@ -194,6 +216,9 @@ details ul { padding-left: 20px; margin-top: 8px; display: grid; gap: 6px; }
   .tabs a { margin: 0; padding: 8px 12px; border-radius: 8px; white-space: nowrap; }
   .tabs .brand { font-size: 1rem; margin: 0; }
   .home { height: calc(100dvh - 56px); }
+  .home-chat { grid-template-columns: 1fr; grid-template-rows: minmax(0, 36%) minmax(0, 1fr); }
+  .chat { border-left: 0; border-top: 3px solid var(--violet); }
+  .home-chat .now, .home-chat .talk { display: none; }
   .page { padding: 18px 16px 56px 36px; }
   .job-grid { grid-template-columns: minmax(0, 1fr); }
 }

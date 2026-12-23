@@ -1,14 +1,16 @@
 export type AgentId = "mimi" | "tho" | "meo" | "cao" | "gau";
 export type JobStatus = "PLANNING" | "RUNNING" | "REVISING" | "WAITING_INFO" | "WAITING_APPROVAL" | "PAUSED" | "FAILED" | "COMPLETED" | "CANCELLED";
 export interface JobSummary { id: string; title: string; status: JobStatus; question: string | null; error: string | null; created_at: string; finished_at: string | null; agent?: AgentId | null }
+export type Viec = "giao_an" | "de_thi" | "ma_tran" | "de_cuong" | "tron_de";
+export interface ChatMessage { id: number; role: "user" | "mimi"; text: string; files: { id: string; name: string }[]; job: { id: string; title: string; status: JobStatus } | null; created_at: string }
 export interface Step { id: number; key: string; agent: AgentId; status: "running" | "done" | "failed"; summary: string; started_at: string; finished_at: string | null }
 export interface Slot { id: string; ten: string; kind: string }
 export interface TemplateMap { slots: Slot[]; nhan_xet: string; dung_cho: string; lop?: string; nhom?: unknown[]; ghi_chu?: string[] }
-export interface FileItem { id: string; kind: "template" | "source" | "output"; name: string; size: number; mime: string; version: number; job_id: string | null; created_at: string; meta: { map?: TemplateMap; mon?: string; lop?: string; so_trang?: number; scan?: boolean; vai_tro?: string; muc_luc?: { bai: { so: number; ten: string; trang: number }[] } } }
+export interface FileItem { id: string; kind: "template" | "source" | "exam" | "output"; name: string; size: number; mime: string; version: number; job_id: string | null; created_at: string; meta: { map?: TemplateMap; mon?: string; lop?: string; so_trang?: number; scan?: boolean; vai_tro?: string; nhom?: string; thu_tu?: number; loai?: string; dot?: string; hoc_ki?: number; so_de?: number; muc_luc?: { bai: { so: number; ten: string; trang: number }[] } } }
 export interface Builtin { id: string; name: string; meta: { map: TemplateMap } }
 export interface Issue { muc_do: "nghiem_trong" | "nen_sua"; o_dau: string; van_de: string; cach_sua: string }
 export interface Job extends JobSummary {
-  request: string; steps: Step[]; files: FileItem[]; ai_calls: number; ai_failed: number; ai_tokens: number; version?: number; confirm: string[]; revisions: string[];
+  viec: Viec; request: string; steps: Step[]; files: FileItem[]; ai_calls: number; ai_failed: number; ai_tokens: number; version?: number; confirm: string[]; revisions: string[];
   answers: { hoi: string; dap: string }[];
   sources: { muc: "sgk" | "web" | "khong"; thu_vien: string[]; web: { ten: string; url: string }[]; ghi_chu: string[] } | null;
   template: { file_id: string; ten: string; tam: boolean } | null;

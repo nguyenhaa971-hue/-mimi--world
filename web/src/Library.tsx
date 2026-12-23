@@ -27,8 +27,14 @@ export default function Library({ ready }: { ready: boolean }) {
         <ul className="rows">{of("source").map((f) => <SourceRow key={f.id} f={f} reload={reload} />)}</ul>
       </section>
       <section>
+        <h2>Đề thi và kiểm tra</h2>
+        <p>Ma trận, đề đã làm, đề cương và quy định của trường, tệp .docx. Đội lấy ma trận đúng kì để ra câu hỏi, và trình bày theo đề mẫu của bạn. Trộn đề cũng lấy đề gốc ở đây.</p>
+        <Upload kind="exam" accept=".docx" label="Tải tệp kiểm tra lên" done={reload} />
+        <ul className="rows">{of("exam").map((f) => <ExamRow key={f.id} f={f} reload={reload} />)}</ul>
+      </section>
+      <section>
         <h2>Tệp đội đã tạo</h2>
-        {data && !data.files.some((f) => f.kind === "output") && <p className="empty">Giáo án và phiếu học tập sẽ nằm ở đây.</p>}
+        {data && !data.files.some((f) => f.kind === "output") && <p className="empty">Giáo án, phiếu học tập và đề kiểm tra sẽ nằm ở đây.</p>}
         <ul className="rows">{of("output").map((f) => <li key={f.id}><div className="row"><a href={contentUrl(f.id)} download><b>{f.name}</b></a><time>{when(f.created_at)}</time>{f.job_id && <a href={`#/viec/${f.job_id}`}>Xem công việc</a>}</div></li>)}</ul>
       </section>
     </>
@@ -81,6 +87,28 @@ function TemplateRow({ f, ready, reload }: { f: FileItem; ready: boolean; reload
       <Fault>{act.error}</Fault>
       {map ? <details><summary>{map.nhan_xet} {map.slots.length} chỗ thay đổi theo bài{map.lop ? `, khối ${map.lop}` : ""}.</summary><ol className="slots">{map.slots.map((s) => <li key={s.id}>{s.ten}</li>)}</ol></details>
         : <p className="muted">Chưa đọc. Cáo Cam sẽ tự đọc mẫu ở lần soạn đầu tiên{ready ? "" : ", sau khi bạn kết nối AI"}.</p>}
+    </li>
+  );
+}
+
+const KIND: [string, string][] = [["ma_tran", "Ma trận, đặc tả"], ["de", "Đề kiểm tra"], ["de_cuong", "Đề cương"], ["quy_dinh", "Quy định của trường"], ["khac", "Khác, đội không dùng"]];
+
+/* Máy tự nhận loại tệp, lớp và kì; giáo viên sửa lại nếu nhận nhầm */
+function ExamRow({ f, reload }: { f: FileItem; reload: () => void }) {
+  const act = useAction();
+  const m = f.meta, term = `${m.dot ?? ""}-${m.hoc_ki ?? 0}`;
+  const [lop, setLop] = useState(m.lop ?? "");
+  const save = (body: object) => act.run(async () => { await api(`/files/${f.id}`, { method: "PATCH", body }); reload(); });
+  return (
+    <li>
+      <div className="row"><a href={contentUrl(f.id)} download><b>{f.name}</b></a>
+        <select aria-label="Loại tệp" value={m.loai} disabled={act.busy} onChange={(e) => save({ loai: e.target.value })}>{KIND.map(([k, n]) => <option key={k} value={k}>{n}{k === "de" && (m.so_de ?? 0) > 1 ? ` (${m.so_de} đề)` : ""}</option>)}</select>
+        {m.loai !== "quy_dinh" && <><label>Lớp<input className="short" value={lop} onChange={(e) => setLop(e.target.value)} onBlur={() => { if (lop !== (m.lop ?? "")) save({ lop }); }} /></label>
+          <select aria-label="Kì kiểm tra" value={term} disabled={act.busy} onChange={(e) => { const [dot, ki] = e.target.value.split("-"); save({ dot, hoc_ki: +ki }); }}>
+            {!["giua-1", "cuoi-1", "giua-2", "cuoi-2"].includes(term) && <option value={term}>Chưa rõ kì</option>}
+            <option value="giua-1">Giữa kì 1</option><option value="cuoi-1">Cuối kì 1</option><option value="giua-2">Giữa kì 2</option><option value="cuoi-2">Cuối kì 2</option></select></>}
+        <ConfirmButton label="Xóa" ask="Xóa tệp này?" onYes={() => act.run(async () => { await api(`/files/${f.id}`, { method: "DELETE" }); reload(); })} /></div>
+      <Fault>{act.error}</Fault>
     </li>
   );
 }

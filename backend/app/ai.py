@@ -96,7 +96,7 @@ def parse_json(text: str) -> dict:
 def missing_fields(value, schema, path="") -> str | None:
     """Kiểm tra tối thiểu: đủ trường bắt buộc, đúng loại. Trả về mô tả lỗi đầu tiên."""
     kind = schema.get("type")
-    types = {"object": dict, "array": list, "string": str, "integer": (int, float), "boolean": bool}
+    types = {"object": dict, "array": list, "string": str, "integer": (int, float), "boolean": bool, "number": (int, float)}
     if kind in types and not isinstance(value, types[kind]):
         return f"{path or 'gốc'} phải là {kind}"
     if kind == "object":
@@ -114,11 +114,12 @@ def missing_fields(value, schema, path="") -> str | None:
 
 
 class Gateway:
-    def __init__(self, user_id: str, job_id: str | None = None, on_wait=None, cancelled=None):
+    def __init__(self, user_id: str, job_id: str | None = None, on_wait=None, cancelled=None, waits=None):
         self.user_id, self.job_id = user_id, job_id
         self.ai, self.keys = load_settings(user_id)
         self.on_wait = on_wait or (lambda msg: None)
         self.cancelled = cancelled or (lambda: None)
+        self.waits = waits  # trò chuyện thì không bắt người dùng chờ cả phút như công việc chạy nền
 
     # ---- dùng chung ----
 
@@ -208,7 +209,7 @@ class Gateway:
         """Model nào bận thì sang ngay model kế tiếp và nhớ lại, để các bước sau không mất công gọi nó nữa."""
         models = [self.ai["model"]] if self.ai["model"] else GEMINI_CHAIN
         last: AIError | None = None
-        for wait in (0, *ROUND_WAITS):
+        for wait in (0, *(ROUND_WAITS if self.waits is None else self.waits)):
             if wait:
                 self._sleep(wait, f"Máy chủ AI của Google đang bận, tự thử lại sau {wait} giây")
             for model in models:

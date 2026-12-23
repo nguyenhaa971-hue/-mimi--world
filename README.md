@@ -1,16 +1,16 @@
 # MIMI WORLD
 
-Thành phố 3D có một đội trợ lý AI soạn giáo án. Bạn nói tên bài trong SGK hoặc tên hoạt động, đội viết giáo án Word **trên chính mẫu của bạn**, rồi dừng lại chờ bạn duyệt.
+Thành phố 3D có một đội trợ lý AI cho giáo viên. Bạn trò chuyện với MIMI, đội soạn giáo án Word **trên chính mẫu của bạn**, làm đề cương, ma trận, đề kiểm tra và trộn đề, rồi dừng lại chờ bạn duyệt.
 
 ![Thành phố Mimi](docs/thanh-pho.jpg)
 
 | Nhân vật | Việc thật |
 |---|---|
-| MIMI | Đọc yêu cầu, hỏi lại khi thiếu thông tin, giao việc, bàn giao tệp |
-| Thỏ Mây | Tìm bài trong SGK, phân phối chương trình hoặc trên web; soát lại giáo án |
-| Mèo Lavender | Dựng kịch bản tiết học: thời gian, hoạt động, câu hỏi |
-| Cáo Cam | Đọc mẫu .docx, viết vào đúng từng mục, sửa theo nhận xét |
-| Gấu Nâu | Làm phiếu học tập có đáp án |
+| MIMI | Trò chuyện, đọc yêu cầu, hỏi lại khi thiếu thông tin, giao việc, bàn giao tệp |
+| Thỏ Mây | Tìm bài trong SGK, phân phối chương trình hoặc trên web; đọc ma trận; soát lại giáo án và từng câu hỏi |
+| Mèo Lavender | Dựng kịch bản tiết học: thời gian, hoạt động, câu hỏi; viết câu hỏi cho đề và đề cương |
+| Cáo Cam | Đọc mẫu .docx, viết vào đúng từng mục, sửa theo nhận xét; trình bày đề gốc |
+| Gấu Nâu | Làm phiếu học tập có đáp án; trộn mã đề và lập bảng đáp án |
 
 ## Chạy trên máy Windows
 
@@ -33,7 +33,7 @@ macOS và Linux: chạy `./chay-mimi.sh`.
 1. **Cài đặt**: tạo key miễn phí ở [Google AI Studio](https://aistudio.google.com/apikey), dán vào ô API key, bấm **Kiểm tra và lưu**.
 2. **Thư viện, Mẫu giáo án**: tải lên một giáo án .docx bạn đã soạn. Có thể tải mỗi khối lớp một mẫu.
 3. **Thư viện, SGK và tài liệu**: tải SGK và phân phối chương trình. SGK bản scan phải ghi **Lớp** để đội tự tìm bài theo mục lục.
-4. Về **Thành phố**, gõ ví dụ `Soạn bài 19 Tin học 10` rồi bấm **Giao việc**.
+4. Về **Thành phố**, nhắn MIMI như nói chuyện thường ngày, ví dụ `Soạn bài 19 Tin học 10`. MIMI nhớ các câu trước, nên bạn có thể nhắn từng mẩu và kẹp tệp ngay trong khung chat.
 
 Khi SGK là PDF hoặc ảnh, đội cắt bài luyện, đoạn code, sơ đồ từ trang sách rồi dán vào phần Hình thành kiến thức.
 
@@ -41,9 +41,20 @@ Trong lúc làm, các bot diễn lại đúng tiến trình thật: MIMI nhận 
 
 Chưa có mẫu riêng thì web dùng một mẫu tạm và ghi rõ là mẫu tạm.
 
+## Ra đề và trộn đề
+
+1. **Thư viện, Đề thi và kiểm tra**: tải lên ma trận, đề đã làm, đề cương, quy định của trường (tệp .docx; tệp .doc thì mở bằng Word rồi lưu lại). Máy tự nhận loại, lớp và kì; nhận nhầm thì bạn chọn lại ngay ở dòng đó.
+2. Nhắn MIMI, ví dụ `Làm 2 đề gốc cuối kì 1 Tin học lớp 6, trộn thành 8 mã đề`.
+
+- Có ma trận đúng lớp và kì thì đội ra câu hỏi theo từng ô của ma trận đó. Chưa có, ví dụ học kì 2, thì đội tự lập từ phân phối chương trình, theo cơ cấu của ma trận bạn đã tải.
+- Đề gốc trình bày theo đề mẫu của bạn. Mỗi đề gốc có mã đề và hướng dẫn chấm riêng, tải từng tệp hoặc tải cả bộ .zip.
+- Trộn đề do máy làm, không tốn lượt AI: đảo câu và đảo phương án, rồi đối chiếu lại từng đáp án với đề gốc. Không muốn đảo A, B, C, D thì nhắn `đừng đảo phương án`.
+- Đã có đề gốc sẵn thì kẹp tệp vào khung chat và nhắn `trộn thành 8 mã`. Tệp cần có bảng đáp án.
+
 ## Chi phí và giới hạn
 
 - Phần mềm không tốn phí. AI dùng bậc miễn phí của Gemini hoặc OpenRouter, hoặc [Ollama](https://ollama.com) chạy ngay trên máy.
+- Một bộ đề tốn khoảng 2 lượt khi có sẵn ma trận, 3 lượt khi đội phải tự lập. Một tin nhắn trò chuyện tốn 1 lượt ngắn; câu giao việc rõ ràng thì không tốn.
 - Một giáo án thường tốn 3 lượt AI. Lần đầu dùng một mẫu mới hoặc một cuốn SGK bản scan mới tốn thêm mỗi thứ 1 lượt để đọc. Bạn đặt giới hạn lượt mỗi ngày trong Cài đặt. Hết lượt thì việc tạm dừng, bấm **Tiếp tục** để chạy tiếp từ bước dở.
 - AI có thể sai. Hãy đọc lại trước khi duyệt.
 
@@ -52,6 +63,7 @@ Chưa có mẫu riêng thì web dùng một mẫu tạm và ghi rõ là mẫu t�
 - API key được mã hóa trên máy chủ và không gửi về trình duyệt.
 - Họ tên, trường, tổ do chương trình tự điền, không gửi cho AI. Tên người ở phần ký trong mẫu được che trước khi gửi. Việc che dựa trên quy tắc nên có thể sót: đừng tải lên tài liệu có thông tin học sinh.
 - Google có thể dùng nội dung gửi ở bậc miễn phí để cải thiện sản phẩm. Muốn không gửi gì ra ngoài thì chọn Ollama và tắt tra web.
+- Nội dung đề kiểm tra do AI viết cũng đi qua dịch vụ đó. Đề cần giữ bí mật tuyệt đối thì dùng Ollama.
 - Dữ liệu nằm trong thư mục `data/`, đã được loại khỏi Git. Đừng đưa SGK hay giáo án lên GitHub.
 
 ## Đưa lên mạng (không bắt buộc)
@@ -69,7 +81,7 @@ Giữ lại giá trị `MIMI_SECRET` Render tạo ra: mất nó thì phải dán
 ```
 khoi-dong.py        mở web và tự cập nhật; thư mục có .git thì không tự cập nhật
 backend/app/        FastAPI: main (API), workflow (điều phối), agents (câu lệnh cho AI),
-                    ai (Gemini, OpenRouter, Ollama), docx_engine (điền mẫu Word), sources (đọc SGK)
+                    ai (Gemini, OpenRouter, Ollama), chat (trò chuyện), exam_flow, exam_docx, exam_mix (ra đề, trộn đề), docx_engine (điền mẫu Word), sources (đọc SGK)
 backend/app/skills/ kỹ năng soạn giáo án, viết bằng tiếng Việt, sửa trực tiếp được
 backend/static/     giao diện đã dựng sẵn, để người dùng không cần cài Node
 web/                mã nguồn giao diện: React, Three.js

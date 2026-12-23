@@ -6,7 +6,7 @@ import { JobList, JobView } from "./Jobs";
 import SettingsPage from "./SettingsPage";
 import Login from "./Login";
 import Team from "./Team";
-import Composer from "./Composer";
+import Chat from "./Chat";
 import { Face, go, StatusChip, useData, useRoute, Who } from "./ui";
 
 const City = lazy(() => import("./City"));
@@ -91,12 +91,15 @@ function canRender3D() {
 function Home({ jobs, settings, reload }: { jobs: JobSummary[]; settings: Settings | null; reload: () => void }) {
   const [flat, setFlat] = useState(() => localStorage.getItem("mimi-flat") === "1" || !canRender3D());
   const { director, reload: reloadScene } = useDirector(flat || matchMedia("(prefers-reduced-motion: reduce)").matches);
+  const [talking, setTalking] = useState(() => localStorage.getItem("mimi-chat") !== "0");
+  const show = (on: boolean) => { localStorage.setItem("mimi-chat", on ? "1" : "0"); setTalking(on); };
   const open = jobs.filter((j) => j.status !== "COMPLETED" && j.status !== "CANCELLED").slice(0, 4);
-  const visit = (id: AgentId) => go(id === "mimi" ? "/viec" : `/doi-ngu/${id}`);
+  const visit = (id: AgentId) => (id === "mimi" ? show(true) : go(`/doi-ngu/${id}`));
   const toggle = () => { localStorage.setItem("mimi-flat", flat ? "0" : "1"); setFlat(!flat); };
   const plain = <FlatCity director={director} visit={visit} />;
   return (
-    <main className="home">
+    <main className={talking ? "home home-chat" : "home"}>
+     <div className="view">
       <div className="stage">
         {flat ? plain : <Guard fallback={plain}><Suspense fallback={<div className="center">Đang dựng thành phố…</div>}><City director={director} onOpen={visit} /></Suspense></Guard>}
       </div>
@@ -109,8 +112,10 @@ function Home({ jobs, settings, reload }: { jobs: JobSummary[]; settings: Settin
       )}
       <div className="foot">
         <Talk lines={director.lines} />
-        <Composer settings={settings} onSent={() => { reload(); reloadScene(); }} compact />
+        {!talking && <button className="btn" onClick={() => show(true)}>Nhắn cho MIMI</button>}
       </div>
+     </div>
+     {talking && <Chat jobs={jobs} settings={settings} onSent={() => { reload(); reloadScene(); }} onClose={() => show(false)} />}
     </main>
   );
 }
