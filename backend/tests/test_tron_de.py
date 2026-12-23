@@ -11,10 +11,10 @@ from app.docx_engine import paragraph_text
 
 
 def png():
-    from PIL import Image
-    buf = io.BytesIO()
-    Image.new("RGB", (40, 20), "red").save(buf, "PNG")
-    return buf.getvalue()
+    import fitz
+    pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 40, 20))
+    pix.set_rect(pix.irect, (255, 0, 0))
+    return pix.tobytes("png")
 
 
 def make_exam(tag="", mark="color", picture=False, key=False, codeline=True, n=6):
