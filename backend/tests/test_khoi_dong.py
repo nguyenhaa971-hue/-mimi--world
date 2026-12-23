@@ -114,7 +114,8 @@ def test_cap_nhat_giu_du_lieu_va_them_cot(machine, github):
     secret = (machine.dir / "data/secret.key").read_bytes()
 
     def newer(files):
-        files["backend/app/db.py"] = files["backend/app/db.py"].replace(b"    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)\n", b"    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)\n    cot_moi: Mapped[int] = mapped_column(Integer, default=7)\n", 1)
+        files["backend/app/db.py"] = files["backend/app/db.py"].replace(b"\r\n", b"\n").replace(b"    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)\n", b"    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)\n    cot_moi: Mapped[int] = mapped_column(Integer, default=7)\n", 1)
+        assert b"cot_moi" in files["backend/app/db.py"]
         files["tep-moi.txt"] = b"x"
         del files["README.md"]
         return files
