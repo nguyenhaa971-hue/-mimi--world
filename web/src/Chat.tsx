@@ -1,0 +1,94 @@
+import { useEffect, useRef, useState } from "react";
+import { api, isActive, type ChatMessage, type FileItem, type JobSummary, type Settings } from "./api";
+import { ConfirmButton, Face, Fault, StatusChip, useAction, useData } from "./ui";
+
+const IDEAS = ["Làm 2 đề gốc cuối kì 1 lớp 6, trộn thành 8 mã đề", "Soạn bài 19 Tin học 10", "Lập ma trận giữa kì 2 Tin học lớp 6", "Soạn đề cương ôn tập cuối kì 1 lớp 6"];
+
+/* Khung trò chuyện với MIMI. Công việc giao từ đây hiện thành thẻ và tự cập nhật trạng thái thật. */
+export default function Chat({ jobs, settings, onSent, onClose }: { jobs: JobSummary[]; settings: Settings | null; onSent: () => void; onClose: () => void }) {
+  const history = useData<ChatMessage[]>("/chat");
+  const [list, setList] = useState<ChatMessage[] | null>(null);
+  const [text, setText] = useState("");
+  const [pending, setPending] = useState<{ text: string; files: Attached[] } | null>(null);
+  const [files, setFiles] = useState<Attached[]>([]);
+  const [uploading, setUploading] = useState("");
+  const act = useAction();
+  const end = useRef<HTMLDivElement>(null), picker = useRef<HTMLInputElement>(null), box = useRef<HTMLTextAreaElement>(null);
+  const rows = list ?? history.data;
+  useEffect(() => { end.current?.scrollTo({ top: end.current.scrollHeight }); }, [rows?.length, pending]);
+
+  const send = async (words: string) => {
+    const mine = { text: words.trim(), files };
+    if (act.busy || uploading || (!mine.text && !files.length)) return;
+    setPending(mine); setText(""); setFiles([]);
+    const ok = await act.run(async () => { setList(await api<ChatMessage[]>("/chat", { body: { text: mine.text, files: files.map((f) => f.id) } })); });
+    setPending(null);
+    if (ok) onSent();
+    else { setText((now) => now || mine.text); setFiles((now) => (now.length ? now : mine.files)); }
+    box.current?.focus();
+  };
+  const attach = async (picked: FileList | null) => {
+    const bad: string[] = [];
+    act.setError("");
+    for (const file of Array.from(picked ?? [])) {
+      setUploading(`Đang tải ${file.name}`);
+      const form = new FormData();
+      form.append("kind", "auto");
+      form.append("file", file);
+      try { const f = await api<FileItem>("/files", { form }); setFiles((old) => [...old, { id: f.id, name: f.name }]); } catch (e) { bad.push(`${file.name}: ${(e as Error).message}`); }
+    }
+    setUploading("");
+    if (picker.current) picker.current.value = "";
+    act.setError(bad.join(" "));
+  };
+
+  return (
+    <section className="chat" aria-label="Trò chuyện với MIMI">
+      <header><Face id="mimi" small /><h2>MIMI</h2>
+        {!!rows?.length && <ConfirmButton label="Xóa trò chuyện" ask="Xóa hết tin nhắn?" disabled={act.busy} onYes={() => act.run(async () => { setList(await api("/chat", { method: "DELETE" })); })} />}
+        <button className="btn-text" onClick={onClose}>Thu gọn</button></header>
+      <div className="chat-log" ref={end} tabIndex={0} aria-live="polite">
+        <Fault>{history.error?.message}</Fault>
+        {rows?.length === 0 && !pending && (
+          <div className="chat-start"><p>Khởi bẩm hoàng thượng, cứ nói tự nhiên, nô tài hiểu ạ. Hoàng thượng cũng có thể kẹp tệp Word, PDF hay ảnh vào đây.</p>
+            {IDEAS.map((i) => <button key={i} onClick={() => { setText(i); box.current?.focus(); }}>{i}</button>)}</div>
+        )}
+        {rows?.map((m) => <Row key={m.id} m={m} job={m.job && (jobs.find((j) => j.id === m.job!.id) ?? m.job)} />)}
+        {pending && <><Bubble text={pending.text} files={pending.files} mine /><p className="muted">MIMI đang đọc…</p></>}
+      </div>
+      <form onSubmit={(e) => { e.preventDefault(); send(text); }}>
+        {settings && !settings.ready && <p className="notice">MIMI chưa được kết nối AI. <a href="#/cai-dat">Dán API key miễn phí trong Cài đặt</a>.</p>}
+        <Fault>{act.error}</Fault>
+        {(files.length > 0 || uploading) && <ul className="clips">{files.map((f) => <li key={f.id}>{f.name}<button type="button" className="btn-text" aria-label={`Bỏ ${f.name} khỏi tin nhắn`} onClick={() => setFiles(files.filter((x) => x.id !== f.id))}>Bỏ</button></li>)}{uploading && <li>{uploading}</li>}</ul>}
+        <label className="sr" htmlFor="chat-text">Nhắn cho MIMI</label>
+        <textarea id="chat-text" ref={box} rows={2} value={text} maxLength={4000} placeholder="Nhắn cho MIMI" onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(text); } }} />
+        <div className="chat-tools"><button type="button" className="btn-text" disabled={!!uploading} onClick={() => picker.current?.click()}>Kẹp tệp</button>
+          <input ref={picker} type="file" hidden multiple accept=".docx,.pdf,.txt,.md,.png,.jpg,.jpeg" onChange={(e) => attach(e.target.files)} />
+          <button className="btn" disabled={act.busy || !!uploading || (!text.trim() && !files.length)}>Gửi</button></div>
+      </form>
+    </section>
+  );
+}
+
+type Attached = { id: string; name: string };
+
+function Row({ m, job }: { m: ChatMessage; job: Pick<JobSummary, "id" | "title" | "status"> & Partial<JobSummary> | null }) {
+  return (
+    <>
+      <Bubble text={m.text} files={m.files} mine={m.role === "user"} />
+      {job && (
+        <a className="job-card" href={`#/viec/${job.id}`}>
+          <b>{job.title}</b><StatusChip status={job.status} />
+          {job.status === "WAITING_INFO" && job.question && <p>{job.question}</p>}
+          {(job.status === "PAUSED" || job.status === "FAILED") && job.error && <p>{job.error}</p>}
+          <span>{isActive(job.status) ? "Xem tiến độ" : job.status === "WAITING_APPROVAL" ? "Xem và duyệt" : "Mở công việc"}</span>
+        </a>
+      )}
+    </>
+  );
+}
+
+function Bubble({ text, files, mine }: { text: string; files: Attached[]; mine?: boolean }) {
+  return <div className={mine ? "msg msg-me" : "msg"}><span className="sr">{mine ? "Bạn: " : "MIMI: "}</span>{text}{files.map((f) => <small key={f.id}>Tệp: {f.name}</small>)}</div>;
+}

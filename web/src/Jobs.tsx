@@ -1,21 +1,33 @@
 import { useEffect, useRef, useState } from "react";
-import { api, contentUrl, isActive, type FileItem, type Job, type JobSummary, type Settings, when } from "./api";
+import { api, contentUrl, isActive, type FileItem, type Job, type JobSummary, type Settings, type Viec, when } from "./api";
 import Composer from "./Composer";
 import { ConfirmButton, Face, Fault, go, StatusChip, useAction, useData, Who } from "./ui";
 
 export function JobList({ jobs, error, settings, reload }: { jobs: JobSummary[] | null; error?: string; settings: Settings | null; reload: () => void }) {
   return (
     <>
-      <h1 className="hand">Giao việc</h1>
-      <Composer settings={settings} onSent={(id) => { reload(); go(`/viec/${id}`); }} />
+      <h1 className="hand">Công việc</h1>
+      <p>Muốn giao việc, <a href="#/">nhắn cho MIMI ở Thành phố</a>. Soạn giáo án mà muốn tự chọn mẫu và trang sách thì dùng phiếu dưới đây.</p>
+      <details className="sheet-form"><summary>Phiếu giao bài soạn</summary><Composer settings={settings} onSent={(id) => { reload(); go(`/viec/${id}`); }} /></details>
       <h2>Đã giao</h2>
       <Fault>{error}</Fault>
-      {jobs?.length === 0 && <p className="empty">Chưa có việc nào. Nói tên một bài ở trên, đội sẽ bắt đầu ngay.</p>}
+      {jobs?.length === 0 && <p className="empty">Chưa có việc nào. Nhắn cho MIMI một việc, đội sẽ bắt đầu ngay.</p>}
       <ul className="rows">
         {jobs?.map((j) => <li key={j.id}><a href={`#/viec/${j.id}`}><b>{j.title}</b><time>{when(j.created_at)}</time><StatusChip status={j.status} /></a></li>)}
       </ul>
     </>
   );
+}
+
+const ROLE: Record<string, string> = { giao_an: "Giáo án", phieu: "Phiếu học tập", ma_tran: "Ma trận, đặc tả", de_goc: "Đề gốc", ma_de: "Mã", dap_an: "Hướng dẫn chấm", de_cuong: "Đề cương", tron_bo: "Tất cả (.zip)" };
+const MAKING: Record<Viec, string> = { giao_an: "Giáo án sẽ hiện ở đây khi Cáo Cam viết xong.", de_thi: "Ma trận, đề gốc và các mã đề sẽ hiện ở đây khi Thỏ Mây soát xong.", ma_tran: "Ma trận và bản đặc tả sẽ hiện ở đây.", de_cuong: "Đề cương sẽ hiện ở đây khi Thỏ Mây soát xong.", tron_de: "Các mã đề và đáp án sẽ hiện ở đây." };
+const HINT: Record<Viec, string> = { giao_an: "phần khởi động đổi thành trò chơi", de_thi: "đổi câu 3 đề 2 dễ hơn, hoặc trộn thành 6 mã đề", ma_tran: "bớt 1 câu ở Bài 5, thêm vào Bài 7", de_cuong: "thêm 5 câu về Bài 7", tron_de: "trộn thành 6 mã, đừng đảo phương án" };
+/* Tên ngắn của một tệp: “Mã 101”, “Đề gốc 02” */
+function label(f: FileItem, viec: Viec) {
+  const role = f.meta.vai_tro ?? "", code = f.name.match(/ - (\d{2,4}) - /)?.[1], no = f.name.match(/Đề gốc (\d+)/)?.[1] ?? f.name.match(/ - Đề (\d+)/)?.[1];
+  if (role === "ma_de") return `Mã ${code}`;
+  if (role === "dap_an" && viec === "de_cuong") return "Đáp án đề cương";
+  return (ROLE[role] ?? "Tệp Word") + (no ? ` ${no}` : "");
 }
 
 const SOURCE: Record<string, string> = {
@@ -34,7 +46,9 @@ export function JobView({ id, onChange }: { id: string; onChange: () => void }) 
   if (error && !job) return <><p><a href="#/viec">Về danh sách việc</a></p><Fault>{error.message}</Fault></>;
   if (!job) return <p>Đang mở…</p>;
   const send = (path: string, body?: unknown) => act.run(async () => { await api(`/jobs/${id}/${path}`, { method: "POST", body }); setNote(""); setReply(""); await reload(); onChange(); });
-  const latest = job.files.filter((f) => f.version === job.version);
+  const latest = job.files.filter((f) => f.version === job.version).sort((a, b) => (a.meta.thu_tu ?? 0) - (b.meta.thu_tu ?? 0));
+  const docs = latest.filter((f) => f.meta.vai_tro !== "tron_bo");
+  const groups = [...new Set(latest.map((f) => f.meta.nhom ?? ""))];
   const older = job.files.filter((f) => f.version !== job.version);
   const lesson = latest.find((f) => f.meta.vai_tro === "giao_an");
   const serious = job.review?.van_de.filter((v) => v.muc_do === "nghiem_trong") ?? [], minor = job.review?.van_de.filter((v) => v.muc_do === "nen_sua") ?? [];
@@ -68,25 +82,25 @@ export function JobView({ id, onChange }: { id: string; onChange: () => void }) 
                 {job.confirm.map((c) => <li className="warn" key={c}>Cần bạn xác nhận: {c}</li>)}
                 {(job.review.da_sua?.length ?? 0) > 0 && <li className="warn">Thỏ Mây tìm ra và đã sửa {job.review.da_sua!.length} lỗi nặng. Bạn xem lại những chỗ này:{job.review.da_sua!.map((t) => <small key={t}>{t}</small>)}</li>}
                 {job.review.chua_soat && <li className="warn">Bản này vừa sửa theo ý bạn, Thỏ Mây chưa soát lại.</li>}
-                {serious.length === 0 && !job.review.da_sua?.length && !job.review.chua_soat && <li className="ok">Thỏ Mây không còn thấy lỗi nặng về kiến thức hay đáp án. AI vẫn có thể sót, bạn đọc lại một lượt nhé.</li>}
+                {serious.length === 0 && !job.review.da_sua?.length && !job.review.chua_soat && <li className="ok">{job.viec === "tron_de" ? "Máy đã đối chiếu từng câu của mỗi mã với đề gốc, đáp án khớp." : job.viec === "ma_tran" ? "Máy đã cộng lại số câu và điểm, khớp 10 điểm." : "Thỏ Mây không còn thấy lỗi nặng về kiến thức hay đáp án. AI vẫn có thể sót, bạn đọc lại một lượt nhé."}</li>}
               </ul>
               {minor.length > 0 && <details><summary>{minor.length} góp ý nhỏ của Thỏ Mây</summary><ul>{minor.map((v, i) => <li key={i}><b>{v.o_dau}:</b> {v.van_de} {v.cach_sua}</li>)}</ul></details>}
             </div>
           )}
-          {latest.length > 0 && <div className="files">{latest.map((f) => <a key={f.id} className="btn btn-soft" href={contentUrl(f.id)} download>Tải {f.meta.vai_tro === "phieu" ? "phiếu học tập" : "giáo án"}</a>)}</div>}
+          {groups.map((g) => <div className="files" key={g}>{g && <b>{g.split(" - ").at(-1)}</b>}{latest.filter((f) => (f.meta.nhom ?? "") === g).map((f) => <a key={f.id} className={f.meta.vai_tro === "tron_bo" ? "btn" : "btn btn-soft"} href={contentUrl(f.id)} title={f.name} download>{g ? label(f, job.viec) : `Tải ${label(f, job.viec).replace(/^./, (c) => c.toLowerCase())}`}</a>)}</div>)}
           {finished && (
             <div className="decide">
               {job.status === "WAITING_APPROVAL" && <button className="btn" disabled={act.busy} onClick={() => send("approve")}>Duyệt</button>}
               <form className="ask" onSubmit={(e) => { e.preventDefault(); send("revise", { text: note }); }}>
                 <label className="sr" htmlFor="note">Điều cần sửa</label>
-                <input id="note" value={note} onChange={(e) => setNote(e.target.value)} required placeholder="Cần sửa gì? Ví dụ: phần khởi động đổi thành trò chơi" />
+                <input id="note" value={note} onChange={(e) => setNote(e.target.value)} required placeholder={`Cần sửa gì? Ví dụ: ${HINT[job.viec]}`} />
                 <button className="btn btn-soft" disabled={act.busy}>Yêu cầu sửa</button>
               </form>
             </div>
           )}
           <Fault>{act.error}</Fault>
-          {latest.length > 0 && <Preview files={latest} first={lesson?.id} />}
-          {latest.length === 0 && isActive(job.status) && <p className="empty">Giáo án sẽ hiện ở đây khi Cáo Cam viết xong.</p>}
+          {docs.length > 0 && <Preview files={docs} first={lesson?.id} viec={job.viec} />}
+          {latest.length === 0 && isActive(job.status) && <p className="empty">{MAKING[job.viec]}</p>}
           {older.length > 0 && <details><summary>Các bản trước</summary><ul>{older.map((f) => <li key={f.id}><a href={contentUrl(f.id)} download>{f.name}</a></li>)}</ul></details>}
         </section>
 
@@ -104,7 +118,7 @@ export function JobView({ id, onChange }: { id: string; onChange: () => void }) 
   );
 }
 
-function Preview({ files, first }: { files: FileItem[]; first?: string }) {
+function Preview({ files, first, viec }: { files: FileItem[]; first?: string; viec: Viec }) {
   const [id, setId] = useState(first ?? files[0].id);
   const box = useRef<HTMLDivElement>(null);
   const [state, setState] = useState("Đang mở bản xem trước…");
@@ -127,7 +141,7 @@ function Preview({ files, first }: { files: FileItem[]; first?: string }) {
   }, [current]);
   return (
     <div className="preview">
-      {files.length > 1 && <div className="seg" role="group" aria-label="Chọn tệp xem trước">{files.map((f) => <button key={f.id} aria-pressed={f.id === current} onClick={() => setId(f.id)}>{f.meta.vai_tro === "phieu" ? "Phiếu học tập" : "Giáo án"}</button>)}</div>}
+      {files.length > 1 && <div className="seg" role="group" aria-label="Chọn tệp xem trước">{files.map((f) => <button key={f.id} aria-pressed={f.id === current} onClick={() => setId(f.id)}>{label(f, viec)}</button>)}</div>}
       {state && <p className="muted">{state}</p>}
       <div className="sheet" ref={box} />
     </div>

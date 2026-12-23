@@ -4,22 +4,20 @@ import { Fault, go, useAction } from "./ui";
 
 interface Pick { id: string; pages: string }
 
-export default function Composer({ settings, onSent, compact }: { settings: Settings | null; onSent: (id: string) => void; compact?: boolean }) {
+export default function Composer({ settings, onSent }: { settings: Settings | null; onSent: (id: string) => void }) {
   const [text, setText] = useState("");
-  const [more, setMore] = useState(!compact);
   const [template, setTemplate] = useState("");
   const [picks, setPicks] = useState<Pick[]>([]);
   const [worksheet, setWorksheet] = useState(true);
   const [files, setFiles] = useState<{ files: FileItem[]; builtin: Builtin[] } | null>(null);
   const act = useAction();
-  useEffect(() => { if (more && !files) api<{ files: FileItem[]; builtin: Builtin[] }>("/files").then(setFiles, (e) => act.setError(e.message)); }, [more]);
+  useEffect(() => { api<{ files: FileItem[]; builtin: Builtin[] }>("/files").then(setFiles, (e) => act.setError(e.message)); }, []);
   const send = (e: React.FormEvent) => {
     e.preventDefault();
     act.run(async () => {
       const job = await api<JobSummary>("/jobs", { body: { request: text, template_id: template, sources: picks.filter((p) => p.id), worksheet } });
       setText("");
       setPicks([]);
-      if (compact) setMore(false);
       onSent(job.id);
     });
   };
@@ -27,18 +25,16 @@ export default function Composer({ settings, onSent, compact }: { settings: Sett
   const sources = files?.files.filter((f) => f.kind === "source") ?? [];
   const blocked = settings && !settings.ready;
   return (
-    <form className={compact ? "composer composer-home" : "composer"} onSubmit={send}>
+    <form className="composer" onSubmit={send}>
       {blocked && <p className="notice">Đội đang chờ được kết nối AI. <a href="#/cai-dat">Dán API key miễn phí trong Cài đặt</a> rồi giao việc.</p>}
       <div className="ask">
         <label className="sr" htmlFor="ask">Bạn muốn soạn bài nào?</label>
-        <textarea id="ask" rows={compact ? 1 : 3} value={text} onChange={(e) => setText(e.target.value)} placeholder="Soạn bài 19 Tin học 10, hoặc: sinh hoạt lớp 6 chủ đề an toàn mạng" required minLength={3} maxLength={4000}
+        <textarea id="ask" rows={2} value={text} onChange={(e) => setText(e.target.value)} placeholder="Soạn bài 19 Tin học 10, hoặc: sinh hoạt lớp 6 chủ đề an toàn mạng" required minLength={3} maxLength={4000}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.form!.requestSubmit(); } }} />
         <button className="btn" disabled={act.busy || !!blocked}>{act.busy ? "Đang gửi" : "Giao việc"}</button>
       </div>
       <Fault>{act.error}</Fault>
-      {compact && <button type="button" className="btn-text" aria-expanded={more} onClick={() => setMore(!more)}>{more ? "Thu gọn" : "Chọn mẫu và tài liệu"}</button>}
-      {more && (
-        <div className="options">
+      <div className="options">
           <label>Mẫu giáo án
             <select value={template} onChange={(e) => setTemplate(e.target.value)}>
               <option value="">Để đội tự chọn (ưu tiên mẫu cùng khối lớp)</option>
@@ -60,8 +56,7 @@ export default function Composer({ settings, onSent, compact }: { settings: Sett
               : picks.length < 5 && <button type="button" className="btn-text" onClick={() => setPicks([...picks, { id: "", pages: "" }])}>Chỉ định tài liệu</button>}
           </fieldset>
           <label className="check"><input type="checkbox" checked={worksheet} onChange={(e) => setWorksheet(e.target.checked)} />Làm kèm phiếu học tập</label>
-        </div>
-      )}
+      </div>
     </form>
   );
 }

@@ -1,10 +1,10 @@
 /* Đạo diễn của thành phố: đọc các bước thật của công việc rồi cho các bot diễn lại.
    Mọi cảnh đều bắt nguồn từ một bước trong nhật ký; ở đây không gọi AI và không tự nghĩ ra kết quả. */
-import type { AgentId, JobStatus, Step } from "./api";
+import type { AgentId, JobStatus, Step, Viec } from "./api";
 import { isActive } from "./api";
 
 export interface SceneStep extends Pick<Step, "id" | "key" | "agent" | "status" | "summary"> { loi?: { cao: number; gau: number } }
-export interface SceneData { id: string; title: string; status: JobStatus; question: string | null; error: string | null; phieu: boolean; steps: SceneStep[] }
+export interface SceneData { id: string; title: string; status: JobStatus; question: string | null; error: string | null; phieu: boolean; viec: Viec; steps: SceneStep[] }
 
 export type Pose = "idle" | "type" | "write" | "read" | "craft" | "run" | "talk" | "bow" | "cheer" | "cry" | "whip" | "jump" | "nervous" | "wait" | "error";
 export type Look = "normal" | "happy" | "sad" | "hurt" | "angry";
@@ -63,6 +63,27 @@ const ORDER: Partial<Record<AgentId, string[]>> = {
   tho: ["Thỏ Mây, tìm bài này trong sách giúp hoàng thượng!", "Thỏ Mây nghe lệnh: đọc tài liệu cho kỹ vào!"],
   meo: ["Mèo Lavender, chuẩn bị chia hoạt động và thời gian!", "Mèo Lavender nghe lệnh: lát nữa lo kịch bản nhé!"],
   gau: ["Gấu Nâu, hoàng thượng cần cả phiếu học tập!", "Gấu Nâu nghe lệnh: chuẩn bị giấy kéo làm phiếu!"],
+};
+/* Việc ra đề có lời riêng; bước nào không nhắc tới thì dùng lời chung ở trên */
+type Words = { ten: string; note?: Record<string, string>; order: Partial<Record<AgentId, string>>; done?: Record<string, string> };
+const WORDS: Record<Viec, Words> = {
+  giao_an: { ten: "giáo án", order: {} },
+  de_thi: {
+    ten: "bộ đề", note: { research: "Đang đọc ma trận", script: "Đang viết câu hỏi", write: "Đang gõ đề gốc", revise: "Đang sửa đề", worksheet: "Đang trộn mã đề", review: "Đang soát đề" },
+    order: { tho: "Thỏ Mây, mở ma trận ra xem cần những câu nào!", meo: "Mèo Lavender, chuẩn bị viết câu hỏi cho đề!", cao: "Cáo Cam, lo thể thức đề gốc và hướng dẫn chấm!", gau: "Gấu Nâu, chuẩn bị giấy kéo trộn mã đề!" },
+    done: { research: "Ma trận đây, đủ số câu từng bài rồi nhé!", script: "Câu hỏi viết xong rồi, nhờ bạn lên đề!", write: "Đề gốc đóng khung xong rồi đây!", revise: "Mình sửa đề xong rồi đây!", worksheet: "Trộn xong hết mã đề, có cả bảng đáp án!" },
+  },
+  ma_tran: { ten: "ma trận", note: { research: "Đang lập ma trận" }, order: { tho: "Thỏ Mây, lập ma trận cho hoàng thượng!" }, done: { research: "Ma trận cộng đủ 10 điểm rồi đây!" } },
+  de_cuong: {
+    ten: "đề cương", note: { research: "Đang xem phạm vi ôn", script: "Đang viết đề cương", review: "Đang soát đề cương" },
+    order: { tho: "Thỏ Mây, xem kì này ôn những bài nào!", meo: "Mèo Lavender, chuẩn bị viết đề cương!" },
+    done: { research: "Phạm vi ôn tập đây, đủ bài rồi nhé!", script: "Đề cương viết xong rồi đây!" },
+  },
+  tron_de: {
+    ten: "các mã đề", note: { research: "Đang đọc đề gốc", worksheet: "Đang trộn mã đề", review: "Đang dò đáp án" },
+    order: { tho: "Thỏ Mây, đọc đề gốc giúp hoàng thượng!", gau: "Gấu Nâu, chuẩn bị giấy kéo trộn đề!" },
+    done: { research: "Đề gốc đây, mình đọc đủ câu và đáp án rồi!", worksheet: "Trộn xong hết mã đề, có cả bảng đáp án!" },
+  },
 };
 const YES = ["Tuân lệnh!", "Dạ, làm ngay!", "Có mặt!"];
 const DONE: Record<string, string[]> = {
@@ -163,6 +184,7 @@ export class Director {
   /* ---- động tác cơ bản ---- */
 
   /* Cảnh của công việc cũ chờ mãi ở đây và được bỏ đi, nên không chen vào công việc mới */
+  private get words() { return WORDS[this.data?.viec ?? "giao_an"] ?? WORDS.giao_an; }
   private real(seconds: number) { const life = this.life; return new Promise<void>((go) => this.timers.push({ left: seconds, go: () => { if (life === this.life) go(); } })); }
   private wait(seconds: number) { return this.fast ? Promise.resolve() : this.real(seconds); }
   private set(id: AgentId, change: Partial<Actor>) { Object.assign(this.actors[id], change); this.changed(); }
@@ -207,7 +229,7 @@ export class Director {
     this.set(from, { doc: true, note: "" });
     await this.walk(from, this.near(to, from), "happy");
     this.face(from, to); this.face(to, from);
-    await this.say(from, this.pick(DONE[key] ?? DONE.write));
+    await this.say(from, this.words.done?.[key] ?? this.pick(DONE[key] ?? DONE.write));
     this.set(from, { doc: false }); this.set(to, { doc: true });
     await this.say(to, to === "mimi" ? "Làm tốt lắm! Để ta dâng lên hoàng thượng." : this.pick(THANKS), { pose: "talk", look: "happy" });
     this.set(from, { pose: "cheer", look: "happy" });
@@ -218,7 +240,7 @@ export class Director {
 
   /* MIMI đi một vòng giao việc cho cả đội */
   private assign() {
-    const stops: AgentId[] = ["cao", "tho", "meo", ...(this.data?.phieu ? ["gau" as const] : [])];
+    const stops: AgentId[] = this.data?.viec && this.data.viec !== "giao_an" ? (["tho", "meo", "cao", "gau"] as AgentId[]).filter((x) => this.words.order[x] && (x !== "gau" || this.data!.phieu)) : ["cao", "tho", "meo", ...(this.data?.phieu ? ["gau" as const] : [])];
     const arrive: Partial<Record<AgentId, () => void>> = {};
     for (const id of stops) this.reached[id] = new Promise((go) => { arrive[id] = go; });
     this.tour = (async () => {
@@ -227,7 +249,7 @@ export class Director {
         this.face("mimi", id);
         const still = this.actors[id].pose === "idle";
         if (still) this.face(id, "mimi");
-        await this.say("mimi", this.pick(ORDER[id]!));
+        await this.say("mimi", this.words.order[id] ?? this.pick(ORDER[id]!));
         await this.say(id, this.pick(YES), still ? { pose: "cheer" } : {});
         if (still) { this.actors[id].aim = HOME[id].yaw; this.set(id, { pose: "idle" }); }
         arrive[id]!();
@@ -238,7 +260,7 @@ export class Director {
 
   private async play(first: SceneStep) {
     const id = first.agent, now = () => this.data?.steps.find((s) => s.id === first.id) ?? first;
-    const work = WORK[first.key] ?? WORK.write;
+    const base = WORK[first.key] ?? WORK.write, work = { ...base, note: this.words.note?.[first.key] ?? base.note };
     if (first.key === "intake") {
       await this.walkHome("mimi");
       await this.say("mimi", "Khởi bẩm hoàng thượng, nô tài đã nhận nhiệm vụ!", { pose: "bow", look: "happy" });
@@ -253,7 +275,7 @@ export class Director {
         if (from === "mimi") {
           await this.walk("mimi", id);
           this.face("mimi", id); this.face(id, "mimi");
-          await this.say("mimi", first.key === "revise" ? "Hoàng thượng có lời dặn, sửa lại giáo án ngay nhé!" : "Tiếp tục việc này giúp hoàng thượng nhé!");
+          await this.say("mimi", first.key === "revise" ? `Hoàng thượng có lời dặn, sửa lại ${this.words.ten} ngay nhé!` : "Tiếp tục việc này giúp hoàng thượng nhé!");
           await this.say(id, this.pick(YES), { pose: "cheer" });
           void this.walk("mimi", null);
         } else {
@@ -341,8 +363,8 @@ export class Director {
     await this.tour;
     await this.walkHome("mimi");
     if (status === "WAITING_APPROVAL") {
-      await this.say("mimi", "Khởi bẩm hoàng thượng, giáo án đã xong. Mời hoàng thượng xem và phê duyệt!", { pose: "bow", look: "happy", doc: true });
-      this.set("mimi", { pose: "wait", note: "Giáo án chờ bạn duyệt" });
+      await this.say("mimi", `Khởi bẩm hoàng thượng, ${this.words.ten} đã xong. Mời hoàng thượng xem và phê duyệt!`, { pose: "bow", look: "happy", doc: true });
+      this.set("mimi", { pose: "wait", note: "Có bài chờ bạn duyệt" });
     } else if (status === "WAITING_INFO") {
       await this.say("mimi", `Khởi bẩm hoàng thượng, nô tài xin hỏi: ${d.question ?? "cần thêm thông tin ạ."}`, { pose: "bow", look: "normal" });
       this.set("mimi", { pose: "wait", look: "normal", note: "Có điều muốn hỏi bạn" });

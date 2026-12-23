@@ -50,7 +50,7 @@ class File(Base):
     __tablename__ = "files"
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    kind: Mapped[str] = mapped_column(String(20))  # template | source | output
+    kind: Mapped[str] = mapped_column(String(20))  # template | source | exam | output | hinh
     name: Mapped[str] = mapped_column(String(300))
     mime: Mapped[str] = mapped_column(String(120))
     size: Mapped[int] = mapped_column(Integer)
@@ -88,6 +88,18 @@ class JobStep(Base):
     summary: Mapped[str] = mapped_column(Text, default="")
     started_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class Message(Base):
+    """Trò chuyện giữa giáo viên và MIMI."""
+    __tablename__ = "messages"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    role: Mapped[str] = mapped_column(String(10))  # user | mimi
+    text: Mapped[str] = mapped_column(Text)
+    job_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    data: Mapped[dict] = mapped_column(JSON, default=dict)  # {"tep": [{"id", "name"}]}
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 
 class UsageLog(Base):

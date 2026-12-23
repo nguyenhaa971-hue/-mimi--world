@@ -6,11 +6,11 @@ import json
 from . import config, docx_engine
 
 AGENTS = {
-    "mimi": {"ten": "MIMI", "vai": "Tổng quản", "viec": "Đọc yêu cầu, hỏi lại khi thiếu thông tin, chọn mẫu, giao việc và bàn giao kết quả."},
-    "tho": {"ten": "Thỏ Mây", "vai": "Nghiên cứu và kiểm định", "viec": "Tìm bài học trong Thư viện, tra cứu web, chốt kiến thức trọng tâm và soát lại giáo án."},
-    "meo": {"ten": "Mèo Lavender", "vai": "Biên kịch tiết học", "viec": "Chia thời gian, nghĩ hoạt động, trò chơi và câu hỏi cho từng phần của tiết học."},
-    "cao": {"ten": "Cáo Cam", "vai": "Soạn thảo Word", "viec": "Đọc mẫu .docx của bạn, viết giáo án vào đúng từng mục và sửa theo nhận xét."},
-    "gau": {"ten": "Gấu Nâu", "vai": "Học liệu", "viec": "Làm phiếu học tập kèm đáp án thành một tệp Word riêng."},
+    "mimi": {"ten": "MIMI", "vai": "Tổng quản", "viec": "Trò chuyện, đọc yêu cầu, hỏi lại khi thiếu thông tin, chọn mẫu, giao việc và bàn giao kết quả."},
+    "tho": {"ten": "Thỏ Mây", "vai": "Nghiên cứu và kiểm định", "viec": "Tìm bài học trong Thư viện, tra cứu web, chốt kiến thức trọng tâm và soát lại giáo án. Khi ra đề thì đọc ma trận và soát từng câu hỏi."},
+    "meo": {"ten": "Mèo Lavender", "vai": "Biên kịch tiết học", "viec": "Chia thời gian, nghĩ hoạt động, trò chơi và câu hỏi cho từng phần của tiết học. Viết câu hỏi cho đề kiểm tra và đề cương."},
+    "cao": {"ten": "Cáo Cam", "vai": "Soạn thảo Word", "viec": "Đọc mẫu .docx của bạn, viết giáo án vào đúng từng mục và sửa theo nhận xét. Trình bày đề gốc theo thể thức đề mẫu."},
+    "gau": {"ten": "Gấu Nâu", "vai": "Học liệu", "viec": "Làm phiếu học tập kèm đáp án thành một tệp Word riêng. Trộn mã đề và lập bảng đáp án."},
 }
 
 S = {"type": "string"}
@@ -22,7 +22,7 @@ def arr(items):
 
 
 def obj(required=None, **props):
-    return {"type": "object", "properties": props, "required": required or list(props)}
+    return {"type": "object", "properties": props, "required": list(props) if required is None else required}
 
 
 def enum(*values):

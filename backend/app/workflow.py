@@ -44,7 +44,7 @@ def recover() -> None:
 
 def _run(job_id: str) -> None:
     try:
-        Runner(job_id).run()
+        make_runner(job_id).run()
     except Cancelled:
         _finish(job_id, "CANCELLED", None)
     except NeedInfo:
@@ -57,6 +57,16 @@ def _run(job_id: str) -> None:
     except Exception:
         log.exception("Công việc %s lỗi", job_id)
         _finish(job_id, "FAILED", "Có lỗi trong chương trình. Bấm Tiếp tục để thử lại từ bước dở; nếu vẫn lỗi, xem nhật ký máy chủ.")
+
+
+def make_runner(job_id: str) -> "Runner":
+    with Session() as db:
+        job = db.get(Job, job_id)
+        exam = bool(job and job.options.get("viec", "giao_an") != "giao_an")
+    if exam:
+        from .exam_flow import ExamRunner
+        return ExamRunner(job_id)
+    return Runner(job_id)
 
 
 def _finish(job_id, status, error):
@@ -155,10 +165,11 @@ class Runner:
     def intake(self):
         with self.step("intake", "mimi", "Đọc yêu cầu") as done:
             answers = self.data.get("answers", [])
-            spec = (None if answers else quick_spec(self.request, self.profile)) or agents.intake(self.gw, self.request, answers, self.profile)
+            ready = dict(self.data["phieu"]) if self.data.get("phieu") else None  # phiếu việc MIMI đã điền khi trò chuyện
+            spec = (None if answers else ready or quick_spec(self.request, self.profile)) or agents.intake(self.gw, self.request, answers, self.profile)
             question = spec.pop("cau_hoi").strip()
             if spec["loai"] == "khac":
-                question = "Hiện nhóm mình chỉ soạn giáo án bài học và kế hoạch hoạt động. Bạn muốn soạn bài hoặc hoạt động nào, cho lớp mấy?"
+                question = question or "Nô tài chưa rõ việc cần làm. Hoàng thượng muốn soạn bài hoặc hoạt động nào, cho lớp mấy ạ?"
             if not question and not spec["lop"].strip():
                 question = "Bạn soạn cho lớp mấy?"
             if not question and spec["loai"] == "bai_hoc" and not spec["mon"].strip():

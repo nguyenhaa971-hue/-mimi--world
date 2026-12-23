@@ -9,8 +9,8 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func
 
-from . import agents, ai, config, docx_engine, security, sources, workflow
-from .db import File, Job, JobStep, Session, Setting, UsageLog, User, init_db, now
+from . import agents, ai, chat, config, docx_engine, exam_docx, security, sources, workflow
+from .db import File, Job, JobStep, Message, Session, Setting, UsageLog, User, init_db, now
 
 COOKIE = "mimi_session"
 throttle = security.Throttle()
@@ -241,7 +241,7 @@ def list_files(uid: str = Depends(user_id)):
 
 @app.post("/api/files")
 async def upload(kind: str = Form(...), mon: str = Form(""), lop: str = Form(""), file: UploadFile = FormFile(...), uid: str = Depends(user_id)):
-    if kind not in ("template", "source"):
+    if kind not in ("template", "source", "exam", "auto"):
         raise HTTPException(400, "Loại tệp không hợp lệ.")
     limit = config.MAX_UPLOAD_MB * 1024 * 1024
     content = await file.read(limit + 1)
@@ -253,6 +253,10 @@ async def upload(kind: str = Form(...), mon: str = Form(""), lop: str = Form("")
 
 
 def _store(uid, kind, name, content, mon, lop):
+    if kind == "auto":  # kẹp trong khung chat: tệp Word về kiểm tra vào mục Đề thi, còn lại là tài liệu
+        kind = "source"
+        if name.lower().endswith(".docx") and exam_docx.classify(name, content)["loai"] != "khac":
+            kind = "exam"
     if kind == "template":
         if not name.lower().endswith(".docx"):
             raise docx_engine.TemplateError("Mẫu giáo án phải là tệp .docx. Nếu là .doc, mở bằng Word rồi lưu lại thành .docx.")
@@ -262,6 +266,14 @@ def _store(uid, kind, name, content, mon, lop):
         if len(blocks) > 1200:
             raise docx_engine.TemplateError("Mẫu này quá dài. Hãy để lại một giáo án duy nhất trong tệp.")
         mime, pages, meta = workflow.DOCX, None, {}
+    elif kind == "exam":
+        if not name.lower().endswith(".docx"):
+            raise docx_engine.TemplateError("Tệp kiểm tra phải là .docx. Nếu là .doc, mở bằng Word rồi lưu lại thành .docx.")
+        mime, pages, meta = workflow.DOCX, None, exam_docx.classify(name, content)
+        if mon:
+            meta["mon"] = mon
+        if lop:
+            meta["lop"] = lop
     else:
         mime, pages = sources.extract_pages(name, content)
         meta = {"mon": mon, "lop": lop, "so_trang": len(pages)}
@@ -278,6 +290,9 @@ class FilePatch(BaseModel):
     name: str | None = Field(None, min_length=1, max_length=200)
     mon: str | None = Field(None, max_length=80)
     lop: str | None = Field(None, max_length=40)
+    loai: str | None = Field(None, pattern="^(ma_tran|de|de_cuong|quy_dinh|khac)$")
+    dot: str | None = Field(None, pattern="^(giua|cuoi|)$")
+    hoc_ki: int | None = Field(None, ge=0, le=2)
 
 
 @app.patch("/api/files/{file_id}")
@@ -287,7 +302,9 @@ def patch_file(file_id: str, body: FilePatch, uid: str = Depends(user_id)):
         if body.name:
             ext = f.name[f.name.rfind("."):]
             f.name = body.name.strip() if body.name.strip().lower().endswith(ext.lower()) else body.name.strip() + ext
-        f.meta = {**(f.meta or {}), **body.model_dump(include={"mon", "lop"}, exclude_none=True)}
+        f.meta = {**(f.meta or {}), **body.model_dump(include={"mon", "lop"} | ({"loai", "dot", "hoc_ki"} if f.kind == "exam" else set()), exclude_none=True)}
+        if f.kind == "exam" and body.loai == "ma_tran" and not exam_docx.read_matrix(docx_engine.open_docx(f.content)):
+            raise HTTPException(400, "Mình không đọc được bảng ma trận trong tệp này. Bảng cần có dòng Biết, Hiểu, Vận dụng dưới tên từng dạng câu.")
         return _file(f)
 
 
@@ -296,7 +313,7 @@ def delete_file(file_id: str, uid: str = Depends(user_id)):
     with Session.begin() as db:
         f = _own_file(db, uid, file_id)
         for job in db.query(Job).filter(Job.user_id == uid, Job.status.in_(workflow.OPEN)):
-            used = [(job.data.get("template") or {}).get("file_id"), job.options.get("template_id")] + [s["id"] for s in job.options.get("sources") or []]
+            used = [(job.data.get("template") or {}).get("file_id"), job.options.get("template_id")] + [s["id"] for s in job.options.get("sources") or []] + ((job.data.get("goc") or {}).get("tep") or (job.data.get("spec") or {}).get("tep") or [])
             if file_id in used:
                 raise HTTPException(409, f"Tệp đang được dùng trong việc “{job.title}”. Duyệt hoặc hủy việc đó trước.")
         db.delete(f)
@@ -349,7 +366,7 @@ def _job(job: Job, full=False, steps=()):
     if full:
         d = job.data
         out |= {
-            "request": job.request, "options": job.options, "answers": d.get("answers", []), "spec": d.get("spec"), "sources": d.get("sources"),
+            "viec": job.options.get("viec") or "giao_an", "request": job.request, "options": job.options, "answers": d.get("answers", []), "spec": d.get("spec"), "sources": d.get("sources"),
             "confirm": (d.get("brief") or {}).get("can_giao_vien_xac_nhan", []), "review": d.get("review"), "version": d.get("version"),
             "template": {k: d["template"][k] for k in ("file_id", "ten", "tam")} if d.get("template") else None, "revisions": d.get("revisions", []),
             "steps": [{"id": s.id, "key": s.key, "agent": s.agent, "status": s.status, "summary": s.summary, "started_at": _iso(s.started_at), "finished_at": _iso(s.finished_at)} for s in steps],
@@ -387,7 +404,7 @@ def scene(uid: str = Depends(user_id)):
             return None
         verdict = job.data.get("cham") or {}
         return {
-            "id": job.id, "title": job.title, "status": job.status, "question": job.question, "error": job.error, "phieu": bool(job.options.get("worksheet")),
+            "id": job.id, "title": job.title, "status": job.status, "question": job.question, "error": job.error, "phieu": bool(job.options.get("worksheet")), "viec": job.options.get("viec") or "giao_an",
             "steps": [{"id": s.id, "key": s.key, "agent": s.agent, "status": s.status, "summary": s.summary} | ({"loi": {"cao": verdict["cao"], "gau": verdict["gau"]}} if verdict.get("buoc") == s.id else {}) for s in _steps(db, job.id)],
         }
 
@@ -508,6 +525,52 @@ def team(uid: str = Depends(user_id)):
             if len(recent[step.agent]) < 3:
                 recent[step.agent].append({"job_id": step.job_id, "title": title, "status": step.status, "summary": step.summary})
     return [{"id": k, **v, "buoc_xong": done.get(k, 0), "luot_ai": calls.get(k, 0), "gan_day": recent.get(k, [])} for k, v in agents.AGENTS.items()]
+
+
+# ---------- trò chuyện ----------
+
+class ChatIn(BaseModel):
+    text: str = Field("", max_length=4000)
+    files: list[str] = Field(default_factory=list, max_length=10)
+
+
+def _message(m: Message, jobs: dict):
+    job = jobs.get(m.job_id)
+    return {"id": m.id, "role": m.role, "text": m.text, "files": m.data.get("tep", []), "job": {"id": job.id, "title": job.title, "status": job.status} if job else None, "created_at": _iso(m.created_at)}
+
+
+@app.get("/api/chat")
+def chat_history(uid: str = Depends(user_id)):
+    with Session() as db:
+        rows = db.query(Message).filter_by(user_id=uid).order_by(Message.id.desc()).limit(80).all()[::-1]
+        ids = {m.job_id for m in rows if m.job_id}
+        jobs = {j.id: j for j in db.query(Job).filter(Job.user_id == uid, Job.id.in_(ids))} if ids else {}
+        return [_message(m, jobs) for m in rows]
+
+
+@app.post("/api/chat")
+def chat_send(body: ChatIn, uid: str = Depends(user_id)):
+    text = body.text.strip()
+    if not text and not body.files:
+        raise HTTPException(400, "Nhắn gì đó cho MIMI trước đã.")
+    with Session() as db:
+        files = [{"id": f.id, "name": f.name} for f in (_own_file(db, uid, i) for i in dict.fromkeys(body.files))]
+    try:
+        answer = chat.reply(uid, text, [f["id"] for f in files])
+    except ai.AIError as exc:  # lỗi AI thì giữ tin nhắn của giáo viên trong ô nhập để gửi lại
+        raise HTTPException(503, "Máy chủ AI đang bận nên MIMI chưa đọc được tin này. Ít phút nữa bấm gửi lại nhé." if exc.kind in ("network", "output", "blocked") else str(exc).replace("Phần đã làm vẫn còn, mai bấm Tiếp tục để chạy nốt.", "Mai bạn nhắn lại nhé."))
+    with Session.begin() as db:
+        db.add(Message(user_id=uid, role="user", text=text, data={"tep": files}))
+        db.flush()
+        db.add(Message(user_id=uid, role="mimi", text=answer["text"], job_id=answer["job"], data={}))
+    return chat_history(uid)
+
+
+@app.delete("/api/chat")
+def chat_clear(uid: str = Depends(user_id)):
+    with Session.begin() as db:
+        db.query(Message).filter_by(user_id=uid).delete()
+    return []
 
 
 # ---------- giao diện ----------
