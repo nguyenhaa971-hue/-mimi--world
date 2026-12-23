@@ -4,7 +4,7 @@ import type { AgentId, JobStatus, Step, Viec } from "./api";
 import { isActive } from "./api";
 
 export interface SceneStep extends Pick<Step, "id" | "key" | "agent" | "status" | "summary"> { loi?: { cao: number; gau: number } }
-export interface SceneData { id: string; title: string; status: JobStatus; question: string | null; error: string | null; phieu: boolean; viec: Viec; steps: SceneStep[] }
+export interface SceneData { id: string; title: string; status: JobStatus; question: string | null; error: string | null; phan_hoi?: { ly_do: string } | null; phieu: boolean; viec: Viec; steps: SceneStep[] }
 
 export type Pose = "idle" | "type" | "write" | "read" | "craft" | "run" | "talk" | "bow" | "cheer" | "cry" | "whip" | "jump" | "nervous" | "wait" | "error";
 export type Look = "normal" | "happy" | "sad" | "hurt" | "angry";
@@ -51,6 +51,7 @@ const WORK: Record<string, { pose: Pose; note: string; least: number }> = {
   intake: { pose: "read", note: "Đang đọc yêu cầu", least: 1.6 },
   template: { pose: "read", note: "Đang mở mẫu", least: 2.2 },
   research: { pose: "read", note: "Đang đọc tài liệu", least: 3 },
+  bank: { pose: "read", note: "Đang chọn câu trong đề cương", least: 3 },
   script: { pose: "write", note: "Đang viết kịch bản", least: 3.4 },
   write: { pose: "type", note: "Đang gõ giáo án", least: 3.4 },
   revise: { pose: "type", note: "Đang sửa giáo án", least: 3.4 },
@@ -71,7 +72,7 @@ const WORDS: Record<Viec, Words> = {
   de_thi: {
     ten: "bộ đề", note: { research: "Đang đọc ma trận", script: "Đang viết câu hỏi", write: "Đang gõ đề gốc", revise: "Đang sửa đề", worksheet: "Đang trộn mã đề", review: "Đang soát đề" },
     order: { tho: "Thỏ Mây, mở ma trận ra xem cần những câu nào!", meo: "Mèo Lavender, chuẩn bị viết câu hỏi cho đề!", cao: "Cáo Cam, lo thể thức đề gốc và hướng dẫn chấm!", gau: "Gấu Nâu, chuẩn bị giấy kéo trộn mã đề!" },
-    done: { research: "Ma trận đây, đủ số câu từng bài rồi nhé!", script: "Câu hỏi viết xong rồi, nhờ bạn lên đề!", write: "Đề gốc đóng khung xong rồi đây!", revise: "Mình sửa đề xong rồi đây!", worksheet: "Trộn xong hết mã đề, có cả bảng đáp án!" },
+    done: { research: "Ma trận đây, đủ số câu từng bài rồi nhé!", bank: "Câu lấy đúng trong đề cương đây nhé!", script: "Câu hỏi viết xong rồi, nhờ bạn lên đề!", write: "Đề gốc đóng khung xong rồi đây!", revise: "Mình sửa đề xong rồi đây!", worksheet: "Trộn xong hết mã đề, có cả bảng đáp án!" },
   },
   ma_tran: { ten: "ma trận", note: { research: "Đang lập ma trận" }, order: { tho: "Thỏ Mây, lập ma trận cho hoàng thượng!" }, done: { research: "Ma trận cộng đủ 10 điểm rồi đây!" } },
   de_cuong: {
@@ -84,6 +85,7 @@ const WORDS: Record<Viec, Words> = {
     order: { tho: "Thỏ Mây, đọc đề gốc giúp hoàng thượng!", gau: "Gấu Nâu, chuẩn bị giấy kéo trộn đề!" },
     done: { research: "Đề gốc đây, mình đọc đủ câu và đáp án rồi!", worksheet: "Trộn xong hết mã đề, có cả bảng đáp án!" },
   },
+  bia: { ten: "bìa", note: { review: "Đang xem mẫu bìa" }, order: { tho: "Thỏ Mây, tìm mẫu bìa trong phụ lục của trường!" } },
 };
 const YES = ["Tuân lệnh!", "Dạ, làm ngay!", "Có mặt!"];
 const DONE: Record<string, string[]> = {
@@ -275,7 +277,7 @@ export class Director {
         if (from === "mimi") {
           await this.walk("mimi", id);
           this.face("mimi", id); this.face(id, "mimi");
-          await this.say("mimi", first.key === "revise" ? `Hoàng thượng có lời dặn, sửa lại ${this.words.ten} ngay nhé!` : "Tiếp tục việc này giúp hoàng thượng nhé!");
+          await this.say("mimi", first.key === "revise" || this.data?.status === "REVISING" ? `Hoàng thượng có lời dặn, sửa lại ${this.words.ten} ngay nhé!` : "Tiếp tục việc này giúp hoàng thượng nhé!");
           await this.say(id, this.pick(YES), { pose: "cheer" });
           void this.walk("mimi", null);
         } else {
@@ -362,7 +364,10 @@ export class Director {
     const d = this.data!;
     await this.tour;
     await this.walkHome("mimi");
-    if (status === "WAITING_APPROVAL") {
+    if (status === "WAITING_APPROVAL" && d.phan_hoi) {
+      await this.say("mimi", `Khởi bẩm hoàng thượng, bản này chưa sửa được: ${clip(d.phan_hoi.ly_do, 150)}`, { pose: "bow", look: "sad" });
+      this.set("mimi", { pose: "wait", look: "normal", note: "Chờ hoàng thượng dặn thêm" });
+    } else if (status === "WAITING_APPROVAL") {
       await this.say("mimi", `Khởi bẩm hoàng thượng, ${this.words.ten} đã xong. Mời hoàng thượng xem và phê duyệt!`, { pose: "bow", look: "happy", doc: true });
       this.set("mimi", { pose: "wait", note: "Có bài chờ bạn duyệt" });
     } else if (status === "WAITING_INFO") {

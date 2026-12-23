@@ -19,9 +19,9 @@ export function JobList({ jobs, error, settings, reload }: { jobs: JobSummary[] 
   );
 }
 
-const ROLE: Record<string, string> = { giao_an: "Giáo án", phieu: "Phiếu học tập", ma_tran: "Ma trận, đặc tả", de_goc: "Đề gốc", ma_de: "Mã", dap_an: "Hướng dẫn chấm", de_cuong: "Đề cương", tron_bo: "Tất cả (.zip)" };
-const MAKING: Record<Viec, string> = { giao_an: "Giáo án sẽ hiện ở đây khi Cáo Cam viết xong.", de_thi: "Ma trận, đề gốc và các mã đề sẽ hiện ở đây khi Thỏ Mây soát xong.", ma_tran: "Ma trận và bản đặc tả sẽ hiện ở đây.", de_cuong: "Đề cương sẽ hiện ở đây khi Thỏ Mây soát xong.", tron_de: "Các mã đề và đáp án sẽ hiện ở đây." };
-const HINT: Record<Viec, string> = { giao_an: "phần khởi động đổi thành trò chơi", de_thi: "đổi câu 3 đề 2 dễ hơn, hoặc trộn thành 6 mã đề", ma_tran: "bớt 1 câu ở Bài 5, thêm vào Bài 7", de_cuong: "thêm 5 câu về Bài 7", tron_de: "trộn thành 6 mã, đừng đảo phương án" };
+const ROLE: Record<string, string> = { giao_an: "Giáo án", phieu: "Phiếu học tập", bia: "Bìa", ma_tran: "Ma trận, đặc tả", de_goc: "Đề gốc", ma_de: "Mã", dap_an: "Hướng dẫn chấm", de_cuong: "Đề cương", tron_bo: "Tất cả (.zip)" };
+const MAKING: Record<Viec, string> = { giao_an: "Giáo án sẽ hiện ở đây khi Cáo Cam viết xong.", de_thi: "Ma trận, đề gốc và các mã đề sẽ hiện ở đây khi Thỏ Mây soát xong.", ma_tran: "Ma trận và bản đặc tả sẽ hiện ở đây.", de_cuong: "Đề cương sẽ hiện ở đây khi Thỏ Mây soát xong.", tron_de: "Các mã đề và đáp án sẽ hiện ở đây.", bia: "Bìa sẽ hiện ở đây." };
+const HINT: Record<Viec, string> = { giao_an: "phần khởi động đổi thành trò chơi", de_thi: "lấy câu hỏi trong đề cương của mình, hoặc đổi câu 3 đề 2 dễ hơn", ma_tran: "bớt 1 câu ở Bài 5, thêm vào Bài 7", de_cuong: "thêm 5 câu về Bài 7", tron_de: "trộn thành 6 mã, đừng đảo phương án", bia: "đổi tên khoa trên bìa" };
 /* Tên ngắn của một tệp: “Mã 101”, “Đề gốc 02” */
 function label(f: FileItem, viec: Viec) {
   const role = f.meta.vai_tro ?? "", code = f.name.match(/ - (\d{2,4}) - /)?.[1], no = f.name.match(/Đề gốc (\d+)/)?.[1] ?? f.name.match(/ - Đề (\d+)/)?.[1];
@@ -42,17 +42,21 @@ export function JobView({ id, onChange }: { id: string; onChange: () => void }) 
   const act = useAction();
   const [note, setNote] = useState("");
   const [reply, setReply] = useState("");
+  const [picked, setPicked] = useState<number | null>(null);
+  useEffect(() => { setPicked(null); }, [job?.version]); // có bản mới thì mở bản mới
   useEffect(() => { if (job) { setPace(isActive(job.status) ? 1500 : null); onChange(); } }, [job?.status]);
   if (error && !job) return <><p><a href="#/viec">Về danh sách việc</a></p><Fault>{error.message}</Fault></>;
   if (!job) return <p>Đang mở…</p>;
   const send = (path: string, body?: unknown) => act.run(async () => { await api(`/jobs/${id}/${path}`, { method: "POST", body }); setNote(""); setReply(""); await reload(); onChange(); });
-  const latest = job.files.filter((f) => f.version === job.version).sort((a, b) => (a.meta.thu_tu ?? 0) - (b.meta.thu_tu ?? 0));
+  const versions = job.ban ?? [], shown = picked ?? job.version, isLast = shown === job.version;
+  const about = versions.find((b) => b.so === shown);
+  const latest = job.files.filter((f) => f.version === shown).sort((a, b) => (a.meta.thu_tu ?? 0) - (b.meta.thu_tu ?? 0));
   const docs = latest.filter((f) => f.meta.vai_tro !== "tron_bo");
   const groups = [...new Set(latest.map((f) => f.meta.nhom ?? ""))];
-  const older = job.files.filter((f) => f.version !== job.version);
   const lesson = latest.find((f) => f.meta.vai_tro === "giao_an");
   const serious = job.review?.van_de.filter((v) => v.muc_do === "nghiem_trong") ?? [], minor = job.review?.van_de.filter((v) => v.muc_do === "nen_sua") ?? [];
-  const finished = job.status === "WAITING_APPROVAL" || job.status === "COMPLETED";
+  const stopped = job.status === "PAUSED" || job.status === "FAILED";
+  const finished = job.status === "WAITING_APPROVAL" || job.status === "COMPLETED" || (stopped && !!job.version);
   return (
     <>
       <p className="back"><a href="#/viec">Tất cả công việc</a></p>
@@ -69,7 +73,22 @@ export function JobView({ id, onChange }: { id: string; onChange: () => void }) 
 
       <div className="job-grid">
         <section aria-label="Kết quả">
-          {finished && job.review && (
+          {job.phan_hoi && !isActive(job.status) && <div className="panel panel-ask" role="status"><h2>Chưa sửa được</h2><p className="quote">{job.phan_hoi.yeu_cau}</p><p>{job.phan_hoi.ly_do}</p><p className="muted">Bản {job.version} vẫn như cũ, không có bản mới nào được tạo.</p></div>}
+          {versions.length > 1 && (
+            <div className="versions">
+              <div className="seg" role="group" aria-label="Chọn bản">{versions.map((b) => <button key={b.so} aria-pressed={b.so === shown} onClick={() => setPicked(b.so)}>Bản {b.so}{b.so === job.version && " (mới nhất)"}</button>)}</div>
+              {about && shown === 1 && <p className="muted">Bản đầu tiên, trước mọi lần sửa.</p>}
+              {about && shown !== 1 && (
+                <div className="version-note">
+                  {about.yeu_cau && <><b>Bạn yêu cầu</b><p className="quote">{about.yeu_cau}</p></>}
+                  {about.da_doi.length > 0 && <><b>Đã sửa so với bản {about.so - 1}</b><ul>{about.da_doi.map((x) => <li key={x}>{x}</li>)}</ul></>}
+                  {about.loi_nhan && <p>{about.loi_nhan}</p>}
+                </div>
+              )}
+              {!isLast && finished && <p className="muted">Bạn đang xem bản cũ. Nút Duyệt và ô yêu cầu sửa luôn áp dụng cho bản {job.version}.</p>}
+            </div>
+          )}
+          {finished && isLast && job.review && (
             <div className="panel">
               <h2>Trước khi duyệt</h2>
               <ul className="checks">
@@ -90,7 +109,7 @@ export function JobView({ id, onChange }: { id: string; onChange: () => void }) 
           {groups.map((g) => <div className="files" key={g}>{g && <b>{g.split(" - ").at(-1)}</b>}{latest.filter((f) => (f.meta.nhom ?? "") === g).map((f) => <a key={f.id} className={f.meta.vai_tro === "tron_bo" ? "btn" : "btn btn-soft"} href={contentUrl(f.id)} title={f.name} download>{g ? label(f, job.viec) : `Tải ${label(f, job.viec).replace(/^./, (c) => c.toLowerCase())}`}</a>)}</div>)}
           {finished && (
             <div className="decide">
-              {job.status === "WAITING_APPROVAL" && <button className="btn" disabled={act.busy} onClick={() => send("approve")}>Duyệt</button>}
+              {(job.status === "WAITING_APPROVAL" || stopped) && <button className="btn" disabled={act.busy} onClick={() => send("approve")}>{versions.length > 1 ? `Duyệt bản ${job.version}` : "Duyệt"}</button>}
               <form className="ask" onSubmit={(e) => { e.preventDefault(); send("revise", { text: note }); }}>
                 <label className="sr" htmlFor="note">Điều cần sửa</label>
                 <input id="note" value={note} onChange={(e) => setNote(e.target.value)} required placeholder={`Cần sửa gì? Ví dụ: ${HINT[job.viec]}`} />
@@ -101,7 +120,6 @@ export function JobView({ id, onChange }: { id: string; onChange: () => void }) 
           <Fault>{act.error}</Fault>
           {docs.length > 0 && <Preview files={docs} first={lesson?.id} viec={job.viec} />}
           {latest.length === 0 && isActive(job.status) && <p className="empty">{MAKING[job.viec]}</p>}
-          {older.length > 0 && <details><summary>Các bản trước</summary><ul>{older.map((f) => <li key={f.id}><a href={contentUrl(f.id)} download>{f.name}</a></li>)}</ul></details>}
         </section>
 
         <section className="log" aria-label="Nhật ký làm việc" aria-live="polite">

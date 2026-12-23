@@ -234,6 +234,32 @@ def slots_for_prompt(blocks: list[Block], slots: list[dict], own_name="", sample
     return "\n".join(rows)
 
 
+def _fixed(blocks: list[Block], slots: list[dict], own_name="") -> list[tuple[Block, str]]:
+    """Những dòng của mẫu nằm ngoài các chỗ điền, kèm chữ hiển thị cho AI. Dòng có tên người thì bỏ qua."""
+    texts, ids, covered = private_texts(blocks, own_name), [b.id for b in blocks], set()
+    for s in slots:
+        if s["kind"] != "insert":
+            covered |= set(ids[ids.index(s["start"]): ids.index(s["end"]) + 1])
+    return [(b, DOTS.sub("......", b.text.strip())) for b in blocks if b.id not in covered and b.text.strip() and texts[b.id] == b.text]
+
+
+def fixed_lines(content: bytes, slots: list[dict], own_name="") -> list[str]:
+    return list(dict.fromkeys(shown for _, shown in _fixed(list_blocks(open_docx(content)), slots, own_name)))
+
+
+def replace_fixed(content: bytes, slots: list[dict], changes: dict[str, str]) -> bytes:
+    """Đổi chữ có sẵn trong mẫu theo ý giáo viên. Chỉ sửa bản sao dùng cho giáo án này, tệp mẫu không đổi."""
+    if not changes:
+        return content
+    doc = open_docx(content)
+    for b, shown in _fixed(list_blocks(doc), slots):
+        if shown in changes:
+            set_line(b.p, XML_BAD.sub("", changes[shown]).replace("\n", " ").strip())
+    out = io.BytesIO()
+    doc.save(out)
+    return out.getvalue()
+
+
 # ---------- hoạt động con lặp lại ----------
 
 def expand(content: bytes, slots: list[dict], groups: list[dict], count: int) -> tuple[bytes, list[dict]]:

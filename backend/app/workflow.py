@@ -150,7 +150,9 @@ class Runner:
             self.intake()
         if d.get("revision"):
             self._set(status="REVISING", error=None)
-            self.revise()
+            if not self.revise():
+                self._set(status="WAITING_APPROVAL", error=None)
+                return
         else:
             self._set(status="RUNNING", error=None)
             if "slots" in d and "worksheet" not in d:
@@ -409,6 +411,7 @@ class Runner:
 
     def _render(self, values) -> bytes:
         content, slots = self._prepare()
+        content = docx_engine.replace_fixed(content, slots, self.data.get("thay_chu") or {})
         own = {s["id"]: self.profile.get(s["tu_dien"], "") for s in slots if s.get("tu_dien")}
         return docx_engine.fill(content, slots, {**values, **own}, self._pictures())
 
@@ -515,22 +518,57 @@ class Runner:
         d["review"] = {**result, "may_kiem": self._facts()}
         self._set()
 
-    def revise(self):
-        """Giáo viên yêu cầu sửa: một lượt AI, chỉ sửa phần liên quan."""
-        d = self.data
+    def revise(self) -> bool:
+        """Giáo viên yêu cầu sửa: thường một lượt AI, chỉ sửa phần liên quan. AI không đổi gì thì nhắc lại một lần.
+        Trả về False khi không có gì đổi; lúc đó không xuất bản mới giống hệt bản cũ."""
+        d, note = self.data, self.data["revision"]
+        own = self.profile.get("ho_ten", "")
+        content, slots = self._prepare()
+        fixed = docx_engine.fixed_lines(content, slots, own)
+        swapped = dict(d.get("thay_chu") or {})
+        shown = {swapped.get(x, x): x for x in fixed if swapped.get(x, x)}
         with self.step("revise", "cao", "Sửa theo nhận xét của bạn") as done:
-            changed, sheet = agents.revise(self.gw, d["spec"], d["brief"], d["ten_muc"], d["slots"], d["revision"], d.get("worksheet"))
+            problem = ""
+            for _ in range(2):
+                answer = agents.revise(self.gw, d["spec"], d["brief"], d["ten_muc"], d["slots"], [x[:200] for x in shown][:150], note, d.get("worksheet"), problem)
+                changed = {k: v for k, v in answer["muc"].items() if _plain(v) != _plain(d["slots"].get(k, ""))}
+                by = {x[:200]: x for x in shown}
+                lines = {shown[by[c["cu"].strip("- ")]]: c["moi"].strip() for c in answer["chu"] if c["cu"].strip("- ") in by and c["moi"].strip() != by[c["cu"].strip("- ")]}
+                sheet = answer["phieu"] if answer["phieu"] and answer["phieu"] != d.get("worksheet") else None
+                if changed or lines or sheet or answer.get("khong_lam_duoc"):
+                    break
+                self._note("Lần sửa đầu chưa đổi được gì, đang làm lại")
+                problem = "\nLẦN TRƯỚC bạn trả về nội dung y như cũ hoặc sai mã mục, nên giáo án chưa đổi gì. Lần này phải sửa thật, đúng mã mục."
+            swapped |= lines
             merged = {**d["slots"], **changed}
+            d["thay_chu"] = swapped
             self._render(merged)
-            done["summary"] = "Đã sửa: " + "; ".join(d["ten_muc"][k] for k in changed) if changed else "Không có mục nào trong giáo án phải đổi"
+            changes = [d["ten_muc"].get(k, k) for k in changed] + [f"Chữ của mẫu: “{(new or 'bỏ dòng ' + old)[:80]}”" for old, new in lines.items()] + (["Phiếu học tập"] if sheet else [])
+            done["summary"] = "Đã sửa: " + "; ".join(changes) if changes else "Chưa sửa được: " + (answer["tra_loi"].strip() or "AI không đổi gì.")
         if sheet:
             self._sheet(sheet, "Sửa phiếu học tập")
             d["worksheet"] = sheet
         d["slots"] = merged
-        d["review"] = {"nhan_xet_chung": "", "van_de": [], "da_sua": [], "chua_soat": True, "may_kiem": self._facts()}
-        for key in ("revision", "applied", "sheet_done"):
+        if changes:
+            d["review"] = {"nhan_xet_chung": "", "van_de": [], "da_sua": [], "chua_soat": True, "may_kiem": self._facts()}
+        return self._revised(note, changes, answer["tra_loi"])
+
+    def _revised(self, note, changes: list[str], said="") -> bool:
+        d = self.data
+        for key in ("revision", "applied", "sheet_done", "phan_hoi"):
             d.pop(key, None)
+        if changes:
+            d["dang_sua"] = {"yeu_cau": note, "da_doi": changes, "loi_nhan": said.strip()}
+        else:
+            d["phan_hoi"] = {"yeu_cau": note, "ly_do": said.strip() or "AI đã thử hai lần mà không đổi được gì. Bạn nói rõ hơn mục nào cần sửa và muốn sửa thành thế nào nhé."}
         self._set()
+        return bool(changes)
+
+    def _versioned(self, version):
+        """Ghi lại bản này ra đời từ yêu cầu nào và đã đổi những gì."""
+        d = self.data
+        d["version"] = version
+        d["ban"] = versions(d, version - 1) + [{"so": version, "yeu_cau": "", "da_doi": [], "loi_nhan": "", **d.pop("dang_sua", {})}]
 
     def publish(self):
         """Ghi tệp thật. Mỗi lần sửa là một phiên bản mới, bản cũ và mẫu gốc không bị ghi đè."""
@@ -547,8 +585,19 @@ class Runner:
                 for name, content, role in outputs:
                     docx_engine.open_docx(content)
                     db.add(File(user_id=self.user_id, kind="output", name=f"{name}{'' if version == 1 else f' (bản {version})'}.docx", mime=DOCX, size=len(content), content=content, job_id=self.id, version=version, meta={"vai_tro": role}))
-            d["version"] = version
+            self._versioned(version)
             done["summary"] = f"Bản {version}: {len(outputs)} tệp Word, chờ bạn duyệt"
+
+
+def versions(data: dict, upto: int | None = None) -> list[dict]:
+    """Các bản đã xuất. Việc làm từ trước khi có danh sách này thì dựng lại từ các yêu cầu sửa đã lưu."""
+    count = data.get("version") or 0 if upto is None else upto
+    known, asked = {b["so"]: b for b in data.get("ban") or []}, data.get("revisions") or []
+    return [known.get(n) or {"so": n, "yeu_cau": asked[n - 2] if 2 <= n < len(asked) + 2 else "", "da_doi": [], "loi_nhan": ""} for n in range(1, count + 1)]
+
+
+def _plain(text: str) -> str:
+    return " ".join(text.replace("*", "").split())
 
 
 def _fits(f, spec) -> bool:

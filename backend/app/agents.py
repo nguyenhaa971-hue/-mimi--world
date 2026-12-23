@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 from . import config, docx_engine
 
@@ -286,7 +287,11 @@ def _content(slots: dict, names: dict) -> str:
     return "\n".join(f"<<{k} · {names.get(k, '')}>>\n{v}" for k, v in slots.items())
 
 
-def revise(gw, spec, brief, names: dict, current: dict, notes: str, worksheet_: dict | None) -> tuple[dict, dict | None]:
+REVISED = dict(tra_loi=S, khong_lam_duoc={"type": "boolean"})
+
+
+def revise(gw, spec, brief, names: dict, current: dict, fixed: list[str], notes: str, worksheet_: dict | None, problem="") -> dict:
+    """{"muc": {mã: nội dung}, "phieu": phiếu mới | None, "chu": [{cu, moi}], "tra_loi": đã sửa gì hoặc vì sao không sửa được}"""
     prompt = f"""Sửa giáo án theo nhận xét của giáo viên.
 
 {spec_text(spec)}
@@ -298,22 +303,36 @@ NỘI DUNG HIỆN TẠI, mỗi mục bắt đầu bằng << mã · tên mục >>
 {_content(current, names)}
 {f'PHIẾU HỌC TẬP HIỆN TẠI{chr(10)}{_j(worksheet_)}' if worksheet_ else ''}
 
+CHỮ CÓ SẴN CỦA MẪU, nằm ngoài các mục trên
+{chr(10).join(f'- {x}' for x in fixed)}
+
 NHẬN XÉT CẦN XỬ LÝ
 {notes}
 
 {WRITING_RULES}
 - Mã dạng [[h1]] là hình cắt từ SGK: giữ nguyên trừ khi giáo viên muốn bỏ.
 
-Chỉ trả về những mục phải thay đổi, mỗi mục viết lại trọn vẹn. Phần nhận xét không nhắc tới thì không đổi, nhưng phải sửa mọi mục liên quan để giáo án vẫn thống nhất.
-{'Phiếu học tập có phải đổi thì trả về trọn phiếu mới trong trường phieu, không đổi thì bỏ trường này.' + chr(10) + WORKSHEET_RULES if worksheet_ else ''}"""
-    schema = obj(["muc"], muc=SLOTS["properties"]["muc"], phieu=WORKSHEET) if worksheet_ else SLOTS
+Cách trả về:
+- muc: chỉ những mục phải thay đổi, mỗi mục viết lại TRỌN VẸN sau khi sửa. id chỉ là mã, ví dụ "{next(iter(current), 's1')}", không kèm tên mục. Phần nhận xét không nhắc tới thì không đổi, nhưng phải sửa mọi mục liên quan để giáo án vẫn thống nhất.
+- Giáo viên nói chung chung như "chưa hay", "sơ sài", "viết lại" thì tự chọn những mục cần nhất và viết lại khác hẳn, đầy đủ hơn. Không trả lại nội dung cũ.
+- chu_co_san: khi phải đổi chữ có sẵn của mẫu. cu chép nguyên một dòng trong danh sách trên, moi là cả dòng sau khi sửa, để trống nếu muốn bỏ dòng.
+- tra_loi: một hoặc hai câu nói với giáo viên đã đổi những gì, giọng bình thường. khong_lam_duoc là true khi không sửa được gì; khi đó tra_loi nói rõ vì sao. Không đổi được phông chữ, cỡ chữ, lề, màu; tên giáo viên, trường, tổ lấy từ trang Cài đặt.
+{'- phieu: phiếu học tập có phải đổi thì trả về trọn phiếu mới, không đổi thì bỏ trường này.' + chr(10) + WORKSHEET_RULES if worksheet_ else ''}
+{problem}"""
+    schema = obj(["muc", "tra_loi"], muc=SLOTS["properties"]["muc"], chu_co_san=arr(obj(cu=S, moi=S)), **REVISED, **({"phieu": WORKSHEET} if worksheet_ else {}))
     answer = gw.json("cao", _system("cao"), prompt, schema)
-    return _slots(answer, list(current)), answer.get("phieu")
+    return {**answer, "muc": _slots(answer, list(current)), "phieu": answer.get("phieu"), "chu": answer.get("chu_co_san") or []}
+
+
+def clean_id(raw: str, allowed) -> str:
+    """AI hay chép cả nhãn “<<s3 · Mục tiêu>>” thay vì chỉ mã s3."""
+    raw = raw.strip("<> ")
+    return raw if raw in allowed else next((w for w in re.findall(r"[A-Za-z]+\d+", raw)[:1] if w in allowed), raw)
 
 
 def _slots(answer, allowed) -> dict:
     ok = set(allowed)
-    return {m["id"].strip("<> "): m["noi_dung"] for m in answer["muc"] if m["id"].strip("<> ") in ok and m["noi_dung"].strip()}
+    return {i: m["noi_dung"] for m in answer["muc"] if (i := clean_id(m["id"], ok)) in ok and m["noi_dung"].strip()}
 
 
 # ---------- Thỏ Mây: kiểm định ----------
