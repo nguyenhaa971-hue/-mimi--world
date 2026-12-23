@@ -4,7 +4,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, LargeBinary, String, Text, create_engine, event, text
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, LargeBinary, String, Text, create_engine, event, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, deferred, mapped_column, sessionmaker
 
 from . import config
@@ -141,8 +141,24 @@ engine = _make_engine()
 Session = sessionmaker(engine, expire_on_commit=False)
 
 
+def _add_missing_columns() -> None:
+    """Bản mới thêm cột vào bảng đã có thì tự bổ sung, để cập nhật phần mềm không làm hỏng dữ liệu cũ."""
+    quote = engine.dialect.identifier_preparer.quote
+    for table in Base.metadata.sorted_tables:
+        have = {c["name"] for c in inspect(engine).get_columns(table.name)}
+        for col in table.columns:
+            if col.name in have:
+                continue
+            with engine.begin() as conn:
+                conn.execute(text(f"ALTER TABLE {quote(table.name)} ADD COLUMN {quote(col.name)} {col.type.compile(engine.dialect)}"))
+                if col.default is not None:
+                    value = col.default.arg(None) if col.default.is_callable else col.default.arg
+                    conn.execute(table.update().values({col.name: value}))
+
+
 def init_db() -> None:
     Base.metadata.create_all(engine)
+    _add_missing_columns()
     if engine.dialect.name == "postgresql":
         # Supabase mở sẵn API công khai cho schema public. Bật RLS mà không có policy nào
         # nghĩa là API đó không đọc được gì; chỉ máy chủ MIMI (chủ sở hữu bảng) đọc được.
