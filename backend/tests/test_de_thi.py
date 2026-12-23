@@ -160,7 +160,7 @@ def test_sua_de_theo_nhan_xet(api, fake):
     upload(api, "Ma trận cuối kì 1 lớp 6.docx", exam_docx.render_matrix(matrix(), INFO))
     job = wait(api, send(api, "ra đề thi cuối kì 1 tin lớp 6 trộn 2 mã đề")["job"]["id"])
     fake.calls.clear()
-    fake.answers = lambda kind, prompt, body: {"sua": {"nlc": [{"de": 2, **question("N3", "mới")}]}} if kind == "fix" else default_answers(kind, prompt, body)
+    fake.answers = lambda kind, prompt, body: {"sua": {"nlc": [{"de": 2, **question("N3", "mới")}]}, "tra_loi": "Đã đổi câu 3."} if kind == "fix" else default_answers(kind, prompt, body)
     ok(api.post(f"/api/jobs/{job['id']}/revise", json={"text": "đổi câu 3 đề 2 dễ hơn"}))
     job = wait(api, job["id"])
     assert job["status"] == "WAITING_APPROVAL" and job["version"] == 2, job["error"]

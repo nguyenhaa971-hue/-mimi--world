@@ -49,6 +49,9 @@ Chưa có mẫu riêng thì web dùng một mẫu tạm và ghi rõ là mẫu t�
 - Có ma trận đúng lớp và kì thì đội ra câu hỏi theo từng ô của ma trận đó. Chưa có, ví dụ học kì 2, thì đội tự lập từ phân phối chương trình, theo cơ cấu của ma trận bạn đã tải.
 - Đề gốc trình bày theo đề mẫu của bạn. Mỗi đề gốc có mã đề và hướng dẫn chấm riêng, tải từng tệp hoặc tải cả bộ .zip.
 - Trộn đề do máy làm, không tốn lượt AI: đảo câu và đảo phương án, rồi đối chiếu lại từng đáp án với đề gốc. Không muốn đảo A, B, C, D thì nhắn `đừng đảo phương án`.
+- Muốn lấy chính câu trong đề cương thì nhắn `lấy câu hỏi trong đề cương của mình`. Chương trình chép nguyên văn câu của đề cương vào đúng bài, đúng dạng của ma trận; AI chỉ xếp bài, mức độ và giải đáp án. Thiếu câu thì mỗi dạng của mỗi bài dùng chung tối đa 1 câu giữa các đề, chỗ còn thiếu được liệt kê rõ.
+- Bộ đề có sẵn bìa. Tải phụ lục của trường có mẫu bìa lên Thư viện thì bìa làm theo mẫu đó.
+- Cần sửa thì nhắn trong khung chat hoặc ở trang công việc. Mỗi lần sửa ra một bản riêng (bản 2, bản 3…), bản cũ vẫn mở lại được. Không sửa được thì web nói lý do và không tạo bản mới.
 - Đã có đề gốc sẵn thì kẹp tệp vào khung chat và nhắn `trộn thành 8 mã`. Tệp cần có bảng đáp án.
 
 ## Chi phí và giới hạn

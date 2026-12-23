@@ -360,14 +360,14 @@ class TextIn(BaseModel):
 
 
 def _job(job: Job, full=False, steps=()):
-    out = {"id": job.id, "title": job.title, "status": job.status, "question": job.question, "error": job.error, "created_at": _iso(job.created_at), "finished_at": _iso(job.finished_at)}
+    out = {"id": job.id, "title": job.title, "status": job.status, "question": job.question, "error": job.error, "created_at": _iso(job.created_at), "finished_at": _iso(job.finished_at), "version": job.data.get("version"), "ban": workflow.versions(job.data), "phan_hoi": job.data.get("phan_hoi")}
     if steps:
         out["agent"] = steps[-1].agent if steps[-1].status == "running" else None
     if full:
         d = job.data
         out |= {
             "viec": job.options.get("viec") or "giao_an", "request": job.request, "options": job.options, "answers": d.get("answers", []), "spec": d.get("spec"), "sources": d.get("sources"),
-            "confirm": (d.get("brief") or {}).get("can_giao_vien_xac_nhan", []), "review": d.get("review"), "version": d.get("version"),
+            "confirm": (d.get("brief") or {}).get("can_giao_vien_xac_nhan", []), "review": d.get("review"),
             "template": {k: d["template"][k] for k in ("file_id", "ten", "tam")} if d.get("template") else None, "revisions": d.get("revisions", []),
             "steps": [{"id": s.id, "key": s.key, "agent": s.agent, "status": s.status, "summary": s.summary, "started_at": _iso(s.started_at), "finished_at": _iso(s.finished_at)} for s in steps],
         }
@@ -404,7 +404,7 @@ def scene(uid: str = Depends(user_id)):
             return None
         verdict = job.data.get("cham") or {}
         return {
-            "id": job.id, "title": job.title, "status": job.status, "question": job.question, "error": job.error, "phieu": bool(job.options.get("worksheet")), "viec": job.options.get("viec") or "giao_an",
+            "id": job.id, "title": job.title, "status": job.status, "question": job.question, "error": job.error, "phan_hoi": job.data.get("phan_hoi"), "phieu": bool(job.options.get("worksheet")), "viec": job.options.get("viec") or "giao_an",
             "steps": [{"id": s.id, "key": s.key, "agent": s.agent, "status": s.status, "summary": s.summary} | ({"loi": {"cao": verdict["cao"], "gau": verdict["gau"]}} if verdict.get("buoc") == s.id else {}) for s in _steps(db, job.id)],
         }
 
@@ -453,6 +453,12 @@ def _move(uid, job_id, allowed, status, change=lambda job: None):
         job.status, job.error = status, None
 
 
+def _has_version(job):
+    """Lượt sửa bị dừng giữa chừng thì vẫn duyệt được bản trước hoặc nhắn yêu cầu khác; việc chưa ra bản nào thì chưa."""
+    if job.status in ("PAUSED", "FAILED") and not job.data.get("version"):
+        raise HTTPException(409, "Việc này chưa có bản nào để duyệt hay sửa. Bấm Tiếp tục để làm nốt.")
+
+
 @app.post("/api/jobs/{job_id}/reply")
 def reply(job_id: str, body: TextIn, uid: str = Depends(user_id)):
     def change(job):
@@ -466,8 +472,10 @@ def reply(job_id: str, body: TextIn, uid: str = Depends(user_id)):
 @app.post("/api/jobs/{job_id}/approve")
 def approve(job_id: str, uid: str = Depends(user_id)):
     def change(job):
+        _has_version(job)
         job.finished_at = now()
-    _move(uid, job_id, ("WAITING_APPROVAL",), "COMPLETED", change)
+        job.data = {k: v for k, v in job.data.items() if k not in ("revision", "phan_hoi", "dang_sua")}
+    _move(uid, job_id, ("WAITING_APPROVAL", "PAUSED", "FAILED"), "COMPLETED", change)
     return {"ok": True}
 
 
@@ -475,9 +483,10 @@ def approve(job_id: str, uid: str = Depends(user_id)):
 def revise(job_id: str, body: TextIn, uid: str = Depends(user_id)):
     def change(job):
         text = body.text.strip()
-        job.data = {**job.data, "revision": text, "revisions": job.data.get("revisions", []) + [text]}
+        _has_version(job)
+        job.data = {**{k: v for k, v in job.data.items() if k != "phan_hoi"}, "revision": text, "revisions": job.data.get("revisions", []) + [text]}
         job.finished_at = None
-    _move(uid, job_id, ("WAITING_APPROVAL", "COMPLETED"), "REVISING", change)
+    _move(uid, job_id, ("WAITING_APPROVAL", "COMPLETED", "PAUSED", "FAILED"), "REVISING", change)
     workflow.submit(job_id)
     return {"ok": True}
 

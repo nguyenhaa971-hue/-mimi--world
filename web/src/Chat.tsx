@@ -15,7 +15,7 @@ export default function Chat({ jobs, settings, onSent, onClose }: { jobs: JobSum
   const act = useAction();
   const end = useRef<HTMLDivElement>(null), picker = useRef<HTMLInputElement>(null), box = useRef<HTMLTextAreaElement>(null);
   const rows = list ?? history.data;
-  useEffect(() => { end.current?.scrollTo({ top: end.current.scrollHeight }); }, [rows?.length, pending]);
+  useEffect(() => { end.current?.scrollTo({ top: end.current.scrollHeight }); }, [rows?.length, pending, jobs.map((j) => `${j.version}${j.status}`).join()]);
 
   const send = async (words: string) => {
     const mine = { text: words.trim(), files };
@@ -53,7 +53,7 @@ export default function Chat({ jobs, settings, onSent, onClose }: { jobs: JobSum
           <div className="chat-start"><p>Khởi bẩm hoàng thượng, cứ nói tự nhiên, nô tài hiểu ạ. Hoàng thượng cũng có thể kẹp tệp Word, PDF hay ảnh vào đây.</p>
             {IDEAS.map((i) => <button key={i} onClick={() => { setText(i); box.current?.focus(); }}>{i}</button>)}</div>
         )}
-        {rows?.map((m) => <Row key={m.id} m={m} job={m.job && (jobs.find((j) => j.id === m.job!.id) ?? m.job)} />)}
+        {rows?.map((m, n) => <Row key={m.id} m={m} last={!rows.slice(n + 1).some((x) => x.job && x.job.id === m.job?.id)} job={m.job && (jobs.find((j) => j.id === m.job!.id) ?? m.job)} />)}
         {pending && <><Bubble text={pending.text} files={pending.files} mine /><p className="muted">MIMI đang đọc…</p></>}
       </div>
       <form onSubmit={(e) => { e.preventDefault(); send(text); }}>
@@ -73,16 +73,19 @@ export default function Chat({ jobs, settings, onSent, onClose }: { jobs: JobSum
 
 type Attached = { id: string; name: string };
 
-function Row({ m, job }: { m: ChatMessage; job: Pick<JobSummary, "id" | "title" | "status"> & Partial<JobSummary> | null }) {
+function Row({ m, job, last }: { m: ChatMessage; last: boolean; job: Pick<JobSummary, "id" | "title" | "status"> & Partial<JobSummary> | null }) {
+  const changed = job?.ban?.at(-1)?.da_doi;
   return (
     <>
       <Bubble text={m.text} files={m.files} mine={m.role === "user"} />
       {job && (
         <a className="job-card" href={`#/viec/${job.id}`}>
-          <b>{job.title}</b><StatusChip status={job.status} />
+          <b>{job.title}{(job.version ?? 0) > 1 && last && `, bản ${job.version}`}</b><StatusChip status={job.status} />
+          {last && !isActive(job.status) && job.phan_hoi && <p>Chưa sửa được: {job.phan_hoi.ly_do}</p>}
+          {last && !isActive(job.status) && !job.phan_hoi && !!changed?.length && <p>Đã sửa: {changed.slice(0, 2).join(". ")}{changed.length > 2 && `, và ${changed.length - 2} điều khác`}</p>}
           {job.status === "WAITING_INFO" && job.question && <p>{job.question}</p>}
           {(job.status === "PAUSED" || job.status === "FAILED") && job.error && <p>{job.error}</p>}
-          <span>{isActive(job.status) ? "Xem tiến độ" : job.status === "WAITING_APPROVAL" ? "Xem và duyệt" : "Mở công việc"}</span>
+          <span>{isActive(job.status) ? "Xem tiến độ" : job.status === "WAITING_APPROVAL" ? last && (job.version ?? 0) > 1 ? `Xem bản ${job.version} và duyệt` : "Xem và duyệt" : "Mở công việc"}</span>
         </a>
       )}
     </>

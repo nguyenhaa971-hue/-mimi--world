@@ -171,6 +171,9 @@ details ul { padding-left: 20px; margin-top: 8px; display: grid; gap: 6px; }
 .checks small { display: block; overflow-wrap: anywhere; }
 .checks small a { margin-right: 12px; }
 .files { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.versions { display: grid; gap: 10px; justify-items: start; margin-bottom: 16px; }
+.version-note { width: 100%; display: grid; gap: 6px; padding-left: 14px; border-left: 3px solid var(--violet); }
+.version-note ul { margin: 0; padding-left: 20px; }
 .decide { display: flex; gap: 10px; flex-wrap: wrap; }
 .decide .ask { flex: 1 1 380px; }
 .log ol { list-style: none; padding: 0; display: grid; gap: 14px; margin: 10px 0 16px; }

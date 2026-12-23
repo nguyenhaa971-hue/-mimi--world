@@ -51,7 +51,7 @@ def exam_answers(kind, prompt):
     if kind == "review_exam":
         return {"nhan_xet_chung": "Đạt.", "van_de": [], "sua": {k: [] for k in ("nlc", "ds", "tl")}}
     if kind == "fix":
-        return {"sua": {}}
+        return {"sua": {}, "tra_loi": ""}
     if kind == "outline":
         ids = [f"{c}{n}" for c, m in (("N", 24), ("D", 6), ("L", 3)) for n in range(1, m + 1)]
         return {"tom_tat": [{"bai": "Bài 5. Internet", "y": ["Internet là mạng toàn cầu."]}], **grouped(ids, "", bai="Bài 5. Internet", muc=0)}
@@ -84,7 +84,7 @@ def default_answers(kind, prompt, body):
     sheet = {"tieu_de": "Phiếu", "loi_dan": "", "phan": [{"tieu_de": "Phần 1", "loai": "trac_nghiem", "cau": [{"noi_dung": "Câu hỏi", "lua_chon": ["1", "2", "3", "4"], "dap_an": "A"}]}]}
     if kind == "revise":
         ids = re.findall(r"<<(s\d+) · ", prompt)
-        return {"muc": [{"id": ids[1], "noi_dung": "- Nội dung đã sửa"}]}
+        return {"muc": [{"id": ids[1], "noi_dung": "- Nội dung đã sửa"}], "tra_loi": "Đã viết gọn mục tiêu."}
     ids = re.findall(r"<<(s\d+) · [^·]+ · (.+?)>>", prompt)
     # chỉ đặt hình h1, hình h2 để chương trình tự thêm
     out = {"muc": [{"id": i, "noi_dung": f"Viết mới cho {name}" + ("\n[[h1]]\nĐáp án" if "[[h1]]" in prompt and "thứ 1/2: Tiến trình" in name else "")} for i, name in ids]}
