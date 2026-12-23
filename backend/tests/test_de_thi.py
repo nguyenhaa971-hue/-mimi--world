@@ -87,7 +87,7 @@ def test_soat_ra_loi_thi_sua_ca_de_goc_lan_ma_de(api, fake):
         return default_answers(kind, prompt, body)
     fake.answers = answers
     upload(api, "Ma trận cuối kì 1 lớp 6.docx", exam_docx.render_matrix(matrix(), INFO))
-    job = wait(api, send(api, "ra đề thi cuối kì 1 tin lớp 6 trộn 4 mã đề")["job"]["id"])
+    job = wait(api, send(api, "ra 2 đề gốc cuối kì 1 tin lớp 6 trộn 4 mã đề")["job"]["id"])
     assert job["status"] == "WAITING_APPROVAL", job["error"]
     assert job["review"]["da_sua"] == ["Đề 1 câu 2: Hai đáp án đúng"]
     mixed = [plain_text(content(api, f)) for f in outputs(api, job, "ma_de")]
@@ -108,7 +108,7 @@ def test_cau_hong_duoc_viet_bu_mot_luot(api, fake):
         return out
     fake.answers = answers
     upload(api, "Ma trận cuối kì 1 lớp 6.docx", exam_docx.render_matrix(matrix(), INFO))
-    job = wait(api, send(api, "ra đề thi cuối kì 1 tin lớp 6")["job"]["id"])
+    job = wait(api, send(api, "ra 2 đề gốc cuối kì 1 tin lớp 6")["job"]["id"])
     assert job["status"] == "WAITING_APPROVAL", job["error"]
     assert [k for k, *_ in fake.calls] == ["questions", "fix", "review_exam"]
     assert "bùN12" in plain_text(content(api, outputs(api, job, "de_goc")[0])) and not outputs(api, job, "ma_de")
@@ -117,11 +117,14 @@ def test_cau_hong_duoc_viet_bu_mot_luot(api, fake):
 def test_hoc_ki_hai_chua_co_ma_tran_thi_tu_lap(api, fake):
     upload(api, "Ma trận cuối kì 1 lớp 6.docx", exam_docx.render_matrix(matrix(), INFO))
     job = wait(api, send(api, "tạo ma trận đề giữa kì 2 tin học lớp 6")["job"]["id"])
+    assert job["status"] == "WAITING_INFO" and "gồm những bài nào" in job["question"] and not fake.calls  # không có gì để dựa vào thì hỏi, chưa gọi AI
+    ok(api.post(f"/api/jobs/{job['id']}/reply", json={"text": "bài 10 và bài 11"}))
+    job = wait(api, job["id"])
     assert job["status"] == "WAITING_APPROVAL", job["error"]
     assert [k for k, *_ in fake.calls] == ["matrix"]
     text = plain_text(content(api, outputs(api, job, "ma_tran")[0]))
     assert "GIỮA HỌC KÌ II" in text and "Bài 11. Định dạng văn bản" in text and "PHÂN HIỆU A" in text
-    assert any("phân phối chương trình" in c for c in job["confirm"])
+    assert "bài 10 và bài 11" in fake.calls[0][1]
 
 
 def test_de_cuong(api, fake):
@@ -158,7 +161,7 @@ def test_tron_de_co_san_khong_ton_luot_ai(api, fake):
 
 def test_sua_de_theo_nhan_xet(api, fake):
     upload(api, "Ma trận cuối kì 1 lớp 6.docx", exam_docx.render_matrix(matrix(), INFO))
-    job = wait(api, send(api, "ra đề thi cuối kì 1 tin lớp 6 trộn 2 mã đề")["job"]["id"])
+    job = wait(api, send(api, "ra 2 đề gốc cuối kì 1 tin lớp 6 trộn 2 mã đề")["job"]["id"])
     fake.calls.clear()
     fake.answers = lambda kind, prompt, body: {"sua": {"nlc": [{"de": 2, **question("N3", "mới")}]}, "tra_loi": "Đã đổi câu 3."} if kind == "fix" else default_answers(kind, prompt, body)
     ok(api.post(f"/api/jobs/{job['id']}/revise", json={"text": "đổi câu 3 đề 2 dễ hơn"}))
@@ -212,7 +215,8 @@ def test_cau_quen_thuoc_khong_ton_luot_tro_chuyen():
     assert (raw["viec"], raw["so_de_goc"], raw["so_ma"], raw["dot"], raw["hoc_ki"]) == ("de_thi", 2, 8, "cuoi", 1)
     assert read("tạo ma trận giữa kì 2 tin 6")["viec"] == "ma_tran"
     assert read("tạo ma trận đề thi giữa kì 2 tin lớp 6")["viec"] == "ma_tran" and read("làm ma trận và đề thi cuối kì 1 lớp 6")["viec"] == "de_thi"
-    for t in ("đề cuối kì 1 lớp 6 có mấy câu?", "trộn đề này thành 8 mã", "ra đề thi", "hôm qua làm đề cuối kì 1 lớp 6 mệt quá"):
+    assert read("làm 2 đề cuối kì 1 lớp 6 kèm bìa")["viec"] == "de_thi"
+    for t in ("làm bìa đề cuối kì 1 lớp 6", "đề cuối kì 1 lớp 6 có mấy câu?", "trộn đề này thành 8 mã", "ra đề thi", "hôm qua làm đề cuối kì 1 lớp 6 mệt quá"):
         assert read(t) is None, t
 
 

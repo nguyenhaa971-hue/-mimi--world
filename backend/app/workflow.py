@@ -29,6 +29,19 @@ class NeedInfo(Exception):
     pass
 
 
+AGAIN = r"\b(tai (len )?(roi|xong)|da (tai|them|bo sung|gui)|tim lai|xep lai|vua (tai|them))\b|^(xong|roi|ok|duoc roi)( roi| nhe)?$"
+SOURCE_CHOICES = [("tai_lai", "Mình đã tải SGK lên, tìm lại", AGAIN), ("chung", "Soạn theo kiến thức chung, mình sẽ đọc lại kĩ", r"\bkien thuc chung\b|\b(tu|cu) (soan|viet|lam)\b|\btuy (doi|ban|y|mimi)\b")]
+
+
+def understand(told: str, choices: list[tuple]) -> str:
+    """Giáo viên bấm nút thì khớp nguyên văn; gõ tay thì dò theo mẫu, bỏ qua vế có chữ “không”, “đừng”."""
+    text = sources.norm(told)
+    if hit := next((c[0] for c in choices if sources.norm(c[1]) == text), ""):
+        return hit
+    said = sources.norm(re.sub(r"\b(không|khong|ko|đừng|chưa|cấm)( \w+){1,3}", " ", told.lower()))
+    return next((c[0] for c in choices if text and re.search(c[2], said)), "")
+
+
 def submit(job_id: str) -> None:
     _pool.submit(_run, job_id)
 
@@ -122,13 +135,15 @@ class Runner:
             row = JobStep(job_id=self.id, key=key, agent=agent, status="running", summary=doing)
             db.add(row)
             db.flush()
-            self.step_id = row.id
+            outer, self.step_id = self.step_id, row.id
+            mine = row.id
         done = {"summary": doing}
         try:
             yield done
             status = "done"
         except NeedInfo:
-            status = "done"  # đọc xong yêu cầu, chỉ còn thiếu một điều cần giáo viên trả lời
+            status = "done"  # không phải lỗi: chỉ còn thiếu một điều cần giáo viên trả lời
+            done["summary"] = "Dừng lại để hỏi ý bạn"
             raise
         except BaseException as exc:
             status = "failed"
@@ -136,9 +151,26 @@ class Runner:
             raise
         finally:
             with Session.begin() as db:
-                if row := db.get(JobStep, self.step_id):
+                if row := db.get(JobStep, mine):
                     row.status, row.summary, row.finished_at = status, done["summary"][:1500], now()
-            self.step_id = None
+            self.step_id = outer
+
+    def ask(self, key: str, question: str, choices: list[tuple]) -> tuple[str, str]:
+        """Thiếu dữ liệu thì dừng lại hỏi giáo viên, không tự nghĩ ra. Chỉ gọi khi điều đó VẪN còn thiếu.
+
+        choices: [(mã, chữ trên nút, mẫu nhận ra khi gõ tay)]. Trả về (mã, lời đáp); mã rỗng là giáo viên trả lời theo ý riêng.
+        Mã "tai_lai" nghĩa là giáo viên đã bổ sung tệp; tới đây mà vẫn thiếu thì nói rõ là chưa thấy rồi hỏi tiếp.
+        """
+        told = self.data.setdefault("y_ban", {})
+        if key in told:
+            code = understand(told[key], choices)
+            if code != "tai_lai":
+                return code, told[key]
+            told.pop(key)
+            question = f"Đội vừa tìm lại trong Thư viện mà vẫn chưa thấy phần còn thiếu. {question}"
+        self.data["dang_hoi"] = {"khoa": key, "chon": [c[1] for c in choices]}
+        self._set(status="WAITING_INFO", question=question)
+        raise NeedInfo
 
     # ---- quy trình ----
 
@@ -159,6 +191,8 @@ class Runner:
                 d.pop("slots")  # việc dở từ bản trước: phiếu học tập nay được viết cùng lượt với giáo án
             for key, action in (("template", self.template), ("script", self.research), ("slots", self.write), ("review", self.review)):
                 if key not in d:
+                    if key == "slots":
+                        self.clarify()
                     action()
         self._check()
         self.publish()
@@ -177,7 +211,6 @@ class Runner:
             if not question and spec["loai"] == "bai_hoc" and not spec["mon"].strip():
                 question = "Đây là bài của môn nào?"
             if question:
-                done["summary"] = "Cần hỏi thêm bạn một điều"
                 self._set(status="WAITING_INFO", question=question)
                 raise NeedInfo
             spec["so_tiet"] = max(0, min(int(spec["so_tiet"]), 12))
@@ -223,10 +256,15 @@ class Runner:
     def research(self):
         spec = self.data["spec"]
         with self.step("research", "tho", "Tìm bài trong Thư viện") as done:
-            texts, images, used, notes, places = self._library(spec)
+            draft = self.data.get("nhap")  # đã dựng từ nguồn không khớp, giáo viên vừa được hỏi có dùng không
+            if draft and understand(self.data["y_ban"].get("nguon", ""), SOURCE_CHOICES) == "chung":
+                texts, images, used, notes, places = [], [], [], [], []
+            else:
+                draft = None
+                texts, images, used, notes, places = self._library(spec)
             plan = self._plan_rows(spec)
             web = []
-            if not texts and not images:
+            if not texts and not images and not draft:
                 if self.gw.can_search():
                     self._note("Thư viện chưa có bài này, đang tra cứu web")
                     try:
@@ -241,8 +279,18 @@ class Runner:
                         notes.append(f"Không tra cứu được web: {exc}")
                 else:
                     notes.append("Tra cứu web đang tắt hoặc chưa có key Gemini.")
+            if not texts and not images and not draft and spec["loai"] == "bai_hoc":
+                code, told = self.ask("nguon", f"Thư viện chưa có “{spec['ten_bai']}” của {spec['mon']} lớp {spec['lop']}, tra web cũng không ra. Đội lấy nội dung bài từ đâu ạ? Có thể gõ luôn nội dung chính của bài vào đây.", SOURCE_CHOICES)
+                if not code:
+                    texts.append({"ten": "Lời dặn của giáo viên", "chu": told})
+                    used.append("Nội dung bạn nhắn")
             self._note("Đọc nguồn, chốt kiến thức và cùng Mèo Lavender dựng kịch bản")
-            answer = agents.plan_lesson(self.gw, spec, texts, images, plan)
+            answer = draft or agents.plan_lesson(self.gw, spec, texts, images, plan)
+            if not draft and answer["ho_so"]["khop_nguon"] == "khong" and (texts or images) and spec["loai"] == "bai_hoc" and understand(self.data.get("y_ban", {}).get("nguon", ""), SOURCE_CHOICES) != "chung":
+                self.data["nhap"] = answer
+                self.data.get("y_ban", {}).pop("nguon", None)
+                self.ask("nguon", f"Đội có đọc {'; '.join(used) or 'vài trang web'} nhưng không phải “{spec['ten_bai']}”. Đội lấy nội dung bài từ đâu ạ?", SOURCE_CHOICES)
+            self.data.pop("nhap", None)
             brief, script = answer["ho_so"], answer["kich_ban"]
             if not spec["so_tiet"]:
                 spec["so_tiet"] = max(1, min(int(brief["so_tiet_ppct"]), 12))
@@ -264,6 +312,21 @@ class Runner:
             self.data["script"] = script
             done["summary"] = f"{len(script['hoat_dong'])} hoạt động, tổng {sum(int(h['phut']) for h in script['hoat_dong'])} phút: " + "; ".join(f"{h['ten']} ({h['phut']} phút)" for h in script["hoat_dong"])
             self._set()
+
+    def clarify(self):
+        """Điều chỉ giáo viên biết và làm bài soạn khác đi: hỏi gộp một lần trước khi viết."""
+        d = self.data
+        questions = [q.strip() for q in d["brief"].get("can_hoi") or [] if q.strip()][:3]
+        if not questions or d.get("da_hoi"):
+            return
+        text = questions[0] if len(questions) == 1 else "\n".join(f"{n}. {q}" for n, q in enumerate(questions, 1))
+        code, told = self.ask("chi_tiet", text, [("tuy", "Đội tự chọn, mình xem lại sau", r"\b(tuy|tu chon|tu quyet|sao cung duoc)\b")])
+        d["da_hoi"] = True
+        if code == "tuy":
+            d["brief"]["can_giao_vien_xac_nhan"] = [*d["brief"]["can_giao_vien_xac_nhan"], *questions]
+        else:
+            d["spec"]["yeu_cau_them"] = f"{d['spec']['yeu_cau_them']}\nĐội hỏi: {text}\nGiáo viên trả lời: {told}".strip()
+        self._set()
 
     def _crop(self, wanted, places, script) -> list[dict]:
         """Cắt hình theo khung AI chỉ ra. Khung hỏng hoặc trùng thì bỏ, không làm hỏng cả bài."""

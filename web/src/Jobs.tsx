@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, contentUrl, isActive, type FileItem, type Job, type JobSummary, type Settings, type Viec, when } from "./api";
 import Composer from "./Composer";
 import { ConfirmButton, Face, Fault, go, StatusChip, useAction, useData, Who } from "./ui";
+import { Picks } from "./Chat";
 
 export function JobList({ jobs, error, settings, reload }: { jobs: JobSummary[] | null; error?: string; settings: Settings | null; reload: () => void }) {
   return (
@@ -65,8 +66,9 @@ export function JobView({ id, onChange }: { id: string; onChange: () => void }) 
 
       {job.status === "WAITING_INFO" && (
         <form className="panel panel-ask" onSubmit={(e) => { e.preventDefault(); send("reply", { text: reply }); }}>
-          <div className="speech"><Face id="mimi" /><p>{job.question}</p></div>
-          <div className="ask"><label className="sr" htmlFor="reply">Trả lời MIMI</label><input id="reply" value={reply} onChange={(e) => setReply(e.target.value)} required autoFocus placeholder="Trả lời MIMI" /><button className="btn" disabled={act.busy}>Gửi</button></div>
+          <div className="speech"><Face id="mimi" /><p className="asking">{job.question}</p></div>
+          {!!job.chon?.length && <Picks list={job.chon} busy={act.busy} onPick={(text) => send("reply", { text })} />}
+          <div className="ask"><label className="sr" htmlFor="reply">Trả lời MIMI</label><input id="reply" value={reply} onChange={(e) => setReply(e.target.value)} required autoFocus placeholder={job.chon?.length ? "Hoặc gõ ý của bạn" : "Trả lời MIMI"} /><button className="btn" disabled={act.busy}>Gửi</button></div>
         </form>
       )}
       {job.error && <div className="panel panel-stop"><p>{job.error}</p>{(job.status === "PAUSED" || job.status === "FAILED") && <button className="btn" disabled={act.busy} onClick={() => send("resume")}>Tiếp tục</button>}</div>}

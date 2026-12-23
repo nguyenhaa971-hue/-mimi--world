@@ -130,10 +130,14 @@ def ok(res):
     return res.json()
 
 
-def wait(api, job_id, *until):
+def wait(api, job_id, *until, dong_y=True):
+    """dong_y: đội hỏi vì Thư viện của bài thử không có SGK thì cho viết theo yêu cầu cần đạt. Bài thử về chính câu hỏi đó đặt False."""
     until = until or ("WAITING_APPROVAL", "WAITING_INFO", "PAUSED", "FAILED", "CANCELLED", "COMPLETED")
     for _ in range(400):
         job = ok(api.get(f"/api/jobs/{job_id}"))
+        if dong_y and job["status"] == "WAITING_INFO" and (go := [c for c in job["chon"] if c.startswith(("Viết theo yêu cầu cần đạt", "Soạn theo kiến thức chung"))]):
+            ok(api.post(f"/api/jobs/{job_id}/reply", json={"text": go[0]}))
+            continue
         if job["status"] in until:
             return job
         time.sleep(0.05)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from typing import Literal
 from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, File as FormFile, Form, HTTPException, Request, Response, UploadFile
@@ -360,7 +361,7 @@ class TextIn(BaseModel):
 
 
 def _job(job: Job, full=False, steps=()):
-    out = {"id": job.id, "title": job.title, "status": job.status, "question": job.question, "error": job.error, "created_at": _iso(job.created_at), "finished_at": _iso(job.finished_at), "version": job.data.get("version"), "ban": workflow.versions(job.data), "phan_hoi": job.data.get("phan_hoi")}
+    out = {"id": job.id, "title": job.title, "status": job.status, "question": job.question, "error": job.error, "created_at": _iso(job.created_at), "finished_at": _iso(job.finished_at), "version": job.data.get("version"), "ban": workflow.versions(job.data), "chon": (job.data.get("dang_hoi") or {}).get("chon", []) if job.status == "WAITING_INFO" else [], "phan_hoi": job.data.get("phan_hoi")}
     if steps:
         out["agent"] = steps[-1].agent if steps[-1].status == "running" else None
     if full:
@@ -462,7 +463,10 @@ def _has_version(job):
 @app.post("/api/jobs/{job_id}/reply")
 def reply(job_id: str, body: TextIn, uid: str = Depends(user_id)):
     def change(job):
-        job.data = {**job.data, "answers": job.data.get("answers", []) + [{"hoi": job.question, "dap": body.text.strip()}]}
+        d, told = dict(job.data), body.text.strip()
+        if asked := d.pop("dang_hoi", None):
+            d["y_ban"] = {**d.get("y_ban", {}), asked["khoa"]: told}
+        job.data = {**d, "answers": d.get("answers", []) + [{"hoi": job.question, "dap": told}]}
         job.question = None
     _move(uid, job_id, ("WAITING_INFO",), "PLANNING", change)
     workflow.submit(job_id)
@@ -484,6 +488,8 @@ def revise(job_id: str, body: TextIn, uid: str = Depends(user_id)):
     def change(job):
         text = body.text.strip()
         _has_version(job)
+        if chat.is_vague(text):
+            raise HTTPException(400, "Đội chưa biết cần sửa chỗ nào nên chưa dám tự đoán. Bạn ghi thêm phần cần sửa và muốn sửa thành thế nào nhé, ví dụ “câu 5 sai đáp án, đúng là C”.")
         job.data = {**{k: v for k, v in job.data.items() if k != "phan_hoi"}, "revision": text, "revisions": job.data.get("revisions", []) + [text]}
         job.finished_at = None
     _move(uid, job_id, ("WAITING_APPROVAL", "COMPLETED", "PAUSED", "FAILED"), "REVISING", change)
@@ -545,7 +551,7 @@ class ChatIn(BaseModel):
 
 def _message(m: Message, jobs: dict):
     job = jobs.get(m.job_id)
-    return {"id": m.id, "role": m.role, "text": m.text, "files": m.data.get("tep", []), "job": {"id": job.id, "title": job.title, "status": job.status} if job else None, "created_at": _iso(m.created_at)}
+    return {"id": m.id, "role": m.role, "text": m.text, "files": m.data.get("tep", []), "goi_y": m.data.get("goi_y", []), "mau": m.data.get("mau", []), "job": {"id": job.id, "title": job.title, "status": job.status} if job else None, "created_at": _iso(m.created_at)}
 
 
 @app.get("/api/chat")
@@ -571,7 +577,24 @@ def chat_send(body: ChatIn, uid: str = Depends(user_id)):
     with Session.begin() as db:
         db.add(Message(user_id=uid, role="user", text=text, data={"tep": files}))
         db.flush()
-        db.add(Message(user_id=uid, role="mimi", text=answer["text"], job_id=answer["job"], data={}))
+        db.add(Message(user_id=uid, role="mimi", text=answer["text"], job_id=answer["job"], data={k: answer[k] for k in ("goi_y", "hoi_sua", "mau", "cho") if answer.get(k)}))
+    return chat_history(uid)
+
+
+class GestureIn(BaseModel):
+    kieu: Literal["ca", "roi"]
+    ban: list[Literal["mimi", "tho", "meo", "cao", "gau"]] = Field(default_factory=list, max_length=5)
+
+
+@app.post("/api/chat/thuong-phat")
+def reward(body: GestureIn, uid: str = Depends(user_id)):
+    """Thưởng cá hoặc quất roi từ thành phố. Quất xong MIMI hỏi cần sửa gì; tin trả lời tiếp theo thành yêu cầu sửa thật. Không gọi AI."""
+    said = chat.gesture(uid, body.kieu, body.ban)
+    with Session.begin() as db:
+        last = db.query(Message).filter_by(user_id=uid).order_by(Message.id.desc()).first()
+        if last and last.role == "mimi" and last.data.get("kieu") == body.kieu:  # bấm liên tiếp thì chỉ giữ câu mới nhất
+            db.delete(last)
+        db.add(Message(user_id=uid, role="mimi", text=said["text"], job_id=said["job"], data={"kieu": body.kieu, **{k: said[k] for k in ("hoi_sua", "mau") if said.get(k)}}))
     return chat_history(uid)
 
 

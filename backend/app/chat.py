@@ -18,7 +18,7 @@ SPEC = obj(
     [], loai=enum("bai_hoc", "hoat_dong"), ten_bai=S, mon=S, lop=S, bo_sach=S, so_tiet=I, phut_moi_tiet=I, phieu_hoc_tap={"type": "boolean"},
     dot=enum("giua", "cuoi", "khac"), hoc_ki=I, ten_ki=S, pham_vi=arr(S), phut=I, so_de_goc=I, so_ma=I, ma_dau=I, dao_phuong_an={"type": "boolean"}, tron_chung={"type": "boolean"}, yeu_cau_them=S,
 )
-ANSWER = obj(["tra_loi", "hanh_dong"], tra_loi=S, hanh_dong=enum(*ACTIONS), viec=S, tep=arr(S), noi_dung=S, phieu=SPEC)
+ANSWER = obj(["tra_loi", "hanh_dong"], tra_loi=S, goi_y=arr(S), hanh_dong=enum(*ACTIONS), viec=S, tep=arr(S), noi_dung=S, phieu=SPEC)
 STATUS = {"PLANNING": "đang nhận", "RUNNING": "đang làm", "REVISING": "đang sửa", "WAITING_INFO": "chờ giáo viên trả lời", "WAITING_APPROVAL": "đã xong, chờ duyệt", "PAUSED": "tạm dừng", "FAILED": "gặp lỗi", "COMPLETED": "đã duyệt", "CANCELLED": "đã hủy"}
 DONE = ("WAITING_APPROVAL", "COMPLETED", "PAUSED", "FAILED")  # đã có bản thì sửa được, kể cả khi lượt sửa trước bị dừng
 BUSY = ("PLANNING", "RUNNING", "REVISING")
@@ -28,6 +28,18 @@ EDIT = re.compile(
 )
 FRESH = re.compile(r"\b(de|bo|bai|giao an|ma tran|de cuong|bo de) (moi|khac)\b|\b(them|lam) (mot|1) (bo|de|giao an)\b|^(mimi |oi |a |hay |giup |minh |em |cho |muon |can )*(lam|ra|tao|soan|viet) (giup |cho |minh |bo )*([0-9]+ )?(de|giao an|ma tran)\b(?! (nay|lai|do|tren|cu))")
 ACCEPTED = "Khởi bẩm hoàng thượng, nô tài đã nhận nhiệm vụ! "
+
+
+# Bỏ hết chữ đệm mà chẳng còn gì thì là lời chê chung chung, chưa đủ để sửa
+FILLER = re.compile(r"\b(sua|chinh|lam|viet|soan|ra|lai|di|giup|cho|minh|toi|em|mimi|oi|a|ah|nhe|nha|voi|cai|ban|bai|de|bo|giao|an|ma|tran|cuong|thi|nay|do|kia|chua|khong|duoc|dung|dat|on|hay|tot|sai|loi|te|qua|roi|vay|the|la|bi|con|van|hoi|het|toan|tat|ca|phan|cho nao|cung|hon|mot|chut|ti|nua|moi|khac|xem|muon|can|cau|hoi|noi|dung|chan|that|vong|roi|met|xau|do te)\b")
+DISMISS = re.compile(r"^(da |a |o )?(thoi|khong (co gi|sao|can)|dua (thoi|ti|chut)|dua vui|khoi|bo qua|quat choi|choi thoi|k sao|ko sao|on roi|tot roi)\b")
+
+
+def is_vague(text: str) -> bool:
+    """“Sửa lại đi”, “chưa đúng”: biết là không ưng nhưng không biết sửa gì. Lúc đó phải hỏi, không đoán."""
+    if re.search(r"\b(dễ|khó|dài|ngắn|de de)\b", text.lower()):  # “đề dễ” bỏ dấu thành “de de”, dễ lẫn với chữ đệm
+        return False
+    return not FILLER.sub(" ", norm(text)).split()
 
 
 def is_edit(text: str) -> bool:
@@ -41,9 +53,11 @@ def quick_exam(text: str, profile: dict) -> dict | None:
     t = norm(text)
     if "?" in text or is_edit(text) or not re.match(r"(mimi |oi |a |hay |giup |minh |em |cho |muon |can |nho )*(tao|lam|soan|ra|viet|tron|dao|lap|xay dung)\b", t) or re.search(r"\b(giao an|phieu hoc tap|khong phai|nhu lan truoc|sua lai)\b", t):
         return None
+    if (cover := re.search(r"\bbia\b", t)) and not re.search(r"\bde\b", t[:cover.start()]):  # “làm bìa đề cuối kì” không phải ra đề
+        return None
     # “ma trận đề thi” chỉ là ma trận; “ma trận và đề thi” mới là cả bộ
     rest = re.sub(r"\bma tran(,? (va )?(bang )?dac ta)?( de( thi| kiem tra)?)?\b", " ", t)
-    exam = re.search(r"\bde (thi|kiem tra|goc)\b|\b\d de\b", rest)
+    exam = re.search(r"\bde (thi|kiem tra|goc|giua|cuoi)\b|\b\d de\b", rest)
     banked = exam and exam_bank.wants(text)
     viec = "de_cuong" if "de cuong" in t and not banked else "de_thi" if exam and not re.search(r"\btron (tu |lai )?(cac )?(de goc|de) (nay|co san|da co|vua)\b", t) else "ma_tran" if re.search(r"\bma tran\b", t) else None
     if viec is None or "de cuong" in t and exam and not banked:
@@ -59,7 +73,25 @@ def quick_exam(text: str, profile: dict) -> dict | None:
     if viec == "de_thi" and re.search(r"\btron\b", t) and not raw["so_ma"]:
         return None
     spec = exam_flow.fill_spec(raw, profile)
-    return None if exam_flow.missing(spec) else raw
+    return raw if exam_flow.missing(spec) in ("", exam_flow.how_many(spec)) else None
+
+
+def _count(raw, spec, said="", quick=()) -> dict:
+    """Chưa nói số đề gốc thì hỏi, và nhớ phiếu việc để câu trả lời ngắn “2 đề, 8 mã” là đủ."""
+    quick = list(quick) or ([f"{n} đề gốc" for n in (1, 2) if n <= spec["so_ma"]] if spec["so_ma"] else ["2 đề gốc, trộn thành 8 mã đề", "2 đề gốc, không trộn", "1 đề gốc, không trộn"])
+    return {"text": said if "?" in said else f"Nô tài nhận việc ra đề {exam_flow.name_of(spec)}, {spec['mon']} lớp {spec['lop']}. {exam_flow.how_many(spec)}", "job": None, "goi_y": quick, "cho": raw}
+
+
+def _numbers(text, raw) -> dict | None:
+    t = norm(text)
+    if re.search(r"\b(tuy|sao cung duoc|nhu (moi khi|lan truoc)|gi cung duoc)\b", t):
+        return {**raw, "so_de_goc": 2}
+    goc = re.search(r"\b([1-4])( de( goc)?)?\b", t)
+    if not goc or len(t.split()) > 14:
+        return None
+    rest = t[goc.end():]
+    ma = re.search(r"\b(\d{1,2}) (ma|de|phien ban)\b|\btron\D{0,20}(\d{1,2})\b", rest)
+    return {**raw, "so_de_goc": int(goc[1]), "so_ma": int(ma[1] or ma[3]) if ma else raw.get("so_ma") or 0}
 
 
 def reply(user_id: str, text: str, attached: list[str]) -> dict:
@@ -73,11 +105,15 @@ def reply(user_id: str, text: str, attached: list[str]) -> dict:
         files = [f for f in files if f.kind != "output" or (f.meta or {}).get("vai_tro") == "de_goc"][:70]
         for f in files:
             f.meta  # đọc trước khi đóng phiên
+    asked = next((m for m in reversed(history) if m.role == "mimi"), None)
+    if not attached and (done := _answered(user_id, text, asked, jobs, profile)):
+        return done
     if not any((attached, _waiting(jobs))):
         if spec := not is_edit(text) and workflow.quick_spec(text, profile):
             return start_lesson(user_id, text, spec, profile, True, [])
         if raw := quick_exam(text, profile):
-            return start_exam(user_id, text, raw, profile)
+            spec = exam_flow.fill_spec(raw, profile)
+            return _count(raw, spec) if exam_flow.missing(spec) else start_exam(user_id, text, raw, profile)
     if not ai.is_ready(user_id):
         return {"text": "Khởi bẩm hoàng thượng, nô tài chưa được kết nối AI nên chưa trò chuyện được. Mời hoàng thượng vào Cài đặt dán API key miễn phí.", "job": None}
     codes = {f"t{n}": f for n, f in enumerate(files, 1)}
@@ -86,6 +122,31 @@ def reply(user_id: str, text: str, attached: list[str]) -> dict:
         return {"text": f"Bẩm hoàng thượng, đội {STATUS[job.status]} “{job.title}” nên chưa nhận sửa ngay được. Xong bản này hoàng thượng nhắn lại lời dặn vừa rồi, nô tài cho sửa liền ạ.", "job": job.id}
     answer = agents_answer(user_id, text, attached, profile, history, codes, names)
     return act(user_id, text, attached, profile, answer, codes, names, history)
+
+
+def _answered(user_id, text, asked, jobs, profile) -> dict | None:
+    """Tin này trả lời thẳng câu MIMI vừa hỏi thì làm luôn, không tốn lượt AI."""
+    waiting = _waiting(jobs)
+    if len(waiting) == 1 and norm(text) in [norm(c) for c in (waiting[0].data.get("dang_hoi") or {}).get("chon", [])]:
+        from . import main
+        main.reply(waiting[0].id, main.TextIn(text=text), user_id)
+        return {"text": "Tuân lệnh hoàng thượng! Nô tài báo đội làm tiếp ngay.", "job": waiting[0].id}
+    if asked and asked.data.get("cho") and (raw := _numbers(text, asked.data["cho"])):
+        return start_exam(user_id, raw.get("yeu_cau_them") or text, raw, profile)
+    if not asked or not asked.data.get("hoi_sua"):
+        return None
+    job = next((j for j in jobs if j.id == asked.job_id and _editable(j)), None)
+    if job and DISMISS.match(norm(text)):
+        return {"text": "Đội ơn hoàng thượng tha cho! Bản này giữ nguyên, khi nào muốn sửa hoàng thượng cứ nhắn ạ.", "job": None}
+    if not job or "?" in text or FRESH.search(norm(text)) or workflow.quick_spec(text, profile) or quick_exam(text, profile) or _names_other(text, job):
+        return None
+    return _revise(user_id, job, text, "", asked)
+
+
+def _names_other(text, job) -> bool:
+    """Lời dặn nhắc tới loại việc khác với việc vừa bị phạt thì để AI đọc cho chắc."""
+    t, viec = norm(text), job.options.get("viec") or "giao_an"
+    return "giao an" in t and viec != "giao_an" or viec == "giao_an" and bool(re.search(r"\b(ma tran|ma de|de goc|de thi)\b", t))
 
 
 def _waiting(jobs):
@@ -106,7 +167,13 @@ def agents_answer(user_id, text, attached, profile, history, codes, names) -> di
         return ", ".join(bits)
     own = profile.get("ho_ten", "")
     library = "\n".join(f"{k}: {docx_engine.mask_names(f.name, own)} ({about(f)})" + (" [VỪA KẸP]" if f.id in attached else "") for k, f in codes.items()) or "(trống)"
-    work = "\n".join(f"{k}: {j.title}, {STATUS[j.status]}" + (f", đang ở bản {j.data['version']}" if j.data.get("version") else "") + (f", câu đang hỏi: {j.question}" if j.status == "WAITING_INFO" else "") + (f", lỗi: {j.error[:160]}" if j.error else "") for k, j in names.items()) or "(chưa có)"
+    def detail(j):
+        """Vài điều có thật về kết quả, để MIMI trả lời được “đề còn thiếu gì”, “đã sửa gì” mà không phải đoán."""
+        d = j.data
+        last = (workflow.versions(d) or [{}])[-1].get("da_doi") or []
+        rows = [("nguồn", (d.get("sources") or {}).get("thu_vien")), ("đã sửa ở bản mới nhất", last), ("cần giáo viên xem lại", (d.get("brief") or {}).get("can_giao_vien_xac_nhan")), ("chưa sửa được", [d["phan_hoi"]["ly_do"]] if d.get("phan_hoi") else [])]
+        return "".join(f"\n    {k}: {docx_engine.mask_names('; '.join(map(str, v)), own)[:500]}" for k, v in rows if v)
+    work = "\n".join(f"{k}: {j.title}, {STATUS[j.status]}" + (f", đang ở bản {j.data['version']}" if j.data.get("version") else "") + (f", câu đang hỏi: {j.question}" if j.status == "WAITING_INFO" else "") + (f", lỗi: {j.error[:160]}" if j.error else "") + (detail(j) if n < 2 else "") for n, (k, j) in enumerate(names.items())) or "(chưa có)"
     talk = "\n".join(f"{'Giáo viên' if m.role == 'user' else 'MIMI'}: {m.text[:700]}" for m in history) or "(mới bắt đầu)"
     today = (now() + timedelta(hours=7)).strftime("%d/%m/%Y")
     prompt = f"""{agents.skill('tro_chuyen')}
@@ -132,12 +199,13 @@ TIN NHẮN MỚI CỦA GIÁO VIÊN
 
 def act(user_id, text, attached, profile, answer, codes, names, history) -> dict:
     said, what = answer["tra_loi"].strip(), answer["hanh_dong"]
+    quick = [x.strip()[:80] for x in answer.get("goi_y") or [] if x.strip()][:4]
     raw = dict(answer.get("phieu") or {})
     picked = list(dict.fromkeys([codes[c].id for c in answer.get("tep") or [] if c in codes] + attached))
     if raw.get("dot") == "khac":
         raw["dot"] = ""
     if target := _meant(text, what, said, raw, answer, names, history):
-        return _revise(user_id, target, text, (answer.get("noi_dung") or "").strip())
+        return _revise(user_id, target, text, (answer.get("noi_dung") or "").strip(), next((m for m in reversed(history) if m.role == "mimi"), None))
     wish = (raw.get("yeu_cau_them") or "").strip()
     raw["yeu_cau_them"] = wish
     if what == "giao_an":
@@ -145,7 +213,7 @@ def act(user_id, text, attached, profile, answer, codes, names, history) -> dict
         raw["mon"] = raw["mon"].strip() or (profile.get("mon") or "").strip()
         grades = re.findall(r"\d+", raw["lop"]) or ([g] if len(set(gs := re.findall(r"\d+", profile.get("lop") or ""))) == 1 and (g := gs[0]) else [])
         if not raw["ten_bai"].strip() or not grades:
-            return {"text": _ask(said, "Hoàng thượng muốn soạn bài nào ạ?" if not raw["ten_bai"].strip() else f"“{raw['ten_bai']}” là của lớp mấy ạ?", history), "job": None}
+            return {"text": _ask(said, "Hoàng thượng muốn soạn bài nào ạ?" if not raw["ten_bai"].strip() else f"“{raw['ten_bai']}” là của lớp mấy ạ?", history), "job": None, "goi_y": quick}
         grade = int(grades[0])
         spec = {"loai": raw["loai"], "ten_bai": raw["ten_bai"].strip(), "mon": raw["mon"], "lop": str(grade), "cap": "tieu_hoc" if grade < 6 else "thcs" if grade < 10 else "thpt", "bo_sach": raw["bo_sach"].strip() or (profile.get("bo_sach") or "").strip(),
                 "so_tiet": raw["so_tiet"], "phut_moi_tiet": raw.get("phut_moi_tiet") or (35 if grade < 6 else 45), "yeu_cau_them": wish, "cau_hoi": ""}
@@ -153,8 +221,13 @@ def act(user_id, text, attached, profile, answer, codes, names, history) -> dict
     if what in exam_flow.VIEC:
         raw |= {"viec": what, "tep": picked}
         spec = exam_flow.fill_spec(raw, profile)
-        if question := exam_flow.missing(spec):
-            return {"text": _ask(said, question, history), "job": None}
+        question = exam_flow.missing(spec)
+        if question == exam_flow.how_many(spec):
+            if not any(m.role == "mimi" and m.data.get("cho") for m in history[-4:]):
+                return _count(raw, spec, said, quick)
+            said = question = ""  # đã hỏi mà giáo viên không nêu số: 2 đề gốc như mọi kì, câu nhận việc nói rõ con số
+        if question:
+            return {"text": _ask(said, question, history), "job": None, "goi_y": quick}
         return start_exam(user_id, text, raw, profile, said)
     if what == "sua":
         busy = next((j for j in names.values() if j.status in BUSY), None)
@@ -176,7 +249,7 @@ def act(user_id, text, attached, profile, answer, codes, names, history) -> dict
         except HTTPException:
             return {"text": f"Việc “{job.title}” hiện {STATUS[job.status]} nên nô tài chưa làm được điều này. Hoàng thượng mở việc đó ra xem giúp ạ.", "job": job.id}
         return {"text": said or "Tuân lệnh hoàng thượng!", "job": job.id}
-    return {"text": said or "Nô tài nghe đây ạ. Hoàng thượng muốn soạn giáo án, làm đề cương, ma trận, đề kiểm tra hay trộn đề?", "job": None}
+    return {"text": said or "Nô tài nghe đây ạ. Hoàng thượng muốn soạn giáo án, làm đề cương, ma trận, đề kiểm tra hay trộn đề?", "job": None, "goi_y": quick if "?" in said else []}
 
 
 def _likely(what, names):
@@ -225,9 +298,12 @@ def _meant(text, what, said, raw, answer, names, history):
     return None
 
 
-def _revise(user_id, job, text, meaning) -> dict:
+def _revise(user_id, job, text, meaning, asked=None) -> dict:
     from fastapi import HTTPException
     from . import main
+    if is_vague(text) and is_vague(meaning or text):
+        again = bool(asked and asked.data.get("hoi_sua"))
+        return {**question_for(job, "Nô tài hiểu là bản này chưa ưng, nhưng chưa biết sai chỗ nào nên không dám tự đoán." if not again else "Nô tài vẫn chưa rõ phải sửa chỗ nào ạ. Chỉ cần nói số câu hoặc tên mục, ví dụ “câu 5 sai đáp án, đúng là C”."), "job": job.id}
     # Lời của giáo viên là chính; tin quá ngắn (“ừ sửa đi”) thì kèm ý AI ghép từ các câu trước
     note = text if len(text.split()) > 12 or not meaning or norm(meaning) in norm(text) else meaning if norm(text) in norm(meaning) or len(text.split()) < 5 else f"{text}\n({meaning})"
     before = job.data["version"]
@@ -247,6 +323,38 @@ def _ask(said, question, history) -> str:
         if norm(text) == norm(last):
             text = "Nô tài vẫn chưa nắm được phần này. Hoàng thượng nhắn trọn một câu giúp nô tài, ví dụ “làm 2 đề cuối kì 1 Tin học lớp 6, trộn 8 mã” hoặc “soạn bài 19 Tin học 10”."
     return text
+
+
+# ---------- thưởng cá, quất roi ----------
+
+DUTY = {"mimi": "MIMI (điều phối)", "tho": "Thỏ Mây (kiến thức, soát bài)", "meo": "Mèo Lavender (kịch bản, câu hỏi)", "cao": "Cáo Cam (lời văn, thể thức)", "gau": "Gấu Nâu (phiếu học tập, trộn đề)"}
+HINTS = {"giao_an": ["Sai kiến thức ở mục ", "Hoạt động cần đổi là ", "Viết ngắn lại phần ", "Thêm vào giáo án "], "de_thi": ["Sai đáp án ở câu ", "Đổi câu khác cho câu ", "Quá khó ở câu ", "Lấy từ đề cương các câu "], "ma_tran": ["Đổi số câu của bài ", "Thêm bài "], "de_cuong": ["Sai đáp án ở câu ", "Thêm câu hỏi cho bài "], "tron_de": ["Đổi số mã đề thành ", "Mã đề bắt đầu từ "], "bia": ["Sửa trên bìa dòng "]}
+
+
+def question_for(job, lead) -> dict:
+    d = job.data
+    return {"text": f"{lead} “{job.title}” (bản {d['version']}) cần sửa chỗ nào, và sửa thành thế nào ạ? Hoàng thượng nhắn xong là nô tài cho sửa ra bản {d['version'] + 1} ngay.", "hoi_sua": True, "mau": HINTS.get(job.options.get("viec") or "giao_an", [])}
+
+
+def gesture(user_id: str, kind: str, who: list[str]) -> dict:
+    with Session() as db:
+        jobs = db.query(Job).filter_by(user_id=user_id).order_by(Job.created_at.desc()).limit(8).all()
+        history = db.query(Message).filter_by(user_id=user_id).order_by(Message.id.desc()).limit(MEMORY).all()[::-1]
+        for j in jobs:
+            j.data, j.options
+    busy = next((j for j in jobs if j.status in BUSY), None)
+    ready = [j for j in jobs if _editable(j)]
+    latest = _latest(jobs, history)
+    job = latest if latest in ready else next(iter(ready), None)
+    if kind == "ca":
+        fresh = job if job and job.status == "WAITING_APPROVAL" else None
+        return {"text": "Đội ơn hoàng thượng ban cá! Cả năm đứa ăn no rồi, làm việc càng hăng ạ." + (f" Nếu ưng “{fresh.title}” thì hoàng thượng mở ra duyệt giúp nô tài nhé." if fresh else ""), "job": fresh.id if fresh else None}
+    if busy:
+        return {"text": f"Ui da! Đội {STATUS[busy.status]} “{busy.title}” ạ. Xong bản này hoàng thượng nhắn chỗ cần sửa, nô tài cho làm lại liền.", "job": busy.id}
+    if not job:
+        return {"text": "Ui da! Nô tài chưa làm xong bài nào nên chưa có gì để sửa ạ. Hoàng thượng muốn giao việc gì, hay có điều gì chưa hài lòng, cứ nhắn nô tài.", "job": None}
+    blamed = [DUTY[x] for x in dict.fromkeys(who)] if who and len(set(who)) < 5 else []
+    return {**question_for(job, f"Ui da! {', '.join(blamed)} xin chịu tội." if blamed else "Ui da! Cả đội xin chịu tội."), "job": job.id}
 
 
 # ---------- giao việc ----------

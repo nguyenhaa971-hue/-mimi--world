@@ -6,9 +6,11 @@ import { isActive } from "./api";
 export interface SceneStep extends Pick<Step, "id" | "key" | "agent" | "status" | "summary"> { loi?: { cao: number; gau: number } }
 export interface SceneData { id: string; title: string; status: JobStatus; question: string | null; error: string | null; phan_hoi?: { ly_do: string } | null; phieu: boolean; viec: Viec; steps: SceneStep[] }
 
-export type Pose = "idle" | "type" | "write" | "read" | "craft" | "run" | "talk" | "bow" | "cheer" | "cry" | "whip" | "jump" | "nervous" | "wait" | "error";
+export type Pose = "idle" | "type" | "write" | "read" | "craft" | "run" | "talk" | "bow" | "cheer" | "cry" | "whip" | "jump" | "nervous" | "wait" | "error" | "eat";
 export type Look = "normal" | "happy" | "sad" | "hurt" | "angry";
-export interface Actor { x: number; z: number; yaw: number; aim: number; pose: Pose; look: Look; doc: boolean; whip: boolean; say: string; note: string; away: boolean }
+export interface Actor { x: number; z: number; yaw: number; aim: number; pose: Pose; look: Look; doc: boolean; whip: boolean; say: string; note: string; away: boolean; mood: Mood | null }
+/* Hoàng thượng thưởng cá hay quất roi: diễn đè lên việc đang làm, hết giờ thì bot làm tiếp như cũ */
+export interface Mood { kind: "ca" | "roi"; pose: Pose; look: Look; say: string; key: number }
 export interface Line { id: number; who: AgentId; text: string }
 
 type P = [number, number];
@@ -103,17 +105,23 @@ const PRAISE = ["Không có lỗi nặng nào. Giỏi lắm!", "Soát xong, khô
 const SCOLD = ["{n} lỗi nặng! Xòe tay ra, làm lại ngay!", "Tới {n} lỗi nặng! Roi đâu rồi, về sửa mau!"];
 const SORRY = ["Huhu, em về sửa ngay đây!", "Ui da! Em biết lỗi rồi ạ!"];
 
+const YUM: Record<AgentId, string> = { mimi: "Tạ ơn hoàng thượng ban cá!", tho: "Thỏ cũng mê cá nha!", meo: "Meo! Cá là nhất!", cao: "Ngon quá, làm thêm được!", gau: "Gấu ăn một miếng hết luôn!" };
+const FULL = "Cả đội no rồi, xin làm tiếp cho hoàng thượng!";
+const OUCH: Record<AgentId, string> = { mimi: "Nô tài có tội, xin nhẹ tay ạ!", tho: "Ui da! Thỏ soát lại ngay đây!", meo: "Meo đau! Em viết lại liền!", cao: "Ui da! Cáo gõ lại ngay ạ!", gau: "Huhu, Gấu biết lỗi rồi!" };
+
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, s.lastIndexOf(" ", n)) + "…" : s);
 /* Lời nói dừng lâu theo độ dài để kịp đọc */
 const readTime = (s: string) => 1.1 + s.length * 0.032;
 
 export class Director {
-  actors = Object.fromEntries(TEAM.map((id) => [id, { x: HOME[id].stand[0], z: HOME[id].stand[1], yaw: HOME[id].yaw, aim: HOME[id].yaw, pose: "idle", look: "normal", doc: false, whip: false, say: "", note: "", away: false }])) as Record<AgentId, Actor>;
+  actors = Object.fromEntries(TEAM.map((id) => [id, { x: HOME[id].stand[0], z: HOME[id].stand[1], yaw: HOME[id].yaw, aim: HOME[id].yaw, pose: "idle", look: "normal", doc: false, whip: false, say: "", note: "", away: false, mood: null }])) as Record<AgentId, Actor>;
   lines: Line[] = [];
   version = 0;
   private spot: Partial<Record<AgentId, string>> = {};
   private data: SceneData | null = null;
   private life = 0;
+  private moods: { left: number; go: () => void }[] = [];
+  private blows = 0;
   private timers: { left: number; go: () => void }[] = [];
   private walks = new Map<AgentId, { path: P[]; go: () => void }>();
   private listeners = new Set<() => void>();
@@ -141,7 +149,31 @@ export class Director {
     }
   }
 
+  /* Cả năm con cùng ăn cá */
+  feast() {
+    for (const id of TEAM) this.feel(id, [[0.75, { pose: "wait", look: "happy", say: "" }], [2.9, { pose: "eat", look: "happy", say: YUM[id] }], [2.2, { pose: "cheer", look: "happy", say: id === "mimi" ? FULL : "" }]], "ca");
+    this.log("mimi", YUM.mimi);
+    this.log("meo", YUM.meo);
+  }
+  strike(id: AgentId) {
+    this.feel(id, [[1.15, { pose: "jump", look: "hurt", say: "" }], [2.8, { pose: "cry", look: "sad", say: OUCH[id] }]], "roi");
+    this.log(id, OUCH[id]);
+  }
+  private log(who: AgentId, text: string) { this.lines = [...this.lines, { id: (this.lines.at(-1)?.id ?? 0) + 1, who, text }].slice(-60); this.changed(); }
+  private feel(id: AgentId, parts: [number, Omit<Mood, "key" | "kind">][], kind: Mood["kind"]) {
+    const key = ++this.blows, mine = () => this.actors[id].mood?.key === key;
+    let at = 0;
+    parts.forEach(([seconds, mood], n) => {
+      if (n === 0) this.set(id, { mood: { ...mood, kind, key } });
+      else this.moods.push({ left: at, go: () => { if (mine()) this.set(id, { mood: { ...mood, kind, key } }); } });
+      at += seconds;
+    });
+    this.moods.push({ left: at, go: () => { if (mine()) this.set(id, { mood: null }); } });
+  }
+
   tick(dt: number) {
+    const now = this.moods.filter((m) => (m.left -= Math.min(dt, 0.25)) <= 0);
+    if (now.length) { this.moods = this.moods.filter((m) => m.left > 0); now.forEach((m) => m.go()); }
     const step = Math.min(dt, 0.25) * this.pace();
     const due = this.timers.filter((t) => (t.left -= step) <= 0);
     if (due.length) { this.timers = this.timers.filter((t) => t.left > 0); due.forEach((t) => t.go()); }

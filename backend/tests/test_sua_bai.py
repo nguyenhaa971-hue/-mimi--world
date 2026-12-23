@@ -278,5 +278,8 @@ def test_bo_de_cu_chua_co_bia_thi_nhan_la_them(api, fake):
 def test_lam_rieng_bia(api, fake):
     fake.answers = lambda kind, prompt, body: {"tra_loi": "Dạ, nô tài làm bìa ngay.", "hanh_dong": "bia", "phieu": {"dot": "cuoi", "hoc_ki": 1, "lop": "6"}}
     job = wait(api, send(api, "làm giúp cái bìa đề cuối kì 1 lớp 6")["job"]["id"])
+    assert job["status"] == "WAITING_INFO" and "phụ lục" in job["question"]
+    ok(api.post(f"/api/jobs/{job['id']}/reply", json={"text": "Dùng mẫu bìa thường gặp"}))
+    job = wait(api, job["id"])
     assert job["status"] == "WAITING_APPROVAL" and [f["meta"]["vai_tro"] for f in job["files"]] == ["bia"], job["error"]
-    assert exam_cover.read(b"" or cover_rules())["bia_trong"] and any("phụ lục" in x for x in job["confirm"])
+    assert any("phụ lục" in x for x in job["confirm"])

@@ -1,5 +1,5 @@
 import { Component, lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { AGENT, api, isActive, type AgentId, type JobSummary, type Settings } from "./api";
+import { AGENT, api, isActive, type AgentId, type ChatMessage, type JobSummary, type Settings } from "./api";
 import { Director, TEAM, type Line, type SceneData } from "./scene";
 import Library from "./Library";
 import { JobList, JobView } from "./Jobs";
@@ -7,7 +7,7 @@ import SettingsPage from "./SettingsPage";
 import Login from "./Login";
 import Team from "./Team";
 import Chat from "./Chat";
-import { Face, go, StatusChip, useData, useRoute, Who } from "./ui";
+import { Face, Fault, go, StatusChip, useData, useRoute, Who } from "./ui";
 
 const City = lazy(() => import("./City"));
 interface Session { user: string | null; needs_setup: boolean; needs_code: boolean }
@@ -94,14 +94,32 @@ function Home({ jobs, settings, reload }: { jobs: JobSummary[]; settings: Settin
   const [talking, setTalking] = useState(() => localStorage.getItem("mimi-chat") !== "0");
   const show = (on: boolean) => { localStorage.setItem("mimi-chat", on ? "1" : "0"); setTalking(on); };
   const open = jobs.filter((j) => j.status !== "COMPLETED" && j.status !== "CANCELLED").slice(0, 4);
-  const visit = (id: AgentId) => (id === "mimi" ? show(true) : go(`/doi-ngu/${id}`));
+  const [armed, setArmed] = useState(false);
+  const [fresh, setFresh] = useState<ChatMessage[] | null>(null);
+  const [trouble, setTrouble] = useState("");
+  const hit = useRef<{ who: Set<AgentId>; timer: number }>({ who: new Set(), timer: 0 });
+  const gesture = (kieu: "ca" | "roi", ban: AgentId[]) => api<ChatMessage[]>("/chat/thuong-phat", { body: { kieu, ban } }).then((rows) => { setTrouble(""); setFresh(rows); show(true); }, (e) => setTrouble(e.message));
+  const treat = () => { setArmed(false); director.feast(); setTimeout(() => gesture("ca", []), 3600); };
+  /* Quất xong một nhịp không quất nữa thì cất roi, MIMI mở khung chat hỏi cần sửa gì */
+  const strike = (ids: AgentId[]) => {
+    ids.forEach((id) => { hit.current.who.add(id); director.strike(id); });
+    clearTimeout(hit.current.timer);
+    hit.current.timer = window.setTimeout(() => { const who = [...hit.current.who]; hit.current.who.clear(); setArmed(false); gesture("roi", who); }, 2400);
+  };
+  useEffect(() => {
+    if (!armed) return;
+    const drop = (e: KeyboardEvent) => { if (e.key === "Escape") setArmed(false); };
+    addEventListener("keydown", drop);
+    return () => removeEventListener("keydown", drop);
+  }, [armed]);
+  const visit = (id: AgentId) => armed ? strike([id]) : (id === "mimi" ? show(true) : go(`/doi-ngu/${id}`));
   const toggle = () => { localStorage.setItem("mimi-flat", flat ? "0" : "1"); setFlat(!flat); };
   const plain = <FlatCity director={director} visit={visit} />;
   return (
     <main className={talking ? "home home-chat" : "home"}>
-     <div className="view">
+     <div className={armed ? "view view-armed" : "view"}>
       <div className="stage">
-        {flat ? plain : <Guard fallback={plain}><Suspense fallback={<div className="center">Đang dựng thành phố…</div>}><City director={director} onOpen={visit} /></Suspense></Guard>}
+        {flat ? plain : <Guard fallback={plain}><Suspense fallback={<div className="center">Đang dựng thành phố…</div>}><City director={director} onOpen={visit} armed={armed} /></Suspense></Guard>}
       </div>
       <button className="view-switch btn-text" onClick={toggle}>{flat ? "Xem 3D" : "Xem bản phẳng"}</button>
       {open.length > 0 && (
@@ -111,11 +129,16 @@ function Home({ jobs, settings, reload }: { jobs: JobSummary[]; settings: Settin
         </aside>
       )}
       <div className="foot">
+        <Fault>{trouble}</Fault>
+        <div className="court" role="group" aria-label="Thưởng phạt cả đội">
+          {armed ? <><span role="status">Bấm vào bạn nào đáng phạt</span><button className="btn btn-red" onClick={() => strike([...TEAM])}>Quất cả đội</button><button className="btn btn-soft" onClick={() => setArmed(false)}>Cất roi</button></>
+            : <><button className="btn btn-soft" onClick={treat}>Thưởng cá</button><button className="btn btn-soft" onClick={() => setArmed(true)}>Cầm roi</button></>}
+        </div>
         <Talk lines={director.lines} />
         {!talking && <button className="btn" onClick={() => show(true)}>Nhắn cho MIMI</button>}
       </div>
      </div>
-     {talking && <Chat jobs={jobs} settings={settings} onSent={() => { reload(); reloadScene(); }} onClose={() => show(false)} />}
+     {talking && <Chat jobs={jobs} settings={settings} onSent={() => { reload(); reloadScene(); }} onClose={() => show(false)} fresh={fresh} onFresh={() => setFresh(null)} />}
     </main>
   );
 }
@@ -123,9 +146,9 @@ function Home({ jobs, settings, reload }: { jobs: JobSummary[]; settings: Settin
 function FlatCity({ director, visit }: { director: Director; visit: (id: AgentId) => void }) {
   return (
     <div className="flat">
-      {TEAM.map((id) => { const a = director.actors[id]; return (
-        <button key={id} onClick={() => visit(id)} className={a.note || a.say ? "on" : ""}>
-          <Face id={id} /><b style={{ color: AGENT[id].mau }}>{AGENT[id].ten}</b><span>{a.note || AGENT[id].noi}</span>
+      {TEAM.map((id) => { const a = director.actors[id], m = a.mood; return (
+        <button key={id} onClick={() => visit(id)} className={m ? `on mood-${m.kind}` : a.note || a.say ? "on" : ""}>
+          <Face id={id} /><b style={{ color: AGENT[id].mau }}>{AGENT[id].ten}</b><span>{m ? m.say || (m.kind === "ca" ? "Đang ăn cá" : "Ui da!") : a.note || AGENT[id].noi}</span>
         </button>
       ); })}
     </div>

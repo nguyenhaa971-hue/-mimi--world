@@ -5,7 +5,7 @@ import { ConfirmButton, Face, Fault, StatusChip, useAction, useData } from "./ui
 const IDEAS = ["Làm 2 đề gốc cuối kì 1 lớp 6, trộn thành 8 mã đề", "Soạn bài 19 Tin học 10", "Lập ma trận giữa kì 2 Tin học lớp 6", "Soạn đề cương ôn tập cuối kì 1 lớp 6"];
 
 /* Khung trò chuyện với MIMI. Công việc giao từ đây hiện thành thẻ và tự cập nhật trạng thái thật. */
-export default function Chat({ jobs, settings, onSent, onClose }: { jobs: JobSummary[]; settings: Settings | null; onSent: () => void; onClose: () => void }) {
+export default function Chat({ jobs, settings, onSent, onClose, fresh, onFresh }: { fresh: ChatMessage[] | null; onFresh: () => void; jobs: JobSummary[]; settings: Settings | null; onSent: () => void; onClose: () => void }) {
   const history = useData<ChatMessage[]>("/chat");
   const [list, setList] = useState<ChatMessage[] | null>(null);
   const [text, setText] = useState("");
@@ -16,6 +16,10 @@ export default function Chat({ jobs, settings, onSent, onClose }: { jobs: JobSum
   const end = useRef<HTMLDivElement>(null), picker = useRef<HTMLInputElement>(null), box = useRef<HTMLTextAreaElement>(null);
   const rows = list ?? history.data;
   useEffect(() => { end.current?.scrollTo({ top: end.current.scrollHeight }); }, [rows?.length, pending, jobs.map((j) => `${j.version}${j.status}`).join()]);
+
+  /* Vừa thưởng hay phạt ngoài thành phố: hiện câu của MIMI, và nếu MIMI đang hỏi thì đặt sẵn con trỏ để trả lời */
+  useEffect(() => { if (fresh) { setList(fresh); onFresh(); if (fresh.at(-1)?.mau?.length) box.current?.focus(); } }, [fresh]);
+  const hint = (words: string) => { setText(words); box.current?.focus(); };
 
   const send = async (words: string) => {
     const mine = { text: words.trim(), files };
@@ -53,7 +57,7 @@ export default function Chat({ jobs, settings, onSent, onClose }: { jobs: JobSum
           <div className="chat-start"><p>Khởi bẩm hoàng thượng, cứ nói tự nhiên, nô tài hiểu ạ. Hoàng thượng cũng có thể kẹp tệp Word, PDF hay ảnh vào đây.</p>
             {IDEAS.map((i) => <button key={i} onClick={() => { setText(i); box.current?.focus(); }}>{i}</button>)}</div>
         )}
-        {rows?.map((m, n) => <Row key={m.id} m={m} last={!rows.slice(n + 1).some((x) => x.job && x.job.id === m.job?.id)} job={m.job && (jobs.find((j) => j.id === m.job!.id) ?? m.job)} />)}
+        {rows?.map((m, n) => <Row key={m.id} m={m} last={!rows.slice(n + 1).some((x) => x.job && x.job.id === m.job?.id)} job={m.job && (jobs.find((j) => j.id === m.job!.id) ?? m.job)} send={send} hint={hint} open={n === rows.length - 1 && !pending} busy={act.busy} />)}
         {pending && <><Bubble text={pending.text} files={pending.files} mine /><p className="muted">MIMI đang đọc…</p></>}
       </div>
       <form onSubmit={(e) => { e.preventDefault(); send(text); }}>
@@ -73,7 +77,7 @@ export default function Chat({ jobs, settings, onSent, onClose }: { jobs: JobSum
 
 type Attached = { id: string; name: string };
 
-function Row({ m, job, last }: { m: ChatMessage; last: boolean; job: Pick<JobSummary, "id" | "title" | "status"> & Partial<JobSummary> | null }) {
+function Row({ m, job, last, send, hint, open, busy }: { m: ChatMessage; last: boolean; send: (t: string) => void; hint: (t: string) => void; open: boolean; busy: boolean; job: Pick<JobSummary, "id" | "title" | "status"> & Partial<JobSummary> | null }) {
   const changed = job?.ban?.at(-1)?.da_doi;
   return (
     <>
@@ -82,14 +86,22 @@ function Row({ m, job, last }: { m: ChatMessage; last: boolean; job: Pick<JobSum
         <a className="job-card" href={`#/viec/${job.id}`}>
           <b>{job.title}{(job.version ?? 0) > 1 && last && `, bản ${job.version}`}</b><StatusChip status={job.status} />
           {last && !isActive(job.status) && job.phan_hoi && <p>Chưa sửa được: {job.phan_hoi.ly_do}</p>}
-          {last && !isActive(job.status) && !job.phan_hoi && !!changed?.length && <p>Đã sửa: {changed.slice(0, 2).join(". ")}{changed.length > 2 && `, và ${changed.length - 2} điều khác`}</p>}
-          {job.status === "WAITING_INFO" && job.question && <p>{job.question}</p>}
+          {last && !m.mau?.length && !isActive(job.status) && !job.phan_hoi && !!changed?.length && <p>Đã sửa: {changed.slice(0, 2).join(". ")}{changed.length > 2 && `, và ${changed.length - 2} điều khác`}</p>}
+          {job.status === "WAITING_INFO" && job.question && <p className="asking">{job.question}</p>}
           {(job.status === "PAUSED" || job.status === "FAILED") && job.error && <p>{job.error}</p>}
           <span>{isActive(job.status) ? "Xem tiến độ" : job.status === "WAITING_APPROVAL" ? last && (job.version ?? 0) > 1 ? `Xem bản ${job.version} và duyệt` : "Xem và duyệt" : "Mở công việc"}</span>
         </a>
       )}
+      {job?.status === "WAITING_INFO" && last && !!job.chon?.length && <Picks list={job.chon} onPick={send} busy={busy} />}
+      {open && !!m.goi_y?.length && <Picks list={m.goi_y} onPick={send} busy={busy} />}
+      {open && !!m.mau?.length && <Picks list={m.mau} onPick={hint} busy={busy} more />}
     </>
   );
+}
+
+/* more: câu mở đầu để gõ tiếp, chưa gửi ngay */
+export function Picks({ list, onPick, busy, more }: { list: string[]; onPick: (t: string) => void; busy: boolean; more?: boolean }) {
+  return <div className="picks" role="group" aria-label={more ? "Câu mở đầu, bấm rồi gõ tiếp" : "Câu trả lời sẵn"}>{list.map((x) => <button key={x} type="button" disabled={busy} onClick={() => onPick(x)}>{x.trim()}{more && "…"}</button>)}</div>;
 }
 
 function Bubble({ text, files, mine }: { text: string; files: Attached[]; mine?: boolean }) {
