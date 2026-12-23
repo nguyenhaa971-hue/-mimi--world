@@ -232,3 +232,28 @@ def test_phan_tich_lai_mau_va_khong_xoa_mau_dang_dung(api):
     assert api.delete(f"/api/files/{tid}").status_code == 409
     ok(api.post(f"/api/jobs/{job['id']}/approve"))
     ok(api.delete(f"/api/files/{tid}"))
+
+
+def test_canh_thanh_pho_theo_dung_buoc_that(api, fake):
+    """Hoạt cảnh lấy kết quả soát thật: lỗi của giáo án tính cho Cáo Cam, lỗi của phiếu tính cho Gấu Nâu, và không tốn lượt AI."""
+    assert ok(api.get("/api/scene")) is None
+    upload_template(api)
+    job = wait(api, start(api))
+    calls = len(fake.calls)
+    scene = ok(api.get("/api/scene"))
+    assert scene["id"] == job["id"] and scene["status"] == "WAITING_APPROVAL" and scene["phieu"]
+    assert [(s["key"], s["agent"]) for s in scene["steps"]] == [("intake", "mimi"), ("template", "cao"), ("research", "tho"), ("script", "meo"), ("write", "cao"), ("worksheet", "gau"), ("review", "tho"), ("deliver", "mimi")]
+    assert [s["loi"] for s in scene["steps"] if "loi" in s] == [{"cao": 0, "gau": 0}]
+    assert len(fake.calls) == calls
+
+    def answers(kind, prompt, body):
+        out = default_answers(kind, prompt, body)
+        if kind == "review":
+            bad = lambda where: {"muc_do": "nghiem_trong", "o_dau": where, "van_de": "Sai", "cach_sua": "Viết lại"}
+            out |= {"van_de": [bad("s2"), bad("s4"), bad("Phiếu phần 1 câu 1")], "muc_sua": [{"id": "s2", "noi_dung": "- Đúng"}]}
+        return out
+    fake.answers = answers
+    wait(api, start(api))
+    steps = ok(api.get("/api/scene"))["steps"]
+    review = next(i for i, s in enumerate(steps) if s["key"] == "review")
+    assert steps[review]["loi"] == {"cao": 2, "gau": 1} and steps[review + 1]["key"] == "revise"

@@ -60,16 +60,28 @@ label.check { display: flex; align-items: center; gap: 10px; }
 .home { position: relative; height: 100dvh; min-height: 480px; overflow: hidden; }
 .stage { position: absolute; inset: 0; }
 .view-switch { position: absolute; top: 16px; right: 22px; z-index: 6; }
-.now { position: absolute; top: 18px; left: 18px; width: min(300px, 60vw); padding: 14px 16px; background: var(--paper); border-radius: 4px 12px 12px 4px; border-left: 4px solid var(--red); z-index: 6; }
+.now { position: absolute; top: 18px; left: 18px; width: min(300px, 60vw); padding: 14px 16px; background: var(--paper); border-radius: 4px 12px 12px 4px; border-left: 4px solid var(--red); z-index: 5; }
 .now h2 { font-size: .95rem; }
 .now a { display: flex; justify-content: space-between; gap: 10px; align-items: center; padding: 8px 0; color: inherit; text-decoration: none; border-top: 1px solid var(--line-soft); font-size: .9rem; line-height: 1.35; }
 .now a b { font-weight: 500; }
 .now a:hover b { text-decoration: underline; }
-.tag { position: absolute; top: 0; left: 0; z-index: 2; visibility: hidden; pointer-events: none; display: grid; justify-items: center; padding: 3px 11px; border-radius: 8px; background: rgb(251 252 255 / .93); white-space: nowrap; font-size: .82rem; line-height: 1.4; color: var(--ink); }
-.tag b { color: var(--c); }
-.tag:has(span) { z-index: 3; background: var(--ink); color: #fff; }
-.tag:has(span) b { color: var(--yellow); }
-.tag-error:has(span) { background: #8f1b22; }
+.tag { position: absolute; top: 0; left: 0; z-index: 2; visibility: hidden; pointer-events: none; display: grid; justify-items: center; gap: 7px; }
+.tag-say { z-index: 6; }
+.plate { display: grid; justify-items: center; padding: 3px 11px; border-radius: 8px; background: rgb(251 252 255 / .93); white-space: nowrap; font-size: .82rem; line-height: 1.4; color: var(--ink); }
+.plate b { color: var(--c); }
+.plate-on { background: var(--ink); color: #fff; }
+.plate-on b { color: var(--yellow); }
+.plate-error { background: #8f1b22; }
+.bubble { position: relative; max-width: 216px; margin: 0; padding: 7px 12px; border-radius: 14px; background: #fff; border: 2px solid var(--c); font-size: .86rem; line-height: 1.38; text-align: center; text-wrap: balance; }
+.bubble::after { content: ""; position: absolute; left: 50%; bottom: -7px; width: 10px; height: 10px; background: #fff; border: solid var(--c); border-width: 0 2px 2px 0; transform: translateX(-50%) rotate(45deg); }
+.foot { position: absolute; left: 50%; bottom: 18px; translate: -50% 0; width: min(780px, calc(100% - 32px)); max-height: calc(100% - 36px); display: flex; flex-direction: column; gap: 8px; z-index: 7; }
+.talk { flex: 0 0 auto; background: var(--ink); color: #fff; border-radius: 14px; padding: 8px 14px; }
+.talk p { margin: 0; line-height: 1.4; font-size: .93rem; }
+.talk .who { color: var(--yellow) !important; font-weight: 600; margin-right: 4px; }
+.talk .btn-text { color: #fff; flex: none; font-size: .86rem; }
+.talk-now, .talk-line, .talk li { display: flex; align-items: center; gap: 10px; }
+.talk-line { flex: 1; min-width: 0; }
+.talk ol { list-style: none; margin: 0 0 8px; padding: 0 0 8px; display: grid; gap: 8px; max-height: min(34vh, 280px); overflow: auto; border-bottom: 1px solid rgb(255 255 255 / .22); }
 .flat { height: 100%; display: flex; flex-wrap: wrap; align-content: center; justify-content: center; gap: 14px; padding: 60px 24px 90px; overflow: auto; }
 .flat button { display: grid; justify-items: center; gap: 4px; width: 170px; padding: 18px 10px; background: var(--paper); border: 2px solid transparent; border-radius: 14px; cursor: pointer; }
 .flat button:hover, .flat .on { border-color: var(--violet); }
@@ -78,7 +90,7 @@ label.check { display: flex; align-items: center; gap: 10px; }
 .page > .composer { margin-top: 10px; }
 .composer { display: grid; gap: 10px; }
 .page > .composer { max-width: 860px; }
-.composer-home { position: absolute; left: 50%; bottom: 18px; translate: -50% 0; width: min(780px, calc(100% - 32px)); max-height: calc(100% - 36px); overflow: auto; padding: 14px 16px 8px; background: var(--paper); border-radius: 14px; z-index: 7; border: 2px solid var(--violet); }
+.composer-home { min-height: 0; overflow: auto; padding: 14px 16px 8px; background: var(--paper); border-radius: 14px; border: 2px solid var(--violet); }
 .composer-home > .btn-text { justify-self: start; font-size: .9rem; }
 .ask { display: flex; gap: 10px; align-items: flex-start; }
 .ask > :is(textarea, input) { flex: 1; }

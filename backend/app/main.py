@@ -375,6 +375,23 @@ def list_jobs(uid: str = Depends(user_id)):
         return [_job(j, steps=_steps(db, j.id) if j.status in workflow.ACTIVE else ()) for j in jobs]
 
 
+@app.get("/api/scene")
+def scene(uid: str = Depends(user_id)):
+    """Việc mà thành phố đang diễn lại: việc đang chạy, không có thì việc vừa làm gần nhất. Chỉ đọc nhật ký bước, không gọi AI."""
+    with Session() as db:
+        mine = db.query(Job).filter_by(user_id=uid)
+        busy = mine.filter(Job.status.in_(workflow.ACTIVE))
+        stepped = lambda q: q.join(JobStep, JobStep.job_id == Job.id).order_by(JobStep.id.desc()).first()
+        job = stepped(busy.filter(JobStep.status == "running")) or stepped(busy) or busy.order_by(Job.created_at).first() or stepped(mine)
+        if not job:
+            return None
+        verdict = job.data.get("cham") or {}
+        return {
+            "id": job.id, "title": job.title, "status": job.status, "question": job.question, "error": job.error, "phieu": bool(job.options.get("worksheet")),
+            "steps": [{"id": s.id, "key": s.key, "agent": s.agent, "status": s.status, "summary": s.summary} | ({"loi": {"cao": verdict["cao"], "gau": verdict["gau"]}} if verdict.get("buoc") == s.id else {}) for s in _steps(db, job.id)],
+        }
+
+
 @app.post("/api/jobs")
 def create_job(body: JobIn, uid: str = Depends(user_id)):
     if not ai.is_ready(uid):
