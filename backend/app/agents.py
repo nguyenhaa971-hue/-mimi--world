@@ -150,8 +150,9 @@ Không tìm thấy mục lục thì để bai rỗng."""
 
 
 BRIEF = obj(
+    ["ten_bai_chinh_xac", "khop_nguon", "yeu_cau_can_dat", "kien_thuc", "thuat_ngu", "cho_de_sai", "lien_he_thuc_te", "can_giao_vien_xac_nhan", "bai_tap_sgk", "nang_luc_so", "so_tiet_ppct"],
     ten_bai_chinh_xac=S, khop_nguon=enum("co", "mot_phan", "khong"), yeu_cau_can_dat=arr(S),
-    kien_thuc=arr(obj(y=S, chi_tiet=S)), thuat_ngu=arr(S), cho_de_sai=arr(S), lien_he_thuc_te=arr(S), can_giao_vien_xac_nhan=arr(S),
+    kien_thuc=arr(obj(y=S, chi_tiet=S)), thuat_ngu=arr(S), cho_de_sai=arr(S), lien_he_thuc_te=arr(S), can_giao_vien_xac_nhan=arr(S), can_hoi=arr(S),
     bai_tap_sgk=arr(obj(de=S, dap_an=S, trang=S)), nang_luc_so=arr(S), so_tiet_ppct=I,
 )
 
@@ -194,6 +195,7 @@ PHẦN 3. hinh_sgk: chọn những vùng trên ảnh trang sách để CẮT RA 
 
 PHẦN 1. ho_so
 - Ưu tiên tuyệt đối nội dung trong tài liệu nguồn. Phần nào phải dùng hiểu biết chung vì nguồn không có thì ghi vào can_giao_vien_xac_nhan.
+- can_hoi: tối đa 3 câu hỏi ngắn cho giáo viên, CHỈ về điều không có trong nguồn, hồ sơ hay yêu cầu, chỉ giáo viên mới biết, và nếu đoán sai thì phải soạn lại (ví dụ hoạt động ngoài trời tổ chức ở đâu, dạy phần nào khi yêu cầu mâu thuẫn). Bài trong SGK đủ nguồn thì hầu như luôn để mảng rỗng. Không hỏi ngày dạy, sĩ số, phương pháp hay điều tự quyết được bằng chuyên môn.
 - khop_nguon: "co" nếu nguồn đúng là bài này; "mot_phan" nếu chỉ liên quan; "khong" nếu không có nguồn hoặc nguồn nói về bài khác.
 - ten_bai_chinh_xac: tên bài theo nguồn. Không có nguồn thì chép lại tên giáo viên đưa.
 - kien_thuc: từng đơn vị kiến thức theo thứ tự dạy, chi_tiet đủ để viết giáo án (định nghĩa, quy tắc, ví dụ, đáp án), viết cô đọng.
@@ -314,7 +316,8 @@ NHẬN XÉT CẦN XỬ LÝ
 
 Cách trả về:
 - muc: chỉ những mục phải thay đổi, mỗi mục viết lại TRỌN VẸN sau khi sửa. id chỉ là mã, ví dụ "{next(iter(current), 's1')}", không kèm tên mục. Phần nhận xét không nhắc tới thì không đổi, nhưng phải sửa mọi mục liên quan để giáo án vẫn thống nhất.
-- Giáo viên nói chung chung như "chưa hay", "sơ sài", "viết lại" thì tự chọn những mục cần nhất và viết lại khác hẳn, đầy đủ hơn. Không trả lại nội dung cũ.
+- Giáo viên nói chung chung như "chưa hay", "sơ sài", "viết lại" thì chọn những mục cần nhất và viết lại khác hẳn, đầy đủ hơn. Không trả lại nội dung cũ.
+- Muốn sửa đúng mà phải có số liệu, tên, đề bài hay nội dung chỉ giáo viên biết thì KHÔNG tự nghĩ ra: khong_lam_duoc là true và tra_loi là một câu hỏi ngắn hỏi đúng điều còn thiếu. Kiến thức thêm vào phải có trong hồ sơ kiến thức hoặc lời giáo viên.
 - chu_co_san: khi phải đổi chữ có sẵn của mẫu. cu chép nguyên một dòng trong danh sách trên, moi là cả dòng sau khi sửa, để trống nếu muốn bỏ dòng.
 - tra_loi: một hoặc hai câu nói với giáo viên đã đổi những gì, giọng bình thường. khong_lam_duoc là true khi không sửa được gì; khi đó tra_loi nói rõ vì sao. Không đổi được phông chữ, cỡ chữ, lề, màu; tên giáo viên, trường, tổ lấy từ trang Cài đặt.
 {'- phieu: phiếu học tập có phải đổi thì trả về trọn phiếu mới, không đổi thì bỏ trường này.' + chr(10) + WORKSHEET_RULES if worksheet_ else ''}

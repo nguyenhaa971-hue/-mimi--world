@@ -37,6 +37,10 @@ macOS và Linux: chạy `./chay-mimi.sh`.
 
 Khi SGK là PDF hoặc ảnh, đội cắt bài luyện, đoạn code, sơ đồ từ trang sách rồi dán vào phần Hình thành kiến thức.
 
+**MIMI hỏi trước, không tự bịa.** Thư viện chưa có SGK, ma trận hay phụ lục cần dùng, hoặc đề cương thiếu câu, thì đội dừng lại, nói rõ đang thiếu gì và đưa sẵn vài nút trả lời. Bấm nút hoặc gõ ý của bạn, đội làm tiếp từ chỗ đang dở.
+
+**Thưởng phạt.** Ở Thành phố, bấm "Thưởng cá" để cả năm bạn cùng ăn, hoặc "Cầm roi" rồi bấm vào bạn làm sai. Quất xong, MIMI hỏi cần sửa gì; tin bạn nhắn tiếp theo thành yêu cầu sửa và ra bản mới. Thưởng phạt không gọi AI và không tự duyệt bài.
+
 Trong lúc làm, các bot diễn lại đúng tiến trình thật: MIMI nhận lệnh rồi đi giao việc, từng bạn làm ở bàn của mình, chạy đi nộp bài, Thỏ Mây soát. Không có lỗi nặng thì cả nhóm được khen; có lỗi nặng thì bị phạt và về sửa. Hoạt cảnh và lời thoại không gọi AI nên không tốn lượt, và không đi vào giáo án.
 
 Chưa có mẫu riêng thì web dùng một mẫu tạm và ghi rõ là mẫu tạm.

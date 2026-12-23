@@ -1,10 +1,10 @@
 export type AgentId = "mimi" | "tho" | "meo" | "cao" | "gau";
 export type JobStatus = "PLANNING" | "RUNNING" | "REVISING" | "WAITING_INFO" | "WAITING_APPROVAL" | "PAUSED" | "FAILED" | "COMPLETED" | "CANCELLED";
-export interface JobSummary { id: string; title: string; status: JobStatus; question: string | null; error: string | null; created_at: string; finished_at: string | null; agent?: AgentId | null; version?: number; ban?: Version[]; phan_hoi?: { yeu_cau: string; ly_do: string } | null }
+export interface JobSummary { id: string; title: string; status: JobStatus; question: string | null; chon?: string[]; error: string | null; created_at: string; finished_at: string | null; agent?: AgentId | null; version?: number; ban?: Version[]; phan_hoi?: { yeu_cau: string; ly_do: string } | null }
 /* Một bản đã xuất: ra đời từ yêu cầu nào và đã đổi những gì */
 export interface Version { so: number; yeu_cau: string; da_doi: string[]; loi_nhan: string }
 export type Viec = "giao_an" | "de_thi" | "ma_tran" | "de_cuong" | "tron_de" | "bia";
-export interface ChatMessage { id: number; role: "user" | "mimi"; text: string; files: { id: string; name: string }[]; job: { id: string; title: string; status: JobStatus } | null; created_at: string }
+export interface ChatMessage { id: number; role: "user" | "mimi"; text: string; files: { id: string; name: string }[]; goi_y?: string[]; mau?: string[]; job: { id: string; title: string; status: JobStatus } | null; created_at: string }
 export interface Step { id: number; key: string; agent: AgentId; status: "running" | "done" | "failed"; summary: string; started_at: string; finished_at: string | null }
 export interface Slot { id: string; ten: string; kind: string }
 export interface TemplateMap { slots: Slot[]; nhan_xet: string; dung_cho: string; lop?: string; nhom?: unknown[]; ghi_chu?: string[] }
