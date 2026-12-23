@@ -21,7 +21,12 @@ Thành phố 3D có một đội trợ lý AI soạn giáo án. Bạn nói tên 
 
 macOS và Linux: chạy `./chay-mimi.sh`.
 
-**Cập nhật bản mới:** đóng cửa sổ đang chạy, giải nén bản mới đè lên thư mục cũ, chọn thay thế tệp trùng tên, rồi mở lại `chay-mimi.bat`. Tài khoản, key, mẫu và giáo án nằm trong thư mục `data/` nên vẫn còn.
+**Cập nhật:** đóng cửa sổ đang chạy rồi mở lại `chay-mimi.bat`. Web tự lấy bản mới nhất ở nhánh `main`.
+
+- Tài khoản, key, mẫu, SGK và giáo án nằm trong thư mục `data/`. Cập nhật không thay thư mục này, và chép một bản dữ liệu vào `data/sao-luu/` trước khi chạy bản mới (giữ 2 bản gần nhất).
+- Mất mạng thì web mở bản đang có. Bản mới không chạy được thì web tự quay về bản trước.
+- Tệp bạn tự sửa trong `backend/` hay `web/` sẽ bị bản mới thay. Bản trước nằm trong `.ban-cu/` tới lần cập nhật sau.
+- Không muốn cập nhật: chạy `chay-mimi.bat --khong-cap-nhat`.
 
 ## Dùng lần đầu
 
@@ -62,6 +67,7 @@ Giữ lại giá trị `MIMI_SECRET` Render tạo ra: mất nó thì phải dán
 ## Dành cho người phát triển
 
 ```
+khoi-dong.py        mở web và tự cập nhật; thư mục có .git thì không tự cập nhật
 backend/app/        FastAPI: main (API), workflow (điều phối), agents (câu lệnh cho AI),
                     ai (Gemini, OpenRouter, Ollama), docx_engine (điền mẫu Word), sources (đọc SGK)
 backend/app/skills/ kỹ năng soạn giáo án, viết bằng tiếng Việt, sửa trực tiếp được

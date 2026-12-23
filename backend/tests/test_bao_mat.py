@@ -53,3 +53,15 @@ def test_tep_la_bi_tu_choi(api):
 def test_khong_doc_duoc_tep_ngoai_thu_muc_giao_dien(api):
     for path in ("/..%2fapp%2fconfig.py", "/%2e%2e/requirements.txt", "/assets/..%2f..%2frequirements.txt"):
         assert "sqlalchemy" not in api.get(path).text and "secret_key" not in api.get(path).text
+
+
+def test_ban_moi_them_cot_thi_du_lieu_cu_van_dung(api):
+    from sqlalchemy import text
+    from app.db import Session, User, engine, init_db
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE job_steps DROP COLUMN summary"))
+        conn.execute(text("ALTER TABLE files DROP COLUMN version"))
+    init_db()
+    ok(api.post("/api/files", data={"kind": "template"}, files={"file": ("mau.docx", make_template())}))
+    with Session() as db:
+        assert db.query(User).count() == 1

@@ -7,3 +7,7 @@ node_modules/
 __pycache__/
 .pytest_cache/
 *.tsbuildinfo
+# Do khoi-dong.py tạo khi tự cập nhật
+.ban-cu/
+.cap-nhat/
+.ban-hien-tai.json
