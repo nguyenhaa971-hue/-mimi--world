@@ -80,6 +80,8 @@ Nhắn `làm slide bài 19 tin học 10`, thêm số slide nếu muốn (`làm 2
 - Bài tập, câu hỏi về code, nhiệm vụ và phần Hướng dẫn được cắt nguyên từ trang SGK dán vào slide, chữ chìm của sách được xóa cho dễ đọc. Muốn thêm thì nhắn `cắt thêm câu 2 phần Luyện tập trong SGK`.
 - Màu và kiểu trình bày theo lời bạn: `làm slide bài 20 tin học 10 màu cam, phong cách sổ tay`. Có 11 màu (xanh dương, cam, xanh lá, xanh ngọc, xanh da trời, tím, hồng, đỏ, vàng, nâu, xám đen), phối được hai màu (`màu hồng phối tím`), và 5 kiểu (khung góc, thẻ bo tròn, sổ tay, tối giản, cửa sổ công nghệ). Không dặn thì MIMI chọn khác các bộ gần đây. Muốn cố định, nhắn `từ nay slide dùng màu cam`.
 - Bộ đã xong mà muốn đổi màu, kiểu thì nhắn `đổi màu cam`: ra bản mới sau vài giây, nội dung giữ nguyên, không tốn lượt AI. Trước khi giao, máy đo màu thật trong tệp PowerPoint so với màu bạn dặn.
+- Trang **Kho slide**: tự pha bộ màu, đặt tên, xem thử trên slide mẫu rồi gọi tên trong tin nhắn (`đổi sang bộ màu Hoàng hôn`). Màu quá nhạt được làm đậm cho dễ đọc.
+- **Kho hình** cũng ở trang đó: tải tệp PowerPoint hoặc ảnh lên, máy tách từng hình. Mỗi bộ slide dùng một nhóm robot, đồ vật chỉ hiện khi bài nhắc tới, màu hình đổi theo màu slide. Nhắn `đổi robot khác`, `slide 5 dùng hình Con chip SOC` để tự chọn, không tốn lượt AI. Hình nằm trong `data/`, không lên GitHub.
 - Đã có giáo án của bài đó thì slide đi theo đúng kịch bản của giáo án.
 - Tệp PowerPoint 16:9 sửa được: chữ, bảng, khối sơ đồ, mũi tên và hình là đối tượng riêng, phông Quicksand nhúng sẵn. Đáp án và lời dẫn nằm trong ghi chú của giáo viên.
 - Xem trước và bấm **Trình chiếu** ngay trên web: phím mũi tên để chuyển, Esc để thoát.

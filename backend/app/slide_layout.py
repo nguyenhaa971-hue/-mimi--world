@@ -171,15 +171,17 @@ class Page:
 
     def robot(self, x, y, w, h):
         pose = self.s.get("robot")
-        if pose:
+        if own := self.s.get("_mon"):  # hình trong Kho của giáo viên
+            self.picture(f"kho:{own['id']}{'.goc' if own['giu_mau'] else ''}", x, y, w, h, own["ten"], own["co"])
+        elif pose:
             self.picture(f"robot_{pose}", x, y, w, h, "Robot minh họa")
         elif prop := self.s.get("do_vat"):
             self.picture(f"do_{prop}", x + w * 0.1, y + h * 0.15, w * 0.8, h * 0.7, "Hình minh họa")
-        return bool(pose or self.s.get("do_vat"))
+        return self.has_art
 
     @property
     def has_art(self):
-        return bool(self.s.get("robot") or self.s.get("do_vat"))
+        return bool(self.s.get("_mon") or self.s.get("robot") or self.s.get("do_vat"))
 
     def frame(self, x, y, w, h, color=XANH, fill=NHAT, name="Khung nội dung"):
         """Khung chứa nội dung. Mỗi kiểu trình bày có một dáng khung, vùng chữ bên trong như nhau."""
@@ -571,7 +573,7 @@ class Page:
             return
         side = out or self.has_art
         if longest > 44 and not out:  # dòng code dài cần cả bề ngang slide
-            side, self.s = None, {**self.s, "robot": "", "do_vat": ""}
+            side, self.s = None, {**self.s, "robot": "", "do_vat": "", "_mon": None}
         wide = 12.6 if side else 18.4
         high = min(4.2, 0.95 + 0.72 * n) if rows else min(7.2, 2.4 + 0.72 * n)
         self.code(code, 0.8, 2.6, wide, high, 46 if longest < 34 else 40)
@@ -1030,6 +1032,8 @@ def compose(slides: list[dict], deck: dict) -> tuple[list[dict], list[dict], lis
     for s, _ in todo:  # lần thứ mấy gặp dạng này, để đổi bố cục khi dạng slide lặp lại
         form = (s["kieu"], bool(s.get("lua_chon")), bool(s.get("code"))) if s["kieu"] == "cau_hoi" else s["kieu"]
         s["_lan"] = seen[form] = seen.get(form, -1) + 1
+    if deck.get("gan_hinh"):  # kho_hinh.dress: chọn hình trong Kho của giáo viên cho từng slide
+        deck["gan_hinh"]([s for s, _ in todo])
     while todo:
         s, depth = todo.pop(0)
         page = Page(s, deck, len(done) + 1).draw()
@@ -1041,12 +1045,12 @@ def compose(slides: list[dict], deck: dict) -> tuple[list[dict], list[dict], lis
         if page.faults and depth < 3 and (parts := split(s)):
             todo[:0] = [(p, depth + 1) for p in parts]
             continue
-        if page.faults and s.get("robot") and s["kieu"] not in ("mo_dau", "chia_phan", "ket_thuc"):  # chữ quan trọng hơn trang trí
-            bare = {**s, "robot": "", "do_vat": ""}
+        if page.faults and (s.get("robot") or s.get("_mon") and not s.get("mon")) and s["kieu"] not in ("mo_dau", "chia_phan", "ket_thuc"):  # chữ quan trọng hơn trang trí
+            bare = {**s, "robot": "", "do_vat": "", "_mon": None}
             again = Page(bare, deck, len(done) + 1).draw()
             if not again.faults:
                 s, page = bare, again
-        done.append({k: v for k, v in s.items() if k != "_lan"})
+        done.append({k: v for k, v in s.items() if k not in ("_lan", "_mon")})
         scenes.append({"kieu": s["kieu"], "tieu_de": plain(s["tieu_de"]), "ghi_chu": notes(s), "khoi": slide_style.dye(page.items, look), "nen": back})
         faults += [{"so": len(done), "loi": f} for f in dict.fromkeys(page.faults)]
     return done, scenes, faults

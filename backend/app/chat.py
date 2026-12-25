@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from datetime import timedelta
 
-from . import agents, ai, anh_flow, docx_engine, exam_bank, exam_flow, hieu_y, slide_style, tri_nho, workflow
+from . import agents, ai, anh_flow, docx_engine, exam_bank, exam_flow, hieu_y, kho_hinh, slide_style, tri_nho, workflow
 from .agents import I, S, arr, enum, obj
 from .db import File, Job, Message, Session, Setting, now
 from .sources import norm
@@ -605,9 +605,13 @@ def _meant(text, what, said, raw, answer, names, history):
 def _recolor(user_id, text, jobs, history, profile) -> dict | None:
     """“Đổi màu cam”, “mình yêu cầu màu cam mà”: nói về màu của bộ slide đang làm hoặc vừa xong. Máy tự làm, không tốn lượt AI."""
     job = _latest(jobs, history) if jobs else None
-    if not job or job.options.get("viec") != "slide" or tri_nho.LASTING.search(norm(text)) or not slide_style.read(text, True) or _names_other(text, job):
+    if not job or job.options.get("viec") != "slide" or tri_nho.LASTING.search(norm(text)):
         return None
-    if "?" in text and not {"mau", "kieu"} & set(slide_style.read(text, True)):  # chỉ hỏi về màu thì để MIMI trả lời
+    dress = kho_hinh.wish(text, kho_hinh.items(user_id))
+    look = slide_style.read(dress["con_lai"] if dress else text, True, kho_hinh.palettes(user_id))
+    if not dress and not look or _names_other(text, job):
+        return None
+    if "?" in text and not dress and not {"mau", "kieu"} & set(look):  # chỉ hỏi về màu thì để MIMI trả lời
         return None
     if _editable(job):
         spec = quick_slide(text, profile)
@@ -617,8 +621,8 @@ def _recolor(user_id, text, jobs, history, profile) -> dict | None:
     with Session.begin() as db:
         row = db.get(Job, job.id)
         row.options = {**row.options, "loi_mau": text}
-    rest = " Phần còn lại của lời dặn, xong bản này hoàng thượng nhắn lại giúp nô tài ạ." if slide_style.read(text, True)["con_lai"] else ""
-    return {"text": f"Tuân lệnh hoàng thượng! Bộ “{job.title}” khi xuất tệp sẽ theo đúng màu, kiểu hoàng thượng vừa dặn.{rest}", "job": job.id}
+    rest = " Phần còn lại của lời dặn, xong bản này hoàng thượng nhắn lại giúp nô tài ạ." if (look["con_lai"] if look else dress["con_lai"]) else ""
+    return {"text": f"Tuân lệnh hoàng thượng! Bộ “{job.title}” khi xuất tệp sẽ theo đúng màu, kiểu, hình hoàng thượng vừa dặn.{rest}", "job": job.id}
 
 
 def _revise(user_id, job, text, meaning, asked=None) -> dict:

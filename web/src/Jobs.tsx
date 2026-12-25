@@ -4,6 +4,7 @@ import Composer from "./Composer";
 import { ConfirmButton, Face, Fault, go, StatusChip, useAction, useData, Who } from "./ui";
 import { Picks } from "./Chat";
 import Slides from "./Slides";
+import { Recolor } from "./SlideKit";
 
 export function JobList({ jobs, error, settings, reload }: { jobs: JobSummary[] | null; error?: string; settings: Settings | null; reload: () => void }) {
   return (
@@ -126,6 +127,7 @@ export function JobView({ id, onChange }: { id: string; onChange: () => void }) 
           )}
           <Fault>{act.error}</Fault>
           {job.viec === "anh_word" && <Originals list={job.anh} />}
+          {job.viec === "slide" && finished && isLast && job.phong_cach && <Recolor key={`mau-${job.version}`} job={job.id} look={job.phong_cach} busy={act.busy} onUse={(text) => send("revise", { text })} />}
           {job.viec === "slide" && docs.length > 0 && <Slides key={shown} job={job.id} version={shown!} />}
           {job.viec !== "slide" && docs.length > 0 && <Preview files={docs} first={lesson?.id} viec={job.viec} />}
           {latest.length === 0 && isActive(job.status) && <p className="empty">{MAKING[job.viec]}</p>}
