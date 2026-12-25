@@ -202,6 +202,7 @@ class Runner:
             self._set(status="RUNNING", error=None)
             if "slots" in d and "worksheet" not in d:
                 d.pop("slots")  # việc dở từ bản trước: phiếu học tập nay được viết cùng lượt với giáo án
+            self.rechoose_template()
             for key, action in (("template", self.template), ("quy_tac", self.learn_template), ("script", self.research), ("slots", self.write), ("review", self.review)):
                 if key not in d:
                     if key == "slots":
@@ -241,6 +242,19 @@ class Runner:
             done["summary"] = f"{spec['ten_bai']}, {place}" + (f", {spec['so_tiet']} tiết" if spec["so_tiet"] else "")
             self._set(title=f"{spec['ten_bai']} ({place})"[:300], question=None)
 
+    def rechoose_template(self) -> None:
+        """Việc còn dừng ở bước tìm tài liệu mà đang cầm mẫu lớp khác, trong khi Thư viện có mẫu đúng lớp: chọn mẫu lại."""
+        d = self.data
+        if "template" not in d or "script" in d or d.get("nhap") or self.options.get("template_id") or not (need := _digits(d["spec"]["lop"])):
+            return
+        with Session() as db:
+            own = [(f.id, f.name, (f.meta or {}).get("map")) for f in db.query(File).filter_by(user_id=self.user_id, kind="template")]
+        usable = [f for f in own if not f[2] or f[2]["dung_cho"] in (d["spec"]["loai"], "ca_hai")]
+        right = {f[0] for f in usable if template_grade(*f) == need}
+        if right and d["template"]["file_id"] not in right:
+            d.pop("template")
+            d.pop("quy_tac", None)
+
     def template(self):
         spec = self.data["spec"]
         with self.step("template", "cao", "Mở mẫu giáo án") as done:
@@ -257,13 +271,14 @@ class Runner:
                 # Ưu tiên mẫu của giáo viên: mẫu mới nhất đã phân tích và hợp loại; nếu chưa có thì mẫu mới nhất
                 fit = [f for f in own if f[2] and f[2]["dung_cho"] in (spec["loai"], "ca_hai")]
                 grade = re.findall(r"\d+", spec["lop"])[:1]
-                same = [f for f in fit if _digits(f[2].get("lop")) in grade]  # mẫu cùng khối lớp lên trước
+                same = [f for f in fit if template_grade(*f) in grade]  # mẫu cùng khối lớp lên trước
                 if not same:  # mẫu mới tải, chưa đọc lần nào: có thể đúng là mẫu của lớp này
-                    for f in [f for f in own if not f[2] and sources.book_grade(f[1], {}) in ("", *grade)][:3]:
+                    fresh = {f: template_grade(f[0], f[1], None) for f in own if not f[2]}
+                    for f in sorted((f for f, g in fresh.items() if g in ("", *grade)), key=lambda f: not fresh[f])[:3]:  # mẫu ghi rõ lớp này trước
                         map_ = analyze_template(self.gw, f[0])
                         if map_["dung_cho"] in (spec["loai"], "ca_hai"):
                             fit.insert(0, (f[0], f[1], map_))
-                            if _digits(map_.get("lop")) in ("", *grade):
+                            if fresh[f] or _digits(map_.get("lop")) in ("", *grade):
                                 same.append(fit[0])
                                 break
                 chosen = (same or fit or [f for f in own if not f[2]] or [None])[0]
@@ -279,7 +294,7 @@ class Runner:
                 self.data["template"] = {"file_id": f"builtin:{key}", "ten": meta["ten"], "slots": meta["slots"], "tam": True}
             t = self.data["template"]
             done["summary"] = f"Dùng “{t['ten']}”, {len(t['slots'])} chỗ thay đổi theo bài"
-            has, need = _digits(map_.get("lop")) if chosen else "", "".join(re.findall(r"\d+", spec["lop"])[:1])
+            has, need = template_grade(chosen[0], chosen[1], map_) if chosen else "", "".join(re.findall(r"\d+", spec["lop"])[:1])
             if has and need and has != need:
                 done["summary"] += f". Đây là mẫu lớp {has}: Thư viện chưa có mẫu lớp {need}, muốn theo thể thức lớp {need} thì tải mẫu lên rồi soạn lại"
             self._set()
@@ -923,6 +938,18 @@ def missing_source(spec, notes: list[str], searched: str) -> str:
     """Nói đúng đội đã xem gì và vướng ở đâu, để giáo viên biết phải làm gì."""
     seen = f" Đội đã xem: {'; '.join(dict.fromkeys(notes))}." if notes else ""
     return f"{'Đội chưa lấy được' if notes else 'Thư viện chưa có'} “{spec['ten_bai']}” của {spec['mon']} lớp {spec['lop']}, {searched}.{seen}"
+
+
+def template_grade(file_id: str, name: str, map_: dict | None) -> str:
+    """Mẫu này của lớp mấy: theo tên tệp, rồi dòng “Lớp: 10” ngay trong giáo án (đọc tại máy), sau cùng mới theo lần AI phân tích."""
+    if known := sources.book_grade(name, {}):
+        return known
+    with Session() as db:
+        content = db.query(File.content).filter_by(id=file_id).scalar()
+    for b in docx_engine.list_blocks(docx_engine.open_docx(content))[:80]:
+        if m := re.search(r"\b(?:lớp|khối) ?:? ?(1[0-2]|[1-9])(?!\d)", b.text, re.I):
+            return m[1]
+    return _digits((map_ or {}).get("lop"))
 
 
 def _fits(f, spec) -> bool:

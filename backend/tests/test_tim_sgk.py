@@ -180,3 +180,52 @@ def test_mau_moi_tai_dung_lop_duoc_dung_truoc_mau_lop_khac(web_off, fake):
     up("KHBD_Bai_18.docx")
     ten = wait(api, send(api, "Soạn bài 19 câu lệnh if Tin học 10")["job"]["id"])
     assert ten["template"]["ten"] == "KHBD_Bai_18.docx"
+
+
+def lesson_docx(grade):
+    """Giáo án tự chế có dòng “Môn học: Tin học; lớp: 10” như giáo án thật, tên tệp không ghi lớp."""
+    import io
+
+    from conftest import make_template
+    from docx import Document
+    doc = Document(io.BytesIO(make_template()))
+    doc.paragraphs[0].insert_paragraph_before(f"Môn học: Tin học; lớp: {grade}")
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+def old_templates(api):
+    """Thư viện như của giáo viên: nhiều mẫu tải cùng lúc, mới chỉ mẫu lớp 6 được phân tích."""
+    ids = {}
+    for name, grade in (("KHBD Bài 16.docx", 10), ("KHBD Bài 18.docx", 10), ("KHBD Bài 7.docx", 6), ("KHBD Bài 9.docx", 6)):
+        ids[name] = ok(api.post("/api/files", data={"kind": "template"}, files={"file": (name, lesson_docx(grade))}))["id"]
+    ok(api.post(f"/api/files/{ids['KHBD Bài 7.docx']}/analyze"))
+    return ids
+
+
+def test_mau_da_tai_tu_truoc_tu_nhan_lop_ghi_trong_giao_an(web_off, fake):
+    api = web_off
+    ok(api.put("/api/settings", json={"web_search": True}))
+    old_templates(api)
+    before = [k for k, *_ in fake.calls].count("map")
+    ten = wait(api, send(api, "Soạn bài 19 câu lệnh if Tin học 10")["job"]["id"])
+    assert ten["template"]["ten"] == "KHBD Bài 18.docx"
+    assert "chưa có mẫu" not in next(s["summary"] for s in ten["steps"] if s["key"] == "template")
+    assert [k for k, *_ in fake.calls].count("map") == before + 1  # chỉ đọc đúng một mẫu, không thử lần lượt
+    six = wait(api, send(api, "Soạn bài 5 Tin học 6")["job"]["id"])
+    assert six["template"]["ten"] == "KHBD Bài 7.docx"
+
+
+def test_viec_dang_cho_voi_mau_lop_khac_thi_doi_mau_khi_lam_tiep(web_off):
+    from app.db import Job, Session
+    api = web_off
+    ids = old_templates(api)
+    job = wait(api, send(api, "Soạn bài 19 câu lệnh if Tin học 10")["job"]["id"], dong_y=False)
+    assert job["status"] == "WAITING_INFO"
+    with Session.begin() as db:  # việc tạo từ bản web cũ: đã lỡ chọn mẫu lớp 6
+        row = db.get(Job, job["id"])
+        row.data = {**row.data, "template": {**row.data["template"], "file_id": ids["KHBD Bài 7.docx"], "ten": "KHBD Bài 7.docx"}}
+    ok(api.put("/api/settings", json={"web_search": True}))
+    ok(api.post(f"/api/jobs/{job['id']}/reply", json={"text": AGAIN}))
+    assert wait(api, job["id"])["template"]["ten"] == "KHBD Bài 18.docx"
