@@ -129,6 +129,7 @@ def api(client, fake):
     from app import ai
     fake.answers, fake.calls, fake.fail_next, fake.hits, fake.busy = default_answers, [], [], [], set()
     ai._resting.clear()
+    ai._failures.clear()
     ai.ROUND_WAITS = (0.05, 0.05)
     main.throttle = type(main.throttle)()
     client.cookies.clear()

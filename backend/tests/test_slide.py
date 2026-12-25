@@ -238,3 +238,33 @@ def test_xoa_chu_chim_giu_chu_that():
     page.save(raw, "PNG")
     out = Image.open(io.BytesIO(slide_layout.whiten(raw.getvalue())))
     assert [out.getpixel((n, 0)) for n in range(3)] == [(20, 20, 20), (0, 150, 80), (255, 255, 255)]
+
+
+def test_khong_de_hop_trong_va_nhan_sai_chinh_ta():
+    only_code = s("khai_niem", "Cú pháp for", code="for i in range(n):\n    <khối lệnh>")
+    _, scenes, _ = slide_layout.compose([only_code], {"hinh": {}, "bai": "Bài 20", "chu_de": "", "mon": "Tin học", "lop": "10"})
+    assert "Hộp kiến thức" not in json.dumps(scenes, ensure_ascii=False)
+    assert slide_flow.clean(s("cau_hoi", "x", nhan="CÂU HOỎI 1"))["nhan"] == "CÂU HỎI 1" and slide_flow.clean(s("cau_hoi", "x", nhan="Hoạt động 2. Đọc"))["nhan"] == "Hoạt động 2. Đọc"
+    assert any("chỉ có tiêu đề" in f["loi"] for f in slide_flow.check([s("khai_niem", "Vòng lặp")], [], {})) and not any("chỉ có tiêu đề" in f["loi"] for f in slide_flow.check([only_code], [], {}))
+    assert "`" not in slide_layout.plain("Lệnh **`for`** và `range(n)`")
+
+
+def test_google_ban_luc_soat_thi_hoi_chu_khong_mat_slide(api, fake):
+    base = slide_answers()
+    models = {"gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash-lite"}
+
+    def answers(kind, prompt, body):
+        if kind == "slide_plan":
+            fake.busy = models  # viết xong thì Google quá tải
+        return base(kind, prompt, body)
+    fake.answers = answers
+    job = slide_job(api)
+    assert job["status"] == "WAITING_INFO" and "đã viết xong" in job["question"] and job["chon"][1].startswith("Lấy tệp ngay"), job["error"]
+    ok(api.post(f"/api/jobs/{job['id']}/reply", json={"text": job["chon"][0]}))  # soát lại mà vẫn bận thì hỏi lại
+    job = wait(api, job["id"])
+    assert job["status"] == "WAITING_INFO"
+    ok(api.post(f"/api/jobs/{job['id']}/reply", json={"text": job["chon"][1]}))
+    job = wait(api, job["id"])
+    assert job["status"] == "WAITING_APPROVAL" and job["review"]["chua_soat"] and "CHƯA" in job["review"]["nhan_xet_chung"]
+    assert not next(k for k in job["review"]["kiem_dinh"] if k["nhom"] == "Nội dung")["dat"]
+    assert kinds(fake) == ["slide_plan"] and len(output(api, job)[0].slides) == 11

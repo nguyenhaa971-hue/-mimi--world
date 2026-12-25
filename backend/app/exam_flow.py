@@ -12,11 +12,11 @@ import re
 import zipfile
 from datetime import timedelta
 
-from . import agents, ai, docx_engine, exam_bank, exam_cover, exam_docx, exam_mix, quy_tac, sources
+from . import agents, ai, chuong_trinh, docx_engine, exam_bank, exam_cover, exam_docx, exam_mix, quy_tac, sources
 from .agents import I, S, arr, enum, obj
 from .db import File, Session, now
 from .sources import norm
-from .workflow import AGAIN, DOCX, LEFT_CHOICES, ROUNDS, NeedInfo, Runner, _fits
+from .workflow import AGAIN, DOCX, LEFT_CHOICES, PLAN_FILE, ROUNDS, Runner, _fits
 
 VIEC = {"de_thi": "Đề kiểm tra", "ma_tran": "Ma trận", "de_cuong": "Đề cương", "tron_de": "Trộn đề", "bia": "Bìa"}
 ZIP = "application/zip"
@@ -63,6 +63,35 @@ def fill_spec(raw: dict, profile: dict) -> dict:
         "tron_chung": bool(raw.get("tron_chung")), "nam_hoc": raw.get("nam_hoc") or school_year(), "yeu_cau_them": (raw.get("yeu_cau_them") or "").strip()[:2000], "tep": [str(x) for x in raw.get("tep") or []][:10],
         "bo_sach": (profile.get("bo_sach") or "").strip(), "ten_bai": "",
     }
+
+
+def told_scope(text: str) -> list[str]:
+    """Các bài giáo viên nêu trong lời nhờ ra đề: “bài 17 biến và lệnh gán, bài 18”, “bài 3 đến bài 7”."""
+    if m := re.search(r"(?i)\bbài\s*\d+\s*(?:đến|tới|->|-|–)\s*(?:bài\s*)?\d+", text):
+        return [m.group(0).strip()]
+    if m := re.search(r"(?i)\b(?:các )?bài\s*(\d+(?:\s*(?:,|và|;)\s*\d+\b(?!\s*(?:câu|đề|mã|phút|điểm)))+)", text):
+        return [f"Bài {n}" for n in re.findall(r"\d+", m.group(1))]
+    rows = re.findall(r"(?i)\bbài\s*(\d+)\b\s*[.:]?\s*((?:(?!\bbài\s*\d)[^,;.\n])*)", text)
+    return list(dict.fromkeys(f"Bài {n}. {name[:1].upper()}{name[1:]}" if len(name := re.sub(r"(?i)\s+(và|cho|của|môn|lớp|tin học|gồm|có)\s*$", "", re.split(r"(?i)\b(?:môn|lớp|tin học|\d+\s*(?:câu|phút|đề))\b", x)[0].strip())) > 3 else f"Bài {n}" for n, x in rows))
+
+
+def told_counts(text: str) -> dict:
+    """Số câu từng dạng giáo viên nêu. Nêu từ hai dạng trở lên thì dạng không nêu là 0."""
+    t = norm(text)
+    names = {"nlc": r"(?:hoi )?(?:trac nghiem(?! dung)|nhieu lua chon|nlc)", "ds": r"(?:trac nghiem )?dung sai", "tln": r"tra loi ngan", "tl": r"(?:hoi )?tu luan"}
+    found = {k: int(m.group(1)) for k, p in names.items() if (m := re.search(rf"\b(\d{{1,2}}) cau {p}\b", t))}
+    return {k: found.get(k, 0) for k in KINDS} if len(found) > 1 else found
+
+
+def fit_counts(rows: list[dict], want: dict) -> None:
+    """Thêm bớt câu cho đúng tổng từng dạng: bớt ở bài đang nhiều nhất, thêm ở bài đang ít nhất."""
+    for kind, need in want.items():
+        while (have := sum(sum(r["cau"][kind]) for r in rows)) != need:
+            if have > need:
+                cells = max(rows, key=lambda r: (sum(r["cau"][kind]), sum(map(sum, r["cau"].values()))))["cau"][kind]
+                cells[max(range(3), key=lambda n: cells[n])] -= 1
+            else:
+                min(rows, key=lambda r: (sum(r["cau"][kind]), sum(map(sum, r["cau"].values()))))["cau"][kind][0 if kind != "tl" else 2] += 1
 
 
 def how_many(spec: dict) -> str:
@@ -174,6 +203,8 @@ def _table(plan, mx) -> str:
 class ExamRunner(Runner):
     """Dùng chung hạ tầng của giáo án: lưu từng bước, tạm dừng, tiếp tục, phiên bản."""
 
+    before = None  # dữ liệu trước lượt sửa đang làm
+
     def run(self):
         self._check()
         d, viec = self.data, self.options["viec"]
@@ -270,10 +301,10 @@ class ExamRunner(Runner):
         """Phân phối chương trình của lớp này: tên bài, số tiết, yêu cầu cần đạt, vị trí các bài kiểm tra."""
         spec = self.data["spec"]
         with Session() as db:
-            for f in db.query(File).filter_by(user_id=self.user_id, kind="source").order_by(File.created_at.desc()).limit(60):
-                if f.mime != DOCX or not _fits(f, spec):
+            for f in db.query(File).filter(File.user_id == self.user_id, File.kind.in_(("source", "template"))).order_by(File.created_at.desc()).limit(60):
+                if f.mime != DOCX or not _fits(f, spec) or f.kind != "source" and not PLAN_FILE.search(norm(f.name)):
                     continue
-                lines = "".join(f.pages or []).split("\n")
+                lines = "".join(f.pages or sources.extract_pages(f.name, f.content)[1]).split("\n")
                 rows = [x for x in lines if re.search(r"(?i)\bbài\s*\d+\s*[.:]|^\s*chủ đề|kiểm tra|(giữa|cuối) học k|khối|lớp \d", x)]
                 if sum("|" in x and bool(re.search(r"(?i)\bbài\s*\d+\s*[.:]", x)) for x in rows) < 5:
                     continue
@@ -346,10 +377,16 @@ class ExamRunner(Runner):
         sample = self._pick("ma_tran", exact=False)
         old = exam_docx.read_matrix(docx_engine.open_docx(self._content(sample[0]))) if sample else None
         want = {k: exam_docx.total(old, k) for k in KINDS} if old else {"nlc": 12, "ds": 4, "tln": 0, "tl": 2}
+        want |= told_counts(spec["yeu_cau_them"])
         score = old["diem"] if old else {"nlc": 3.0, "ds": 4.0, "tl": 3.0}
+        shares = {"dong": [{"cau": {k: [n, 0, 0] for k, n in want.items()}}], "diem": dict(score)}
+        exam_docx.settle(shares)  # bớt hay thêm dạng câu thì chia lại cho đủ 10 điểm
+        score = shares["diem"]
         plan = self._curriculum()
         guide = self._pick("de_cuong")
         text = docx_engine.plain_text(self._content(guide[0]))[:6000] if guide else ""
+        topics = [x.strip("[]") for x in chuong_trinh.requirements(spec["mon"], spec["lop"]).split("\n") if x.startswith("[")]
+        known = norm("\n".join([plan, text, *topics, *spec["pham_vi"], *(r["chu_de"] for r in (old or {}).get("dong", []))]))
         schema = obj(dong=arr(obj(chu_de=S, bai=S, ycd_biet=S, ycd_hieu=S, ycd_vd=S, nang_luc=S, nlc=arr(I), ds=arr(I), tln=arr(I), tl=arr(I))), ghi_chu=arr(S))
         shape = "\n".join(f"{r['chu_de']} | {r['bai']} | " + " | ".join(f"{k} {r['cau'][k]}" for k in KINDS) + f" | {r['nl']}" for r in old["dong"]) if old else "(không có)"
         prompt = f"""Lập ma trận và bản đặc tả đề kiểm tra {name_of(spec)}, môn {spec['mon']} lớp {spec['lop']}, năm học {spec['nam_hoc']}, thời gian {spec['phut']} phút.
@@ -370,30 +407,42 @@ MA TRẬN CŨ CỦA GIÁO VIÊN, chỉ để biết cách chia câu theo mức �
 
 Cách làm:
 - Phạm vi: giữa kì lấy các bài đã học từ đầu học kì đến bài kiểm tra; cuối kì lấy cả học kì, trọng tâm là phần sau giữa kì. Chỉ lấy bài dạy TRƯỚC bài kiểm tra đó trong phân phối chương trình.
-- bai: ghi đúng tên bài kèm số bài. chu_de: chủ đề chứa bài.
+- bai: ghi đúng tên bài kèm số bài. chu_de: chép nguyên tên chủ đề chứa bài từ phân phối chương trình, đề cương{' hoặc danh sách này: ' + '; '.join(topics) if topics else ''}. Không thấy thì để rỗng, không tự đặt tên.
 - nlc, ds, tln, tl: mỗi mảng đúng 3 số nguyên là số câu Biết, Hiểu, Vận dụng.
 - Tổng số câu cả ma trận PHẢI đúng: nlc {want['nlc']}, ds {want['ds']}, tln {want['tln']}, tl {want['tl']}, trừ khi giáo viên yêu cầu khác. Điểm: {', '.join(f'{k} {exam_docx.num(v)}' for k, v in score.items())}.
 - Tỉ lệ điểm khoảng 40% Biết, 30% Hiểu, 30% Vận dụng. Bài nhiều tiết thì nhiều câu hơn. Mỗi bài có ít nhất một câu.
 - ycd_biet, ycd_hieu, ycd_vd: yêu cầu cần đạt của bài ở từng mức, theo phân phối chương trình; mức không có câu thì để rỗng.
 - nang_luc: thành phần năng lực môn học theo cách ghi của ma trận cũ (ví dụ "NLa,c"), không rõ thì để rỗng.
 - ghi_chu: điều giáo viên cần xem lại, không có thì để mảng rỗng."""
-        free = bool(re.search(r"\d+ cau\b", norm(spec["yeu_cau_them"])))
+        free = bool(re.search(r"\d+ cau\b", norm(spec["yeu_cau_them"]))) and not told_counts(spec["yeu_cau_them"])
         problem = ""
         for _ in range(2):
             answer = agents_json(self.gw, "tho", prompt + problem, schema)
-            rows = []
+            rows, unnamed = [], False
             for r in answer["dong"]:
                 cau = {k: [max(0, int(x)) for x in (r[k] + [0, 0, 0])[:3]] for k in KINDS}
                 if any(map(any, cau.values())):
                     goals = [f"- {n}: {r[k].strip()}" for n, k in (("Nhận biết", "ycd_biet"), ("Thông hiểu", "ycd_hieu"), ("Vận dụng", "ycd_vd")) if r[k].strip()]
-                    rows.append({"chu_de": r["chu_de"].strip(), "bai": r["bai"].strip(), "ycd": "\n".join(goals), "nl": r["nang_luc"].strip(), "cau": cau, "ti_le": 0})
+                    topic = r["chu_de"].strip()
+                    if topic and norm(topic) not in known:
+                        name = re.sub(r"^chu de \w{1,2}\b\W*", "", norm(topic))
+                        topic = next((t for t in topics if len(name) > 5 and norm(t).endswith(name)), "")  # sai số hiệu thì lấy đúng tên trong chương trình
+                        unnamed = unnamed or not topic  # tên AI tự đặt thì bỏ
+                    rows.append({"chu_de": topic, "bai": r["bai"].strip(), "ycd": "\n".join(goals), "nl": r["nang_luc"].strip(), "cau": cau, "ti_le": 0})
             mx = {"dong": rows, "diem": dict(score)}
+            if unnamed:
+                answer["ghi_chu"].insert(0, "Cột Chủ đề của ma trận có chỗ để trống vì chưa thấy tên chủ đề trong phân phối chương trình hay đề cương. Bạn điền giúp.")
             have = {k: exam_docx.total(mx, k) for k in KINDS}
             if rows and (have == want or free and have["nlc"] + have["ds"] + have["tl"] >= 3):
                 exam_docx.settle(mx)
                 notes += answer["ghi_chu"][:5]
                 return mx
             problem = f"\n\nLẦN TRƯỚC SAI: tổng số câu là {have}, phải là {want}. Đếm lại từng cột trước khi trả lời."
+        if rows:  # AI đếm sai hai lần: máy tự thêm bớt cho đúng số câu, khỏi bắt giáo viên chạy lại
+            fit_counts(rows, want)
+            exam_docx.settle(mx)
+            notes += [*answer["ghi_chu"][:4], "Máy đã chỉnh số câu của ma trận cho đúng tổng, bạn xem lại cách chia câu theo bài."]
+            return mx
         raise ai.AIError("output", "AI lập ma trận chưa đúng tổng số câu. Bấm Tiếp tục để thử lại, hoặc tải ma trận của bạn lên Thư viện.")
 
     def check_matrix(self):
@@ -815,7 +864,7 @@ Môn {spec['mon']} lớp {spec['lop']}, {name_of(spec)}. Yêu cầu của giáo 
 {quy_tac.for_prompt(listed)}
 {(chr(10) * 2).join(f'===== de {n} ====={chr(10)}{as_text(de, plan)}' for n, (_, de, _) in enumerate(sets, 1))}
 
-Tự giải từng câu rồi so với đáp án. Kiểm tra: đáp án sai; có hai phương án cùng đúng; ý đúng sai còn tranh cãi; câu lạc bài hoặc lệch mức độ; hai đề trùng câu; câu này lộ đáp án câu kia; kiến thức vượt lớp.
+Tự giải từng câu rồi so với đáp án. Câu nhiều lựa chọn phải xét RIÊNG từng phương án A, B, C, D xem đúng hay sai, vì phương án nhiễu cũng có thể đúng. Kiểm tra: đáp án sai; có hai phương án cùng đúng; ý đúng sai còn tranh cãi; câu lạc bài hoặc lệch mức độ; hai đề trùng câu; câu này lộ đáp án câu kia; kiến thức vượt lớp.
 {('MÁY THẤY CÂU LẶP LẠI, phải viết câu khác: ' + '; '.join(f'de {n + 1} {i}' for n, i in twins)) if twins else ''}
 - "nghiem_trong": sai kiến thức, sai đáp án, hai đáp án đúng, lạc bài. Còn lại "nen_sua", tối đa 5.
 - id: mã câu, ví dụ N3. Không có lỗi thì van_de để mảng rỗng, không bịa lỗi.
@@ -824,7 +873,7 @@ Tự giải từng câu rồi so với đáp án. Kiểm tra: đáp án sai; có
 {self._copied_note()}
 
 {FORM}"""
-            result = agents_json(self.gw, "tho", prompt, schema)
+            result = agents_json(self.gw, "tho", prompt, schema, think="high")
             serious = [v for v in result["van_de"] if v["muc_do"] == "nghiem_trong"]
             minor = [v for v in result["van_de"] if v["muc_do"] != "nghiem_trong"]
             wrong = [{**x, "van_de": x["ly_do"], "cach_sua": f"Theo quy tắc: {x['nd']}"} for x in quy_tac.broken(result, listed)]
@@ -893,13 +942,13 @@ CÂU KHÁC ĐANG DÙNG, chỉ để không lặp lại
 CHỖ CÒN PHẢI SỬA
 {chr(10).join(f"- de {v['n'] + 1} {v['i']}: {v['van_de']} Gợi ý: {v['cach_sua']}" if v['i'] else f"- {v['van_de']} Gợi ý: {v['cach_sua']}" for v in k['loi']) or '- Không có, chỉ cần giải lại các câu trên.'}
 
-- Tự giải từng câu từ đầu, chưa nhìn đáp án, rồi mới so.
+- Tự giải từng câu từ đầu, chưa nhìn đáp án, rồi mới so. Câu nhiều lựa chọn phải xét riêng từng phương án: đúng một phương án đúng, ba phương án kia phải sai hẳn.
 - con_loi: chỉ ghi lỗi chắc chắn: sai đáp án, hai phương án cùng đúng, sai kiến thức, lạc bài, trùng câu, trái quy tắc (ma là mã quy tắc), trái lời giáo viên. Góp ý cho hay hơn thì không ghi. Đạt rồi thì để mảng rỗng.
 - sua: viết lại trọn vẹn từng câu còn lỗi, giữ mã, bài và mức độ. Không còn lỗi thì để trống.
 {self._copied_note()}
 
 {FORM}"""
-                answer = agents_json(self.gw, "tho", prompt, schema)
+                answer = agents_json(self.gw, "tho", prompt, schema, think="high")
                 wrong = [self._find(v) for v in answer["con_loi"]]
                 done["summary"] = f"Còn {len(wrong)} chỗ chưa đạt: " + "; ".join(map(self._where, wrong)) if wrong else f"Giải lại {len(keys)} câu, đáp án đều đúng"
             k["vong"] += 1
@@ -1090,14 +1139,21 @@ Yêu cầu của giáo viên: {spec['yeu_cau_them'] or 'không có gì thêm'}
     # ---- sửa theo ý giáo viên ----
 
     def revise_exam(self) -> bool:
-        before = copy.deepcopy(self.data)
+        self.before = copy.deepcopy(self.data)
         try:
             return self._apply()
-        except (NeedInfo, ai.AIError):
-            # Trả lời xong hoặc có lại lượt AI thì làm lại lượt sửa này từ đầu, nên bỏ phần sửa dở để không kể thiếu và không sửa hai lần
-            self.data = {**before, **{k: self.data[k] for k in ("y_ban", "dang_hoi", "xep_cau") if k in self.data}}
+        except ai.AIError:
+            self.data = self._parked()
             self._set()
             raise
+        finally:
+            self.before = None
+
+    def _parked(self) -> dict:
+        """Trả lời xong hoặc có lại lượt AI thì làm lại lượt sửa này từ đầu, nên bỏ phần sửa dở để không kể thiếu và không sửa hai lần."""
+        if self.before is None:
+            return self.data
+        return {**self.before, **{k: self.data[k] for k in ("y_ban", "dang_hoi", "xep_cau") if k in self.data}}
 
     def _apply(self) -> bool:
         d, spec, viec = self.data, self.data["spec"], self.options["viec"]
@@ -1419,8 +1475,8 @@ tra_loi: một câu nói với giáo viên đã đổi gì. Không sửa đượ
 
 # ---------- hàm phụ ----------
 
-def agents_json(gw, agent, prompt, schema, images=()) -> dict:
-    return gw.json(agent, agents._system(agent), prompt, schema, images)
+def agents_json(gw, agent, prompt, schema, images=(), think="low") -> dict:
+    return gw.json(agent, agents._system(agent), prompt, schema, images, think=think)
 
 
 def agents_json_step(runner, doing, prompt, schema) -> dict:

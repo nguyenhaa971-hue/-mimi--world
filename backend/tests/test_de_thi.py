@@ -234,3 +234,46 @@ def test_ma_tran_chep_nham_yeu_cau_can_dat():
     mx = matrix()
     mx["dong"][1]["ycd"] = mx["dong"][0]["ycd"]
     assert "giống hệt nhau" in exam_flow.odd_goals(mx)[0]
+
+
+def test_da_neu_bai_va_so_cau_thi_khong_hoi_lai():
+    said = "ra 1 đề luyện tập 45 phút tin học 10 bài 17 biến và lệnh gán, bài 18 các lệnh vào ra đơn giản, 12 câu trắc nghiệm, 2 câu đúng sai, 1 câu tự luận"
+    raw = chat.quick_exam(said, {})
+    spec = exam_flow.fill_spec(raw, {})
+    assert spec["pham_vi"] == ["Bài 17. Biến và lệnh gán", "Bài 18. Các lệnh vào ra đơn giản"] and exam_flow.missing(spec) == ""
+    assert (spec["so_de_goc"], spec["phut"], spec["lop"]) == (1, 45, "10")
+    assert exam_flow.told_counts(said) == {"nlc": 12, "ds": 2, "tln": 0, "tl": 1}
+    assert exam_flow.told_counts("thêm 2 câu tự luận") == {"tl": 2}
+    assert exam_flow.told_scope("đề tin 6 bài 3 đến bài 5") == ["bài 3 đến bài 5"] and exam_flow.told_scope("bài 1, 2 và 3, 10 câu") == ["Bài 1", "Bài 2", "Bài 3"]
+    assert exam_flow.told_scope("làm đề cuối kì 1 lớp 6") == []
+
+
+def test_ma_tran_dem_sai_thi_may_chinh_cho_du():
+    rows = [row("C", "Bài 1", (7, 2, 0), (2, 0, 0), (0, 0, 1)), row("C", "Bài 2", (3, 2, 0), (1, 1, 0), (0, 0, 1))]
+    want = {"nlc": 12, "ds": 2, "tln": 0, "tl": 1}
+    exam_flow.fit_counts(rows, want)
+    assert {k: exam_docx.total({"dong": rows}, k) for k in want} == want
+    exam_flow.fit_counts(rows, {**want, "nlc": 15})
+    assert exam_docx.total({"dong": rows}, "nlc") == 15 and min(min(c) for r in rows for c in r["cau"].values()) >= 0
+
+
+def test_ten_chu_de_trong_ma_tran_khong_do_ai_dat(api, fake):
+    named = iter(["Duyệt và lập trình", "Chủ đề 5. Giải quyết vấn đề với sự trợ giúp của máy tính"])
+
+    def answers(kind, prompt, body):
+        out = default_answers(kind, prompt, body)
+        if kind == "matrix":
+            for r in out["dong"]:
+                r["chu_de"] = next(named)
+        return out
+    fake.answers = answers
+    from app.db import Job, Session
+    upload(api, "Ma trận cuối kì 1 lớp 6.docx", exam_docx.render_matrix(matrix(), INFO))
+    j = send(api, "tạo ma trận đề giữa kì 2 tin học lớp 6")["job"]
+    wait(api, j["id"])
+    ok(api.post(f"/api/jobs/{j['id']}/reply", json={"text": "bài 10 và bài 11"}))
+    assert wait(api, j["id"])["status"] == "WAITING_APPROVAL"
+    with Session() as db:
+        d = db.get(Job, j["id"]).data
+    assert [r["chu_de"] for r in d["matran"]["dong"]] == ["", "Chủ đề F. Giải quyết vấn đề với sự trợ giúp của máy tính"]
+    assert any("Chủ đề" in x for x in d["luu_y"])

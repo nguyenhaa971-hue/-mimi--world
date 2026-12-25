@@ -9,7 +9,7 @@ from contextlib import contextmanager
 
 from sqlalchemy.orm.attributes import flag_modified
 
-from . import agents, ai, config, docx_engine, hieu_y, quy_tac, sources, tri_nho, worksheet
+from . import agents, ai, chuong_trinh, config, docx_engine, hieu_y, quy_tac, sources, tri_nho, worksheet
 from .db import File, Job, JobStep, Session, Setting, now
 
 log = logging.getLogger("mimi")
@@ -19,6 +19,8 @@ OPEN = ACTIVE + ("WAITING_INFO", "WAITING_APPROVAL", "PAUSED", "FAILED")
 MAX_SOURCE_CHARS = 45_000
 MAX_PICTURES = 8
 ROUNDS = 3  # số lượt đối chiếu lại tối đa trước khi phải hỏi giáo viên
+LESSON_ROUNDS = 2  # riêng giáo án: máy tự lo thể thức nên chỉ lỗi kiến thức mới cần đọc lại lượt nữa
+PLAN_FILE = re.compile(r"\b(khgd|khdh|ppct|phan phoi chuong trinh|ke hoach (giao duc|day hoc)|phu luc)\b")  # kế hoạch giáo dục, không phải mẫu giáo án
 _pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mimi")
 
 
@@ -99,6 +101,17 @@ def _finish(job_id, status, error):
             job.status, job.error = status, error
             if status == "CANCELLED":
                 job.finished_at = now()
+
+
+def matching_part(label: str, parts: list[str]) -> int:
+    """Nhãn hình trong SGK chứa trọn phần riêng của tên một hoạt động (“lệnh for”) thì hình thuộc hoạt động đó. Không chắc thì trả 0."""
+    words = [set(sources.norm(p).split()) - {"hoat", "dong", "hinh", "thanh", "kien", "thuc", "moi", "tim", "hieu", "va", "cua", "trong"} for p in parts]
+    mine, hits = set(sources.norm(label).split()), []
+    for n, w in enumerate(words):
+        own = {x for x in w - set().union(*(v for k, v in enumerate(words) if k != n)) if not x.isdigit()}
+        if own and own <= mine:
+            hits.append(n + 1)
+    return hits[0] if len(hits) == 1 else 0
 
 
 class Runner:
@@ -182,8 +195,13 @@ class Runner:
             told.pop(key)
             question = f"Đội vừa tìm lại trong Thư viện mà vẫn chưa thấy phần còn thiếu. {question}"
         self.data["dang_hoi"] = {"khoa": key, "chon": [c[1] for c in choices]}
-        self._set(status="WAITING_INFO", question=question)
+        self.data = self._parked()
+        self._set(status="WAITING_INFO", question=question)  # từ đây câu trả lời có thể tới bất cứ lúc nào: không được ghi data nữa
         raise NeedInfo
+
+    def _parked(self) -> dict:
+        """Dữ liệu để lại trong lúc chờ giáo viên trả lời."""
+        return self.data
 
     # ---- quy trình ----
 
@@ -249,7 +267,7 @@ class Runner:
             return
         with Session() as db:
             own = [(f.id, f.name, (f.meta or {}).get("map")) for f in db.query(File).filter_by(user_id=self.user_id, kind="template")]
-        usable = [f for f in own if not f[2] or f[2]["dung_cho"] in (d["spec"]["loai"], "ca_hai")]
+        usable = [f for f in own if (not f[2] or f[2]["dung_cho"] in (d["spec"]["loai"], "ca_hai")) and not PLAN_FILE.search(sources.norm(f[1]))]
         right = {f[0] for f in usable if template_grade(*f) == need}
         if right and d["template"]["file_id"] not in right:
             d.pop("template")
@@ -268,6 +286,7 @@ class Runner:
                 if chosen is None:
                     raise docx_engine.TemplateError("Mẫu bạn chọn đã bị xóa khỏi Thư viện.")
             elif not wanted:
+                own = [f for f in own if not PLAN_FILE.search(sources.norm(f[1]))] or own
                 # Ưu tiên mẫu của giáo viên: mẫu mới nhất đã phân tích và hợp loại; nếu chưa có thì mẫu mới nhất
                 fit = [f for f in own if f[2] and f[2]["dung_cho"] in (spec["loai"], "ca_hai")]
                 grade = re.findall(r"\d+", spec["lop"])[:1]
@@ -337,7 +356,12 @@ class Runner:
                     texts.append({"ten": "Lời dặn của giáo viên", "chu": told})
                     used.append("Nội dung bạn nhắn")
             self._note("Đọc nguồn, chốt kiến thức và cùng Mèo Lavender dựng kịch bản")
-            answer = draft or agents.plan_lesson(self.gw, spec, texts, images, plan)
+            official = set(quy_tac.CODE.findall(plan))
+            table = "" if official or draft or spec["loai"] != "bai_hoc" or not self._codes_wanted() else chuong_trinh.digital_table(spec["lop"])
+            goals = "" if draft or spec["loai"] != "bai_hoc" else chuong_trinh.requirements(spec["mon"], spec["lop"])
+            answer = draft or agents.plan_lesson(self.gw, spec, texts, images, plan, table, goals)
+            if not draft:
+                answer["ho_so"]["nang_luc_so"] = self._checked_codes(answer["ho_so"]["nang_luc_so"], plan, bool(table))
             if not draft and answer["ho_so"]["khop_nguon"] == "khong" and (texts or images) and spec["loai"] == "bai_hoc" and understand(self.data.get("y_ban", {}).get("nguon", ""), SOURCE_CHOICES) != "chung":
                 self.data["nhap"], self.data["nham"] = answer, sorted({p[0] for p in places})
                 self.data.get("y_ban", {}).pop("nguon", None)
@@ -384,6 +408,7 @@ class Runner:
         """Cắt hình theo khung AI chỉ ra. Khung hỏng hoặc trùng thì bỏ, không làm hỏng cả bài."""
         count = max(1, sum(h["loai"] == "hinh_thanh" for h in script["hoat_dong"]))
         out, taken = [], []
+        parts = [h["ten"] for h in script["hoat_dong"] if h["loai"] == "hinh_thanh"]
         with Session.begin() as db:
             db.query(File).filter_by(job_id=self.id, kind="hinh").delete()
             for h in wanted:
@@ -402,7 +427,7 @@ class Runner:
                 if not cut:
                     continue
                 taken.append(((file_id, page), h["box_2d"]))
-                item = {"id": f"h{len(out) + 1}", "nhan": h["nhan"].strip()[:160], "loai": h["loai"], "thu": max(1, min(count, int(h["hinh_thanh_thu"])))}
+                item = {"id": f"h{len(out) + 1}", "nhan": h["nhan"].strip()[:160], "loai": h["loai"], "thu": matching_part(h["nhan"], parts) or max(1, min(count, int(h["hinh_thanh_thu"])))}
                 f = File(user_id=self.user_id, kind="hinh", name=f"{item['id']}.png", mime="image/png", size=len(cut[0]), content=cut[0], job_id=self.id, meta={"cm": cut[1]})
                 db.add(f)
                 db.flush()
@@ -413,8 +438,11 @@ class Runner:
         if spec["loai"] != "bai_hoc":
             return ""
         with Session() as db:
-            for f in db.query(File).filter_by(user_id=self.user_id, kind="source").order_by(File.created_at.desc()).limit(60):
-                if f.mime == DOCX and _fits(f, spec) and (rows := sources.find_plan_rows(f.pages or [], spec["ten_bai"], spec["lop"])):
+            # Kế hoạch giáo dục hay bị tải nhầm vào mục Mẫu giáo án hoặc Đề thi: ở đâu cũng dùng được
+            for f in db.query(File).filter(File.user_id == self.user_id, File.kind.in_(("source", "template", "exam"))).order_by(File.created_at.desc()).limit(60):
+                if f.mime != DOCX or not _fits(f, spec) or f.kind != "source" and not PLAN_FILE.search(sources.norm(f.name)):
+                    continue
+                if rows := sources.find_plan_rows(f.pages or sources.extract_pages(f.name, f.content)[1], spec["ten_bai"], spec["lop"]):
                     return docx_engine.mask_names(rows, self.profile.get("ho_ten", ""))
         return ""
 
@@ -570,6 +598,7 @@ class Runner:
         content, slots = self._prepare()
         content = docx_engine.replace_fixed(content, slots, self.data.get("thay_chu") or {})
         own = {s["id"]: self.profile.get(s["tu_dien"], "") for s in slots if s.get("tu_dien")}
+        values = {i: quy_tac.fence_code(quy_tac.unbreak(v)) for i, v in values.items()}
         return docx_engine.fill(content, slots, {**values, **own}, self._pictures())
 
     def _pictures(self) -> dict[str, tuple[bytes, float]]:
@@ -580,16 +609,17 @@ class Runner:
             files = {f.id: f for f in db.query(File).filter_by(job_id=self.id, kind="hinh")}
             return {h["id"]: (files[h["file_id"]].content, files[h["file_id"]].meta["cm"]) for h in items if h["file_id"] in files}
 
-    def _place_pictures(self, values, slots):
-        """Hình nào AI quên đặt thì thêm vào cuối phần hình thành kiến thức tương ứng; hình đặt nhiều lần chỉ giữ lần đầu."""
-        seen = set()
+    def _place_pictures(self, values, slots, fresh=False):
+        """Hình nào AI quên đặt thì thêm vào cuối phần hình thành kiến thức tương ứng; hình đặt nhiều lần chỉ giữ lần đầu.
+        fresh: bài vừa viết xong, hình nằm nhầm sang hoạt động khác thì đưa về đúng chỗ."""
+        seen, part = set(), {h["id"]: h["thu"] for h in self.data.get("hinh") or []}
         for s in slots:
             if s["id"] not in values:
                 continue
             inline = s["kind"] == "line"
 
             def once(m):
-                if inline or m.group(1) in seen:
+                if inline or m.group(1) in seen or fresh and s.get("lan") and s["lan"] != part.get(m.group(1), s["lan"]):
                     return ""
                 seen.add(m.group(1))
                 return m.group(0)
@@ -622,7 +652,7 @@ class Runner:
                 raise ai.AIError("output", f"AI bỏ trống {len(missing)}/{len(ids)} mục của mẫu. Thử lại hoặc chọn model mạnh hơn.")
             _, slots, rules, _ = self._mold()
             values = quy_tac.tidy(values, rules, self._digital())
-            self._place_pictures(values, slots)
+            self._place_pictures(values, slots, fresh=True)
             self._render(values)  # thử điền ngay để lỗi lộ ra sớm
             done["summary"] = f"Đã viết {len(values)}/{len(ids)} mục của mẫu" + (f", dán {len(pictures)} hình cắt từ SGK" if pictures else "")
         if sheet:
@@ -674,7 +704,13 @@ class Runner:
         self._set()
 
     def _rule_list(self) -> list[dict]:
-        return quy_tac.numbered(self.data.get("quy_tac"), self.data["spec"]["yeu_cau_them"], self.profile.get("so_thich") or "")
+        rows = quy_tac.numbered(self.data.get("quy_tac"), self.data["spec"]["yeu_cau_them"], self.profile.get("so_thich") or "")
+        # Bài không có mã năng lực số nào thì đừng bắt AI ghi mã rồi lại xóa đi
+        return rows if "nang_luc_so" not in (self.data.get("brief") or {}) or self._digital() else [r for r in rows if not quy_tac.about_codes(r["nd"])]
+
+    def _checked_rules(self) -> list[dict]:
+        """Những điều cần AI đọc mới biết đúng sai. Điều máy tự đo thì không hỏi AI nữa."""
+        return [r for r in self._rule_list() if not quy_tac.by_machine(r["nd"])]
 
     def _guide(self) -> str:
         return quy_tac.for_prompt(self._rule_list())
@@ -685,6 +721,26 @@ class Runner:
         blocks = docx_engine.list_blocks(docx_engine.open_docx(content))
         tam = self.data["template"]["tam"]  # mẫu tạm chỉ có lời hướng dẫn, không phải lời văn để noi theo
         return content, slots, {} if tam else quy_tac.slot_rules(blocks, slots), ("", "") if tam else quy_tac.old_lesson(blocks, slots)
+
+    def _codes_wanted(self) -> bool:
+        """Mẫu có ghi mã năng lực số, hoặc giáo viên dặn ghi."""
+        t = self.data["template"]
+        if quy_tac.about_codes(self.data["spec"]["yeu_cau_them"]):
+            return True
+        return not t["tam"] and any(quy_tac.CODE.search(b.text) for b in docx_engine.list_blocks(docx_engine.open_docx(template_bytes(self.user_id, t["file_id"]))))
+
+    def _checked_codes(self, rows: list[str], plan: str, chosen: bool) -> list[str]:
+        """Mã theo phân phối chương trình thì lấy đủ từ đó. Không có thì AI chọn từ bảng, máy kiểm mã có thật và đúng bậc của lớp."""
+        self.data.pop("ma_tu_chon", None)
+        if official := list(dict.fromkeys(quy_tac.CODE.findall(plan))):
+            return [f"{c}. {chuong_trinh.digital_text(c)}".strip() for c in official] + [r for r in rows if not quy_tac.CODE.search(r)]
+        if not chosen:
+            return rows
+        real = chuong_trinh.digital_codes(self.data["spec"]["lop"])
+        codes = [c for c in dict.fromkeys(quy_tac.CODE.findall(" ".join(rows))) if c in real][:3]
+        if codes:
+            self.data["ma_tu_chon"] = codes
+        return [f"{c}. {real[c]}" for c in codes]
 
     def _digital(self) -> set[str]:
         d = self.data
@@ -708,6 +764,7 @@ class Runner:
         if "kiem" not in d:
             self._first_look()
         self._settle()
+        self._polish()
         self._reviewed(d["kiem"])
         d.pop("kiem")
         self._set()
@@ -718,12 +775,13 @@ class Runner:
         _, slots, rules, old = self._mold()
         hard = self._machine()
         with self.step("review", "tho", "Soát kiến thức, đáp án và đối chiếu với mẫu") as done:
-            facts = self._facts() + [f"{f['o']}: {f['loi']}" for f in hard] + quy_tac.hints(d["slots"], slots, rules, old, d["spec"]["ten_bai"])
-            listed = self._rule_list()
+            facts = self._facts() + [f"{f['o']}: {f['loi']}" for f in hard] + quy_tac.hints(d["slots"], slots, rules, old, d["spec"]["ten_bai"]) + quy_tac.range_facts("\n".join(d["slots"].values()) + json.dumps(d["worksheet"] or {}, ensure_ascii=False))
+            listed = self._checked_rules()
             result = agents.review(self.gw, d["spec"], d["brief"], names, d["slots"], d["worksheet"], facts, quy_tac.for_prompt(listed), quy_tac.CHECKING if listed else "")
+            result["nhan_xet_chung"] = self._named({"o_dau": "", "van_de": result["nhan_xet_chung"]})["van_de"]
             serious = [v for v in result["van_de"] if v["muc_do"] == "nghiem_trong"]
             minor = [v for v in result["van_de"] if v["muc_do"] != "nghiem_trong"]
-            wrong = [{"o_dau": x["o_dau"], "van_de": x["ly_do"], "cach_sua": f"Theo quy tắc: {x['nd']}", "ma": x["ma"]} for x in quy_tac.broken(result, listed)]
+            wrong = [{"o_dau": x["o_dau"], "van_de": x["ly_do"], "cach_sua": f"Theo quy tắc: {x['nd']}", "ma": x["ma"]} for x in quy_tac.broken(result, listed) if not quy_tac.disproved(x, d["slots"])]
             done["summary"] = f"{len(serious)} lỗi nặng, {len(wrong) + len(hard)} chỗ lệch mẫu, {len(minor)} góp ý nhỏ. {result['nhan_xet_chung']}"
             # Lưu trước khi bước này báo xong, để thành phố diễn đúng kết quả soát thật
             sheet_errors = sum("phieu" in sources.norm(v["o_dau"]) for v in serious)
@@ -747,10 +805,14 @@ class Runner:
         if changed:
             self._sheet(d["worksheet"], "Sửa phiếu học tập")
         solved = lambda v: _ids(v) & set(fixes) or any(sources.norm(v["o_dau"]) == f"phieu phan {a} cau {b}" for a, b in changed)
+        at = lambda v, ids: {**v, "o_dau": ", ".join(sorted(ids, key=list(d["ten_muc"]).index))} if (ids := ids & set(d["ten_muc"])) else v
         k["loi"] = [v for v in todo if not solved(v)]
-        k["da_sua"] += [f"{self._named(v)['o_dau']}: {v['van_de']}" for v in todo if solved(v)]
+        # lệch cách viết ở năm mục mà mới sửa một thì bốn mục kia vẫn còn lệch, không được báo là đã sửa
+        k["loi"] += [at(v, left) for v in todo if solved(v) and _light(v) and (left := (_ids(v) & set(d["ten_muc"])) - set(fixes))]
+        k["da_sua"] += [f"{(w := self._named(at(v, _ids(v) & set(fixes))))['o_dau']}: {w['van_de']}" for v in todo if solved(v)]
         # Sửa vì lỗi nội dung thì phải đọc lại; sửa riêng thể thức thì máy tự đếm lại là đủ
-        k["xem"], k["phieu"] = list(fixes) if todo else [], bool(changed and todo)
+        serious = {i for v in todo if not _light(v) for i in _ids(v)}
+        k["xem"], k["phieu"] = [i for i in fixes if i in serious], bool(changed and todo)
         k["moi"] = [d["ten_muc"].get(i, i) for i in fixes] + (["Phiếu học tập"] if changed else [])
         self._set()
 
@@ -759,19 +821,23 @@ class Runner:
 
         note: đang sửa theo lời giáo viên. Khi đó lời ấy hơn mẫu, nên chỗ lệch mẫu chỉ nhắc Thỏ Mây xem chứ không tự ép về mẫu."""
         d, k = self.data, self.data["kiem"]
+        k.setdefault("lech", [])
         while True:
+            if k["vong"]:  # đã nhờ sửa một lượt mà vẫn lệch cách viết: ghi vào báo cáo, không gọi AI sửa đi sửa lại
+                k["lech"] = [v for v in k["loi"] if _light(v)]
+                k["loi"] = [v for v in k["loi"] if not _light(v)]
             odd = self._machine()
             hard = [] if note else odd
             if not (hard or k["loi"] or k["xem"] or k["phieu"]):
                 return
-            if k["vong"] >= (2 if note else ROUNDS):
+            if k["vong"] >= LESSON_ROUNDS:
                 if note or not (hard or k["loi"]):
                     return
-                left = [f"{d['ten_muc'].get(f['o'], f['o'])}: {f['loi']}" for f in hard] + [f"{self._named(v)['o_dau']}: {v['van_de']}" for v in k["loi"]]
+                left = [f"{d['ten_muc'].get(f['o'], f['o'])}: {f['loi']}" for f in hard] + [f"{(w := self._named(v))['o_dau']}: {w['van_de']}" for v in k["loi"]]
                 code, told = self.ask(f"con_loi/{k['lan']}", f"Đội đã sửa {k['vong']} lượt mà còn {len(left)} chỗ chưa đạt nên chưa dám xuất tệp:\n" + "\n".join(f"- {x}" for x in left[:6]) + "\nLàm thế nào ạ? Có thể gõ luôn cách sửa.", LEFT_CHOICES)
                 if code == "xuat":
                     return
-                k["lan"], k["vong"] = k["lan"] + 1, ROUNDS - 1
+                k["lan"], k["vong"] = k["lan"] + 1, LESSON_ROUNDS - 1
                 if not code:
                     d["spec"]["yeu_cau_them"] = f"{d['spec']['yeu_cau_them']}\n{told}".strip()
                     k["loi"].append({"o_dau": "", "van_de": f"Giáo viên dặn: {told}", "cach_sua": "Làm đúng lời giáo viên"})
@@ -782,9 +848,10 @@ class Runner:
             sheet = d["worksheet"] if k["phieu"] or any("phieu" in sources.norm(v["o_dau"]) for v in k["loi"]) else None
             pending = [f"{f['o']}: {f['loi']}" for f in hard] + [f"{v['o_dau']}: {v['van_de']} Gợi ý: {v['cach_sua']}" for v in k["loi"]]
             pending += [f"{f['o']}: máy thấy khác mẫu: {f['loi']} Nếu đúng ý giáo viên thì để vậy." for f in odd if note and f not in before]
+            told = {r["ma"]: r["nd"] for r in self._checked_rules()}
             with self.step("recheck", "tho", "Đối chiếu lại chỗ vừa sửa") as done:
-                answer = agents.recheck(self.gw, d["spec"], d["brief"], d["ten_muc"], part, sheet, pending, self._guide(), note, self._sample_of(part))
-                wrong = answer["con_loi"]
+                answer = agents.recheck(self.gw, d["spec"], d["brief"], d["ten_muc"], part, sheet, pending, quy_tac.for_prompt(self._checked_rules()), note, self._sample_of(part))
+                wrong = [v for v in answer["con_loi"] if not quy_tac.about_codes(v["van_de"]) and not quy_tac.disproved({**v, "nd": told.get(v.get("ma"), "")}, d["slots"])]
                 done["summary"] = f"Còn {len(wrong)} chỗ chưa đạt: " + "; ".join(self._named(v)["o_dau"] for v in wrong) if wrong else "Đã đối chiếu lại, không còn chỗ sai"
             k["vong"] += 1
             self._repair_round(wrong, answer["muc_sua"], answer["phieu_sua"], "Sửa nốt chỗ chưa đạt", not note)
@@ -805,18 +872,38 @@ class Runner:
                     rows.append(f"[{s['id']}] {old}")
         return "MẪU Ở ĐÚNG NHỮNG MỤC NÀY, là bài khác nên chỉ để so thể thức và cách viết\n<nguon ten=\"mẫu\">\n" + "\n".join(rows) + "\n</nguon>" if rows else ""
 
+    def _polish(self):
+        """Lần cuối đưa mọi mục về đúng thể thức trước khi xuất tệp, kể cả mục không ai sửa."""
+        d = self.data
+        _, slots, rules, _ = self._mold()
+        d["slots"] = quy_tac.right_ranges(quy_tac.tidy(d["slots"], rules, self._digital()))
+        self._place_pictures(d["slots"], slots)
+
     def _named(self, v: dict) -> dict:
+        """Lời của AI đổi sang lời giáo viên đọc được: không còn mã mục, mã quy tắc, mã hình."""
         names = self.data["ten_muc"]
-        return {**v, "o_dau": re.sub(r"\bs\d+\b", lambda m: names.get(m.group(0), m.group(0)), v["o_dau"])}
+
+        def say(text):
+            text = re.sub(r"\(?\s*(?:theo |trái |vi phạm )?(?:đúng )?(?:quy tắc|quy định)(?: số)? [QY]\d+(?:\s*(?:,|và)\s*[QY]\d+)*\s*\)?", " như mẫu ", text)
+            text = re.sub(r"\[\[h(\d+)\]\]", r"hình \1", re.sub(r"\b[QY]\d+\b", "mẫu", text))
+            text = re.sub(r"\bs\d+\b", lambda m: f"“{names[m.group(0)]}”" if m.group(0) in names else m.group(0), text)
+            return re.sub(r" +([.,;])", r"\1", re.sub(r" {2,}", " ", text)).strip()
+        return {**v, "o_dau": re.sub(r"\bs\d+\b", lambda m: names.get(m.group(0), m.group(0)), v["o_dau"]), **{x: say(v[x]) for x in ("van_de", "cach_sua") if x in v}}
 
     def _reviewed(self, k: dict, asked=False):
         d = self.data
-        late = f"Vừa sửa ở lượt cuối, chưa kịp đối chiếu lại: {'; '.join(k['moi'])}." if k["xem"] or k["phieu"] else ""
-        d["review"] = {"nhan_xet_chung": k["nhan_xet"], "van_de": [{"muc_do": "nghiem_trong", **{x: self._named(v)[x] for x in ("o_dau", "van_de", "cach_sua")}} for v in k["loi"]] + k["nho"], "da_sua": k["da_sua"], "may_kiem": self._facts() + ([late] if late else [])}
+        last = [d["ten_muc"].get(i, i) for i in k["xem"]] + (["Phiếu học tập"] if k["phieu"] else [])
+        late = f"Vừa sửa lỗi kiến thức ở lượt cuối, chưa kịp đọc lại: {'; '.join(last)}." if last else ""
+        fixed = {}
+        for x in k["da_sua"]:  # mỗi mục một dòng, không kể lại từng lượt
+            fixed.setdefault(x.split(": ", 1)[0], x)
+        picked = [f"{c} ({chuong_trinh.digital_name(c)})" for c in d.get("ma_tu_chon") or [] if c in self._digital()]
+        codes = f"Mã năng lực số {', '.join(picked)} do MIMI chọn từ bảng 3456/BGDĐT-GDPT, vì Thư viện chưa có phân phối chương trình ghi mã cho bài này. Bạn xem đã hợp chưa." if picked else ""
+        d["review"] = {"nhan_xet_chung": k["nhan_xet"], "van_de": [{"muc_do": "nghiem_trong", **{x: self._named(v)[x] for x in ("o_dau", "van_de", "cach_sua")}} for v in k["loi"]] + [v for v in k["nho"] if v["o_dau"] not in fixed], "da_sua": list(fixed.values()), "may_kiem": self._facts() + [x for x in (codes, late) if x]}
         content, slots, rules, _ = self._mold()
         base = docx_engine.replace_fixed(content, slots, d.get("thay_chu") or {})
         rows = quy_tac.compare_file(base, slots, self._render(d["slots"])) + quy_tac.format_rows(slots, rules, self._machine(), d["ten_muc"], self._digital(), asked)
-        d["doi_chieu"] = {"mau": d["template"]["ten"], "dong": rows + quy_tac.rule_rows(self._rule_list(), k["loi"])}
+        d["doi_chieu"] = {"mau": d["template"]["ten"], "dong": rows + quy_tac.rule_rows(self._rule_list(), [{**(w := self._named(v)), "van_de": f"{w['o_dau']}: {w['van_de']}"} for v in k["loi"] + k.get("lech", [])])}
         self._set()
 
     def revise(self) -> bool:
@@ -825,6 +912,7 @@ class Runner:
         d, note = self.data, self.data["revision"]
         if "kiem" in d:  # đã sửa xong, lần trước bị gián đoạn lúc đối chiếu lại
             return self._recheck_revision(note)
+        d["slots"] = {i: quy_tac.unbreak(v) for i, v in d["slots"].items()}  # bản soạn trước đây có thể còn chữ <br>
         own = self.profile.get("ho_ten", "")
         content, slots = self._prepare()
         fixed = docx_engine.fixed_lines(content, slots, own)
@@ -913,6 +1001,11 @@ def versions(data: dict, upto: int | None = None) -> list[dict]:
     count = data.get("version") or 0 if upto is None else upto
     known, asked = {b["so"]: b for b in data.get("ban") or []}, data.get("revisions") or []
     return [known.get(n) or {"so": n, "yeu_cau": asked[n - 2] if 2 <= n < len(asked) + 2 else "", "da_doi": [], "loi_nhan": ""} for n in range(1, count + 1)]
+
+
+def _light(v: dict) -> bool:
+    """Chỉ lệch cách viết so với mẫu (Q), không phải sai kiến thức hay trái lời dặn của giáo viên."""
+    return (v.get("ma") or "").startswith("Q")
 
 
 def _ids(v: dict) -> set[str]:

@@ -172,7 +172,7 @@ SCRIPT = obj(
 PICTURES = arr(obj(anh=I, box_2d=arr(I), loai=enum("bai_tap", "doan_code", "hinh_ve", "bang", "ghi_nho"), nhan=S, hinh_thanh_thu=I))
 
 
-def plan_lesson(gw, spec, texts, images, plan="", notes="") -> dict:
+def plan_lesson(gw, spec, texts, images, plan="", codes="", goals="") -> dict:
     """Thỏ Mây chốt kiến thức và Mèo Lavender dựng kịch bản trong cùng một lượt gọi, để trang sách chỉ phải gửi đi một lần."""
     minutes = spec["phut_moi_tiet"]
     total = f"đúng bằng {spec['so_tiet'] * minutes}" if spec["so_tiet"] else f"đúng bằng so_tiet_ppct nhân {minutes}"
@@ -191,7 +191,8 @@ PHẦN 3. hinh_sgk: chọn những vùng trên ảnh trang sách để CẮT RA 
 {_sources(texts)}
 {'Kèm theo là ảnh các trang SGK hoặc tài liệu, theo đúng thứ tự trang. Đọc kỹ từng trang, gồm cả hình, ví dụ, câu hỏi và bài tập.' if images else ''}
 {_plan(plan)}
-
+{f'YÊU CẦU CẦN ĐẠT của Chương trình môn học ở lớp này{chr(10)}{goals}{chr(10)}' if goals else ''}
+{f'BẢNG MÃ NĂNG LỰC SỐ của lớp này (3456/BGDĐT-GDPT){chr(10)}{codes}{chr(10)}' if codes else ''}
 {skill_for(spec)}
 
 PHẦN 1. ho_so
@@ -201,7 +202,7 @@ PHẦN 1. ho_so
 - ten_bai_chinh_xac: tên bài theo nguồn. Không có nguồn thì chép lại tên giáo viên đưa.
 - kien_thuc: từng đơn vị kiến thức theo thứ tự dạy, chi_tiet đủ để viết giáo án (định nghĩa, quy tắc, ví dụ, đáp án), viết cô đọng.
 - bai_tap_sgk: hoạt động, câu hỏi, luyện tập, vận dụng, nhiệm vụ thực hành có trong nguồn, chép đúng đề và tự giải ra đáp án. trang là số trang in trên sách, không thấy thì để rỗng.
-- nang_luc_so: chép nguyên mã và nội dung năng lực số, năng lực AI trong phân phối chương trình (ví dụ "3.1.NC1a. …"). Không có thì để mảng rỗng, không tự nghĩ ra mã.
+{'- yeu_cau_can_dat: chép nguyên văn những dòng của Chương trình môn học ở trên thuộc về đúng bài này, bỏ dòng không liên quan; sau đó mới thêm yêu cầu riêng của bài trong nguồn.' + chr(10) if goals else ''}- nang_luc_so: {'chọn từ BẢNG MÃ ở trên 1 đến 3 mã mà học sinh THẬT SỰ thực hiện trong bài này, mỗi mã một dòng kiểu "3.4.NC1a. …". Không mã nào hợp thì để mảng rỗng.' if codes else 'chép nguyên mã và nội dung năng lực số, năng lực AI trong phân phối chương trình (ví dụ "3.1.NC1a. …"). Không có thì để mảng rỗng, không tự nghĩ ra mã.'}
 - so_tiet_ppct: số tiết của bài theo phân phối chương trình; không có thì ước lượng theo độ dài bài, ít nhất 1.
 
 PHẦN 2. kich_ban
@@ -211,7 +212,7 @@ PHẦN 2. kich_ban
 - cac_buoc: giáo viên làm gì, học sinh làm gì, theo thứ tự, có câu lệnh cụ thể. cau_hoi: câu hỏi thật để dùng trên lớp, có đáp án; bài đã có trong bai_tap_sgk thì chỉ nhắc tên, không chép lại đề.
 - Hình thức đa dạng nhưng làm được trong lớp học bình thường. Chỉ dùng máy chiếu, máy tính khi môn học hoặc yêu cầu cần tới.
 - phan_hoa: cách hỗ trợ học sinh còn yếu và giao thêm cho học sinh khá.{pictures}"""
-    return gw.json("tho", _system("tho", "Trong lượt này bạn làm cùng Mèo Lavender, biên kịch tiết học."), prompt, schema, images)
+    return gw.json("tho", _system("tho", "Trong lượt này bạn làm cùng Mèo Lavender, biên kịch tiết học."), prompt, schema, images, think="medium")
 
 
 # ---------- Cáo Cam: viết ----------
@@ -237,7 +238,8 @@ WRITING_RULES = """Cách viết noi_dung:
 - Mục có hướng dẫn trả về (trống): không có thông tin thì noi_dung là đúng chữ (trống).
 - Mục "một dòng": trả về cả dòng hoàn chỉnh, giữ nguyên nhãn và dấu câu của mẫu, chỉ thay phần chỗ trống hoặc phần thông tin của bài cũ. Thông tin chưa biết thì giữ nguyên dấu chấm.
 - Mục "đoạn nội dung": không lặp lại đề mục có sẵn trong mẫu. Mỗi ý một dòng, gạch đầu dòng bằng "- ". Tiêu đề nhỏ viết **in đậm**.
-- Cần bảng thì dùng bảng Markdown (| cột | cột |), xuống dòng trong ô bằng <br>. Mã lệnh đặt giữa ba dấu `.
+- Cần bảng thì dùng bảng Markdown (| cột | cột |), xuống dòng trong ô bằng <br>. Đoạn code đặt giữa hai dòng chỉ có ```, mỗi lệnh một dòng, dòng nằm trong for, while, if, else phải lùi vào 4 dấu cách; viết đủ để chạy được.
+- Xuống dòng bằng dấu xuống dòng thật. Không viết <br> ở ngoài bảng Markdown.
 - Viết đủ ý, đủ câu hỏi và đáp án. Không viết "như trên", "tương tự", "v.v." thay cho nội dung."""
 
 
@@ -360,7 +362,7 @@ def review(gw, spec, brief, names: dict, slots, worksheet_, facts: list[str], ru
 HỒ SƠ KIẾN THỨC
 {_j(brief)}
 
-GIÁO ÁN, mỗi mục bắt đầu bằng << mã · tên mục >>. Mã dạng [[h1]] là hình cắt từ SGK.
+GIÁO ÁN, mỗi mục bắt đầu bằng << mã · tên mục >>. Mã dạng [[h1]] là hình cắt từ SGK do chương trình tự dán, không phải lỗi.
 {_content(slots, names)}
 
 PHIẾU HỌC TẬP
@@ -370,13 +372,14 @@ PHIẾU HỌC TẬP
 MÁY ĐÃ KIỂM TRA, chỗ nào đúng là sai thì sửa trong muc_sua
 {chr(10).join('- ' + f for f in facts) or '- Không phát hiện gì.'}
 
-Kiểm tra: kiến thức đúng hay sai; đáp án có đúng không (tự giải lại); mục tiêu có hoạt động tương ứng không; tổng thời gian; đúng yêu cầu của giáo viên không; có sót nội dung của bài khác không; có nêu số trang hay chi tiết SGK mà hồ sơ không có không.
+Kiểm tra: kiến thức đúng hay sai; đáp án có đúng không: tự giải lại TỪNG câu hỏi, bài luyện, tự chạy từng đoạn code theo từng bước rồi mới so với đáp án đang ghi; mục tiêu có hoạt động tương ứng không; tổng thời gian; đúng yêu cầu của giáo viên không; có sót nội dung của bài khác không; có nêu số trang hay chi tiết SGK mà hồ sơ không có không.
 - muc_do "nghiem_trong": sai kiến thức, sai đáp án, lạc bài, thiếu phần bắt buộc, sai yêu cầu. Còn lại là "nen_sua".
 - o_dau: ghi mã mục (ví dụ s12) nếu lỗi nằm trong giáo án, hoặc "Phiếu phần 1 câu 2".
+- Khung bảng, tiêu đề cột, đề mục cố định của mẫu không nằm trong các mục trên vì chương trình giữ sẵn: không báo thiếu những thứ đó.
 - Không có lỗi thì van_de để mảng rỗng. Không bịa lỗi cho có. Góp ý "nen_sua" tối đa 5.
 {checking}
 - muc_sua: với mỗi lỗi nghiem_trong, mỗi quy tắc bị vi phạm và mỗi chỗ máy báo sai trong giáo án, viết lại TRỌN VẸN mục đó sau khi sửa, giữ nguyên thể thức, chữ in đậm và mã hình. phieu_sua: viết lại câu sai trong phiếu, phan và cau đếm từ 1. Mục không có gì phải sửa thì không đưa vào."""
-    answer = gw.json("tho", _system("tho"), prompt, REVIEW)
+    answer = gw.json("tho", _system("tho"), prompt, REVIEW, think="high")  # phải tự giải lại từng đáp án nên cho nghĩ kĩ
     return {**answer, "muc_sua": _slots({"muc": answer["muc_sua"]}, list(slots))}
 
 
@@ -395,7 +398,7 @@ def recheck(gw, spec, brief, names: dict, slots: dict, worksheet_, pending: list
 HỒ SƠ KIẾN THỨC
 {_j(brief)}
 
-CÁC MỤC CẦN ĐỐI CHIẾU, mỗi mục bắt đầu bằng << mã · tên mục >>. Mã dạng [[h1]] là hình cắt từ SGK.
+CÁC MỤC CẦN ĐỐI CHIẾU, mỗi mục bắt đầu bằng << mã · tên mục >>. Mã dạng [[h1]] là hình cắt từ SGK do chương trình tự dán, không phải lỗi.
 {_content(slots, names) or 'không có'}
 {f'{chr(10)}PHIẾU HỌC TẬP{chr(10)}{_j(worksheet_)}' if worksheet_ else ''}
 
@@ -407,5 +410,5 @@ CHỖ CÒN PHẢI XEM
 
 - con_loi: chỉ ghi lỗi chắc chắn: sai kiến thức, sai đáp án, lạc bài, trái quy tắc, trái lời giáo viên. o_dau là mã mục (ví dụ s12) hoặc "Phiếu phần 1 câu 2"; ma là mã quy tắc nếu trái quy tắc. Góp ý hay hơn, đẹp hơn thì không ghi. Đạt rồi thì để mảng rỗng.
 - muc_sua: viết lại TRỌN VẸN từng mục còn lỗi hoặc còn chỗ phải sửa ở trên, giữ thể thức, chữ in đậm và mã hình. phieu_sua: viết lại câu sai trong phiếu, phan và cau đếm từ 1. Không có gì phải sửa thì để mảng rỗng."""
-    answer = gw.json("tho", _system("tho"), prompt, RECHECK)
+    answer = gw.json("tho", _system("tho"), prompt, RECHECK, think="medium")
     return {**answer, "muc_sua": _slots({"muc": answer["muc_sua"]}, list(slots))}

@@ -23,11 +23,15 @@ DEFAULT_AI = {"provider": "gemini", "model": "", "daily_limit": 60, "web_search"
 TIMEOUT = httpx.Timeout(300, connect=20)
 # Gemini trả lời theo dòng chảy: chỉ coi là đứt khi im lặng quá lâu, không giới hạn theo tổng thời gian viết
 STREAM_TIMEOUT = httpx.Timeout(75, connect=15)
+# Vòng đầu còn model khác để chuyển sang thì không đợi một model im lặng quá lâu
+FIRST_TIMEOUT = httpx.Timeout(45, connect=10)
 MAX_WAIT = 65
+ROOM = 32000                # số token tối đa một câu trả lời; bài dài nhất từng gặp chưa tới 10.000
 ROUND_WAITS = (15, 45)      # cả chuỗi model đều bận thì chờ rồi thử lại, tối đa 2 vòng nữa
-BUSY_REST = 600             # model vừa báo quá tải hoặc im lặng: để nghỉ 10 phút, các bước sau khỏi gọi lại
+BUSY_REST = (600, 1800, 3600)  # model báo quá tải hoặc im lặng: nghỉ 10 phút, hỏng liền lần nữa thì nghỉ lâu hơn
 DAILY_REST = 3 * 3600
 _resting: dict[tuple[str, str], tuple[float, str]] = {}  # (người dùng, model) -> (nghỉ tới lúc, loại lỗi)
+_failures: dict[tuple[str, str], int] = {}  # số lần hỏng liên tiếp của từng model
 
 
 class AIError(Exception):
@@ -177,14 +181,14 @@ class Gateway:
 
     # ---- sinh nội dung có cấu trúc ----
 
-    def json(self, agent: str, system: str, prompt: str, schema: dict, images: list[tuple[str, bytes]] = (), think="low") -> dict:
+    def json(self, agent: str, system: str, prompt: str, schema: dict, images: list[tuple[str, bytes]] = (), think="low", room=ROOM) -> dict:
         provider = self.ai["provider"]
         if provider != "ollama" and not self.keys.get(provider):
             raise AIError("config", "Chưa có API key. Vào Cài đặt để dán key miễn phí.")
         if not self.ai["model"] and provider != "gemini":
             raise AIError("config", "Chưa chọn model AI. Vào Cài đặt để chọn.")
         if provider == "gemini":
-            return self._gemini_chain(agent, system, prompt, schema, images, think)
+            return self._gemini_chain(agent, system, prompt, schema, images, think, room)
         last = None
         for _ in range(2):
             try:
@@ -205,44 +209,53 @@ class Gateway:
         self._log(agent, provider, model, problem is None, problem or "", tin, tout)
         return (value, None) if problem is None else (None, AIError("output", f"AI trả lời sai cấu trúc ({problem})."))
 
-    def _gemini_chain(self, agent, system, prompt, schema, images, think):
+    def _gemini_chain(self, agent, system, prompt, schema, images, think, room):
         """Model nào bận thì sang ngay model kế tiếp và nhớ lại, để các bước sau không mất công gọi nó nữa."""
         models = [self.ai["model"]] if self.ai["model"] else GEMINI_CHAIN
         last: AIError | None = None
         for wait in (0, *(ROUND_WAITS if self.waits is None else self.waits)):
             if wait:
                 self._sleep(wait, f"Máy chủ AI của Google đang bận, tự thử lại sau {wait} giây")
-            for model in models:
+            # vòng sau thử model ít hỏng nhất trước
+            for n, model in enumerate(sorted(models, key=lambda m: _failures.get((self.user_id, m), 0)) if wait else models):
                 until, why = _resting.get((self.user_id, model), (0, ""))
                 # vòng đầu bỏ qua mọi model đang nghỉ; vòng sau chỉ bỏ qua model đã hết lượt trong ngày
                 if until > time.monotonic() and (why == "daily" or not wait):
                     last = last or AIError("quota" if why == "daily" else "network", BUSY if why != "daily" else DAILY)
                     continue
                 try:
-                    text, tin, tout = self._gemini(agent, model, system, prompt, schema, images, think)
+                    patient = bool(wait) or n == len(models) - 1
+                    text, tin, tout = self._gemini(agent, model, system, prompt, schema, images, think, STREAM_TIMEOUT if patient else FIRST_TIMEOUT, room)
                 except _TryNext as exc:
                     last = exc.error
                     continue
                 _resting.pop((self.user_id, model), None)
+                _failures.pop((self.user_id, model), None)
                 value, problem = self._read(agent, "gemini", model, text, tin, tout, schema)
                 if value is not None:
                     return value
                 last = problem
-            if last.kind not in ("network", "quota") or all(_resting.get((self.user_id, m), (0, ""))[1] == "daily" for m in models):
+            # trả lời lạc nhịp (lặp mãi một đoạn, sai cấu trúc) thì hỏi lại một vòng, thường lần sau là được
+            if last.kind not in ("network", "quota") and not (last.kind == "output" and not wait) or all(_resting.get((self.user_id, m), (0, ""))[1] == "daily" for m in models):
                 break
         raise last
 
     def _rest(self, model, seconds, why="busy"):
         _resting[(self.user_id, model)] = (time.monotonic() + seconds, why)
 
-    def _gemini(self, agent, model, system, prompt, schema, images, think):
+    def _tired(self, model):
+        """Hỏng vì máy chủ bận. Càng hỏng liên tiếp càng nghỉ lâu, để mỗi bước khỏi mất công thử lại."""
+        n = _failures[(self.user_id, model)] = _failures.get((self.user_id, model), 0) + 1
+        self._rest(model, BUSY_REST[min(n, len(BUSY_REST)) - 1])
+
+    def _gemini(self, agent, model, system, prompt, schema, images, think, timeout=STREAM_TIMEOUT, room=ROOM):
         parts = [{"inlineData": {"mimeType": m, "data": base64.b64encode(d).decode()}} for m, d in images]
-        gen = {"responseMimeType": "application/json", "responseJsonSchema": schema, "maxOutputTokens": 60000}
+        gen = {"responseMimeType": "application/json", "responseJsonSchema": schema, "maxOutputTokens": room}
         if model.startswith("gemini-3"):
             # Mặc định model nghĩ ở mức vừa, chậm và tốn token. includeThoughts giúp dữ liệu chảy về đều nên biết kết nối còn sống.
             gen["thinkingConfig"] = {"thinkingLevel": think, "includeThoughts": True}
         body = {"systemInstruction": {"parts": [{"text": system}]}, "contents": [{"role": "user", "parts": parts + [{"text": prompt}]}], "generationConfig": gen}
-        data = self._gemini_stream(agent, model, body)
+        data = self._gemini_stream(agent, model, body, timeout, room / 160)
         text, reason, tin, tout = _gemini_text(data)
         if reason == "MAX_TOKENS":
             self._log(agent, "gemini", model, False, "MAX_TOKENS", tin, tout)
@@ -252,14 +265,15 @@ class Gateway:
             raise _TryNext(AIError("blocked", f"AI không trả nội dung (lý do: {reason})."))
         return text, tin, tout
 
-    def _gemini_stream(self, agent, model, body) -> dict:
+    def _gemini_stream(self, agent, model, body, timeout, longest) -> dict:
         """Gọi một lần, ghép các mẩu trả về. Lỗi tạm thời thì cho model nghỉ và để nơi gọi chọn model khác."""
         self.cancelled()
         self._check_budget()
         url = f"{config.GEMINI_BASE}/v1beta/models/{model}:streamGenerateContent"
         parts, usage, reason, blocked, shown = [], {}, None, None, time.monotonic()
+        began = shown
         try:
-            with httpx.stream("POST", url, params={"alt": "sse"}, headers={"x-goog-api-key": self.keys["gemini"]}, json=body, timeout=STREAM_TIMEOUT) as res:
+            with httpx.stream("POST", url, params={"alt": "sse"}, headers={"x-goog-api-key": self.keys["gemini"]}, json=body, timeout=timeout) as res:
                 if res.status_code != 200:
                     res.read()
                     self._gemini_refused(agent, model, res)
@@ -276,6 +290,9 @@ class Gateway:
                     parts += (cand.get("content") or {}).get("parts", [])
                     if time.monotonic() - shown > 3:
                         shown = time.monotonic()
+                        if shown - began > longest or looping("".join(p.get("text", "") for p in parts[-400:])):
+                            self._log(agent, "gemini", model, False, "viết lặp hoặc quá lâu, đã ngắt", usage.get("promptTokenCount", 0), usage.get("candidatesTokenCount", 0) + usage.get("thoughtsTokenCount", 0))
+                            raise _TryNext(AIError("output", "AI viết lặp mãi một đoạn nên đội đã ngắt. Bấm Tiếp tục để thử lại."))
                         self.cancelled()
                         words = sum(len(p.get("text", "").split()) for p in parts if not p.get("thought"))
                         self.on_wait(f"Đang viết, đã được khoảng {words} chữ" if words else "Đang đọc và suy nghĩ")
@@ -283,7 +300,7 @@ class Gateway:
                     raise httpx.RemoteProtocolError("đứt giữa chừng")
         except (httpx.HTTPError, ValueError) as exc:
             self._log(agent, "gemini", model, False, f"{type(exc).__name__}: {exc}")
-            self._rest(model, BUSY_REST)
+            self._tired(model)
             raise _TryNext(AIError("network", BUSY)) from exc
         return {"candidates": [{"content": {"parts": parts}, "finishReason": reason}], "promptFeedback": {"blockReason": blocked}, "usageMetadata": usage}
 
@@ -299,7 +316,7 @@ class Gateway:
             self._rest(model, wait + 1)
             raise _TryNext(AIError("quota", MINUTE))
         if res.status_code >= 500:
-            self._rest(model, BUSY_REST)
+            self._tired(model)
             raise _TryNext(AIError("network", BUSY))
         if res.status_code == 404 or "not found" in message.lower() or "not supported" in message.lower():
             raise _TryNext(AIError("config", f"Model {model} không dùng được: {message}"))
@@ -337,12 +354,20 @@ class Gateway:
         try:
             data = self._post(agent, "gemini", GEMINI_SEARCH_MODEL, f"{config.GEMINI_BASE}/v1beta/models/{GEMINI_SEARCH_MODEL}:generateContent", {"x-goog-api-key": self.keys["gemini"]}, body, tries=2)
         except _TryNext as exc:
+            if exc.error.kind == "config":  # Google đã ngừng model này với key mới; model đời sau chỉ tra web ở gói trả phí
+                raise AIError("config", "Google không còn cho key miễn phí này tra web.") from exc
             raise exc.error
         text, _, tin, tout = _gemini_text(data)
         self._log(agent, "gemini", GEMINI_SEARCH_MODEL, True, "tìm web", tin, tout)
         meta = ((data.get("candidates") or [{}])[0]).get("groundingMetadata") or {}
         sources = [{"ten": c["web"].get("title") or c["web"]["uri"], "url": c["web"]["uri"]} for c in meta.get("groundingChunks", []) if c.get("web", {}).get("uri")]
         return text, sources
+
+
+def looping(text: str) -> bool:
+    """Model nhỏ có lúc kẹt, viết đi viết lại một đoạn cho tới hết giới hạn."""
+    tail = text[-4000:]
+    return len(tail) == 4000 and tail.count(tail[-60:]) >= 12
 
 
 def _raise_auth(res, message):

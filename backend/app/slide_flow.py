@@ -7,17 +7,19 @@ from __future__ import annotations
 
 import ast
 import copy
+import difflib
 import json
 import logging
 import re
 
-from . import agents, ai, docx_engine, slide_layout, slide_pptx, sources
+from . import agents, ai, docx_engine, quy_tac, slide_layout, slide_pptx, sources
 from .agents import I, S, arr, enum, obj
 from .db import File, Job, Session
 from .sources import norm
 from .workflow import SOURCE_CHOICES, Runner, missing_source, understand
 
 log = logging.getLogger("mimi")
+UNREAD = [("lai", "Soát lại với SGK", r"\b(soat|doi chieu|thu lai|tiep tuc)\b"), ("xuat", "Lấy tệp ngay, mình tự đọc lại", r"\b(xuat|lay tep|lay luon|tu doc|giao luon)\b")]
 SCENE = "canh"  # tệp nội bộ: cảnh của bộ slide để trình chiếu trên web, không hiện trong Thư viện
 MAX_SLIDES = 60
 MAX_CUTS = 14
@@ -124,7 +126,7 @@ Kiểm tra:
 - muc_do "nghiem_trong": sai kiến thức, sai code, sai đáp án, lộ đáp án, thiếu ý chính, sai yêu cầu. Còn lại "nen_sua", tối đa 5. so là số slide, 0 nếu là cả bộ. Không có lỗi thì để mảng rỗng, không bịa lỗi.
 - Sửa mọi lỗi nghiem_trong và mọi lỗi máy phát hiện. Lỗi "nen_sua" thì chỉ góp ý.
 {HOW}"""
-    return gw.json("tho", agents._system("tho"), prompt, REVIEW, images)
+    return gw.json("tho", agents._system("tho"), prompt, REVIEW, images, think="high")
 
 
 def repair(gw, spec, slides, faults) -> dict:
@@ -177,12 +179,25 @@ YÊU CẦU CỦA GIÁO VIÊN
 
 # ---------- sửa danh sách slide ----------
 
+LABELS = ("Câu hỏi", "Khái niệm", "Quy tắc", "Tình huống", "Hoạt động", "Nhiệm vụ", "Hướng dẫn", "Quan sát", "Ghi nhớ", "Luyện tập", "Vận dụng", "Ví dụ", "Sơ đồ", "Thảo luận")
+
+
+def _label(text: str) -> str:
+    word = text.strip()
+    for right in LABELS:
+        if word.lower() != right.lower() and len(word.split()) == len(right.split()) and difflib.SequenceMatcher(None, norm(word), norm(right)).ratio() > 0.85:
+            return (right.upper() if word.isupper() else right) + text[len(text.rstrip()):]
+    return text
+
+
 def clean(s: dict) -> dict:
     """Bỏ trường thừa, chuẩn hóa những thứ AI hay viết lệch."""
     s = {k: v for k, v in s.items() if v not in (None, "khong")}
     for k in ("y", "lua_chon"):
         if k in s:
             s[k] = [re.sub(r"^\s*(?:[-•*]\s+|\d+[.)]\s+)", "", x).strip() for x in s[k] if x.strip()]
+    if s.get("nhan"):  # model nhỏ hay gõ sai dấu ở nhãn: “CÂU HOỎI”
+        s["nhan"] = re.sub(r"^[^\d:.]+", lambda m: _label(m.group(0)), s["nhan"])
     for k in ("code", "ket_qua"):
         if s.get(k):
             s[k] = re.sub(r"^```\w*\n|\n?```\s*$", "", s[k]).replace("\r", "").strip("\n")
@@ -238,6 +253,8 @@ def check(slides: list[dict], layout_faults: list[dict], pictures: dict) -> list
                 add(n, "slide câu hỏi đang để lộ đáp án, chuyển sang dap_an")
             if s["kieu"] == "cau_hoi" and not (s.get("dap_an") or "").strip():
                 add(n, "câu hỏi chưa có dap_an trong ghi chú giáo viên")
+        if s["kieu"] in ("khai_niem", "ghi_nho", "tinh_huong") and not any(s.get(k) for k in ("y", "code", "cau_hoi", "phu", "hinh")):
+            add(n, "slide chỉ có tiêu đề, chưa có nội dung trong y")
         words = len(text.split())
         if words > 75:
             add(n, f"có {words} chữ, quá nhiều cho một slide")
@@ -301,7 +318,7 @@ class SlideRunner(Runner):
                 d["da_dung"] = True
                 self._set()
             if "review" not in d:
-                self.review_slides()
+                self.review_or_ask()
         self._check()
         self.publish()
         self._set(status="WAITING_APPROVAL", error=None)
@@ -485,11 +502,26 @@ class SlideRunner(Runner):
             self._set()
         return after
 
+    def review_or_ask(self):
+        """Google quá tải hay hết lượt đúng lúc soát: slide đã viết xong rồi, để giáo viên chọn chờ soát hay lấy tệp ngay, không tự ý xuất."""
+        told = self.data.setdefault("y_ban", {})
+        if "chua_soat" not in told or understand(told["chua_soat"], UNREAD) != "xuat":
+            told.pop("chua_soat", None)
+            try:
+                return self.review_slides()
+            except ai.AIError as exc:
+                if exc.kind not in ("network", "quota"):
+                    raise
+                self.ask("chua_soat", f"Bộ slide đã viết xong {len(self.data['slide'])} trang nhưng chưa đối chiếu được với SGK vì {'hôm nay đã hết lượt AI' if exc.kind == 'quota' else 'Google đang quá tải'}. Hoàng thượng muốn soát tiếp hay lấy tệp ngay ạ?", UNREAD)
+        faults = self._settle()
+        self.data["review"] = {"nhan_xet_chung": "Bộ slide này CHƯA được đối chiếu với SGK vì Google quá tải hoặc hết lượt. Bạn đọc kĩ nội dung và đáp án trước khi dạy.", "van_de": [], "da_sua": [], "chua_soat": True, "may_kiem": [_say(f) for f in faults]}
+        self._set()
+
     def review_slides(self):
         d = self.data
         with self.step("review", "tho", "Đối chiếu từng slide với SGK") as done:
             _, faults = self._compose()
-            result = review(self.gw, self._told(), d["slide"], d["y_chinh"], d.get("van_ban") or [], self._pages(), [_say(f) for f in faults])
+            result = review(self.gw, self._told(), d["slide"], d["y_chinh"], d.get("van_ban") or [], self._pages(), [_say(f) for f in faults] + quy_tac.range_facts(listing(d["slide"])))
             serious = [v for v in result["van_de"] if v["muc_do"] == "nghiem_trong"]
             place = lambda n: f"Slide {n}" if 1 <= n <= len(d["slide"]) else "Cả bộ"
             d["slide"], said = apply(d["slide"], result)

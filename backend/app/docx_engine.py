@@ -644,7 +644,7 @@ def _room(p, doc) -> int:
     # Mẫu Word hay ghi bề ngang cột không khớp nhau: lấy số nhỏ nhất trong các số có được
     row = cell.getparent()
     cells = row.findall(W_TC)
-    grid = [int(float(g.get(qn("w:w")) or 0)) for g in row.getparent().find(qn("w:tblGrid")) or []]
+    grid = [int(float(g.get(qn("w:w")) or 0)) for g in row.getparent().findall(f"{qn('w:tblGrid')}/{qn('w:gridCol')}")]
     tcws = [c.find(f"{qn('w:tcPr')}/{qn('w:tcW')}") for c in cells]
     own = [int(float(w.get(qn("w:w")))) if w is not None and w.get(qn("w:type")) == "dxa" else 0 for w in tcws]
     sizes = []
