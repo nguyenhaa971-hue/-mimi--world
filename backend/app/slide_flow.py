@@ -13,7 +13,7 @@ import json
 import logging
 import re
 
-from . import agents, ai, chay_code, docx_engine, quy_tac, slide_layout, slide_pptx, sources
+from . import agents, ai, chay_code, docx_engine, quy_tac, slide_layout, slide_pptx, slide_style, sources
 from .agents import I, S, arr, enum, obj
 from .db import File, Job, Session
 from .sources import norm
@@ -263,7 +263,8 @@ YÊU CẦU CỦA GIÁO VIÊN
 
 - Yêu cầu của giáo viên được ưu tiên hơn phong cách mặc định. Chỉ sửa đúng phần được yêu cầu, và sửa mọi slide liên quan để bộ slide vẫn thống nhất.
 - Cần số liệu, tên, nội dung chỉ giáo viên biết thì KHÔNG tự nghĩ ra: khong_lam_duoc là true và tra_loi là một câu hỏi ngắn.
-- Không làm được: đổi bảng màu, phông chữ, hình robot, thêm ảnh ngoài sách, âm thanh, hoạt cảnh. Bị yêu cầu những việc này thì khong_lam_duoc là true và nói rõ; tệp PPTX sửa trực tiếp được trong PowerPoint.
+- Màu và kiểu trình bày của cả bộ do chương trình lo, đã đổi xong trước khi hỏi bạn: phần đó trong yêu cầu thì bỏ qua, không coi là chưa làm được.
+- Không làm được: đổi phông chữ, đổi màu riêng một slide hay một chữ, đổi hình robot, thêm ảnh ngoài sách, âm thanh, hoạt cảnh. Bị yêu cầu những việc này thì khong_lam_duoc là true và nói rõ; tệp PPTX sửa trực tiếp được trong PowerPoint.
 - hinh_moi: khi giáo viên muốn cắt thêm hoặc cắt lại bài tập, code, hướng dẫn từ SGK. Cắt thêm thì ma mới (chưa dùng) và có slide dùng tới; cắt lại thì giữ ma cũ. anh là thứ tự ảnh trang SGK ở trên. {CUT_RULES}
 - tra_loi: một hoặc hai câu nói với giáo viên đã đổi những gì.
 {agents.LEARN}
@@ -445,6 +446,9 @@ class SlideRunner(Runner):
             spec = d["spec"]
             self._set(title=f"Slide {spec['ten_bai']} ({spec['mon']} lớp {re.sub(r'(?i)^lớp ', '', spec['lop'])})"[:300])
             d["spec"]["so_slide"] = max(0, min(MAX_SLIDES, int((d.get("phieu") or {}).get("so_slide") or 0)))
+        if "phong_cach" not in d:
+            d["phong_cach"] = self._first_look()
+            self._set()
         if d.get("revision"):
             self._set(status="REVISING", error=None)
             if not self.revise_slides():
@@ -465,6 +469,41 @@ class SlideRunner(Runner):
         self._check()
         self.publish()
         self._set(status="WAITING_APPROVAL", error=None)
+
+    # ---- màu và kiểu trình bày ----
+
+    def _first_look(self) -> dict:
+        """Theo lời giáo viên, rồi sổ ghi nhớ, không có thì chọn khác các bộ gần đây. Không gọi AI."""
+        if self.data.get("version"):  # bộ làm từ trước khi có nhiều bảng màu
+            return {**slide_style.DEFAULT, "vi": {}}
+        with Session() as db:
+            before = [j.data for j in db.query(Job).filter(Job.user_id == self.user_id, Job.id != self.id).order_by(Job.created_at.desc()).limit(40) if j.options.get("viec") == "slide"]
+        used = [d.get("phong_cach") or slide_style.DEFAULT for d in before if d.get("phong_cach") or d.get("version")]
+        return slide_style.choose(f"{self.data['spec']['yeu_cau_them']} . {self.request}", self.learned, used[:len(slide_style.ROTA)])
+
+    def _late_wish(self):
+        """Giáo viên nhắn đổi màu trong lúc đội đang làm: áp dụng ngay trước khi xuất tệp."""
+        with Session.begin() as db:
+            job = db.get(Job, self.id)
+            wish = job.options.get("loi_mau")
+            if wish:
+                job.options = {k: v for k, v in job.options.items() if k != "loi_mau"}
+        if wish and (want := slide_style.read(wish, True)):
+            self.data["phong_cach"] = slide_style.change(self.data["phong_cach"], want)
+            self._set()
+
+    def _restyle(self, note) -> tuple[list[str], str, bool]:
+        """Phần về màu, kiểu trong lời nhắn sửa. Trả về (điều đã đổi, câu trả lời, còn việc cho AI không)."""
+        d, want = self.data, slide_style.read(note, True)
+        if not want:
+            return [], "", True
+        old = d.setdefault("phong_cach_truoc", d["phong_cach"])  # chạy lại sau khi bị ngắt vẫn biết màu cũ
+        new = d["phong_cach"] = slide_style.change(old, want)
+        self._set()
+        cannot = f"Đội chưa làm được {want['chua_duoc']}, vì chữ và hình SGK được dựng cho nền sáng." if want.get("chua_duoc") else ""
+        if slide_style.same(old, new):
+            return [], cannot or f"Bộ slide đang dùng sẵn {slide_style.name(new)} rồi. Bạn muốn màu hay kiểu nào khác thì nhắn tên màu đó nhé.", bool(want["con_lai"])
+        return [f"Đổi cả bộ sang {slide_style.name(new)}"], " ".join(x for x in (f"Đã đổi cả bộ sang {slide_style.name(new)}.", cannot) if x), bool(want["con_lai"])
 
     # ---- đọc nguồn, viết ----
 
@@ -647,7 +686,7 @@ class SlideRunner(Runner):
 
     def _deck(self) -> dict:
         spec, d = self.data["spec"], self.data
-        return {"ten_bai": spec["ten_bai"], "ten_ngan": spec["ten_bai"][:70], "chu_de": d.get("chu_de") or "", "hinh": d.get("hinh") or {}}
+        return {"ten_bai": spec["ten_bai"], "ten_ngan": spec["ten_bai"][:70], "chu_de": d.get("chu_de") or "", "hinh": d.get("hinh") or {}, "phong_cach": d["phong_cach"]}
 
     def _compose(self):
         """Xếp bố cục và trả về mọi lỗi máy thấy được. Slide đã tách thì lưu luôn để số slide khớp với tệp."""
@@ -728,6 +767,12 @@ class SlideRunner(Runner):
 
     def revise_slides(self) -> bool:
         d, note = self.data, self.data["revision"]
+        styled, said, more = self._restyle(note)
+        if not more:  # chỉ đổi màu, kiểu: nội dung giữ nguyên nên không tốn lượt AI, không phải soát lại
+            if styled:
+                self.lay_out(styled[0])
+            d.pop("phong_cach_truoc", None)
+            return self._revised(note, styled, said)
         with self.step("revise", "meo", "Sửa slide theo lời dặn") as done:
             problem, changes, old = "", [], d["slide"]
             for _ in range(2):
@@ -736,7 +781,7 @@ class SlideRunner(Runner):
                 new, changes = apply(old, answer)
                 used = {s.get("hinh") for s in new}
                 changes += [f"Cắt lại từ SGK: {v['nhan']}" for k, v in cuts.items() if k in (d.get("hinh") or {}) and k in used]
-                if changes or answer.get("khong_lam_duoc"):
+                if changes or styled or answer.get("khong_lam_duoc"):
                     break
                 self._note("Lần sửa đầu chưa đổi được gì, đang làm lại")
                 problem = "LẦN TRƯỚC bạn trả về nội dung y như cũ nên bộ slide chưa đổi gì. Lần này phải sửa thật."
@@ -747,8 +792,11 @@ class SlideRunner(Runner):
             self.lay_out("Dựng lại các slide vừa sửa")
             faults = self._settle()
             d["review"] = {"nhan_xet_chung": "", "van_de": [], "da_sua": [], "chua_soat": True, "may_kiem": [_say(f) for f in faults]}
+        elif styled:
+            self.lay_out(styled[0])
         d["bai_hoc"] = answer.get("ghi_nho") or ""
-        return self._revised(note, changes, answer["tra_loi"])
+        d.pop("phong_cach_truoc", None)
+        return self._revised(note, styled + changes, " ".join(x for x in (said, answer["tra_loi"].strip()) if x))
 
     # ---- xuất tệp ----
 
@@ -762,18 +810,19 @@ class SlideRunner(Runner):
                         raise sources.SourceError("Một hình cắt từ SGK của bộ slide này đã mất. Hãy giao lại việc làm slide.")
                     out[name] = f.content
                 else:
-                    out[name] = (slide_layout.ASSETS / f"{name}.png").read_bytes()
+                    out[name] = slide_style.picture(slide_layout.ASSETS, name)
         return out
 
     def publish(self):
         d, spec = self.data, self.data["spec"]
         with self.step("deliver", "mimi", "Xuất PowerPoint và kiểm tra lại tệp") as done:
+            self._late_wish()
             scenes, faults = self._compose()
-            content = slide_pptx.build(scenes, spec["ten_bai"], self._images(scenes))
+            content = slide_pptx.build(scenes, spec["ten_bai"], self._images(scenes), d["phong_cach"])
             if problems := slide_pptx.verify(content, scenes):  # tệp hỏng thì không giao
                 raise ValueError("Tệp PowerPoint chưa đạt: " + "; ".join(problems[:3]))
             d["review"]["may_kiem"] = [_say(f) for f in faults]
-            d["review"]["kiem_dinh"] = self._report(scenes, faults)
+            d["review"]["kiem_dinh"] = self._report(scenes, faults, slide_pptx.colors(content))
             base = re.sub(r'[\\/:*?"<>|\n\t]+', " ", spec["ten_bai"]).strip()[:90] or "Bài học"
             self._check()
             with Session.begin() as db:
@@ -785,7 +834,7 @@ class SlideRunner(Runner):
             self._versioned(version)
             done["summary"] = f"Bản {version}: {len(scenes)} slide, sửa được trong PowerPoint, chờ bạn duyệt"
 
-    def _report(self, scenes, faults) -> list[dict]:
+    def _report(self, scenes, faults, colors) -> list[dict]:
         """Bốn nhóm kiểm định. Chỉ ghi điều đã thật sự kiểm; nhóm nào còn vướng thì ghi là chưa đạt."""
         d, slides = self.data, self.data["slide"]
         checked = not d["review"].get("chua_soat")
@@ -796,10 +845,14 @@ class SlideRunner(Runner):
         serious = any(v["muc_do"] == "nghiem_trong" for v in d["review"]["van_de"])
         count = lambda *k: sum(s["kieu"] in k for s in slides)
         source = {"sgk": "SGK, tài liệu của bạn", "web": "kết quả tra web", "khong": "hiểu biết chung, không có sách để đối chiếu"}[d["sources"]["muc"]]
+        look = d["phong_cach"]
+        off, why = slide_style.wrong(colors, look), (look.get("vi") or {}).get("mau")
+        color = f"màu {slide_style.name(look, False)} " + {"yeu_cau": "như bạn yêu cầu", "ghi_nho": "theo điều bạn đã dặn", "tu_chon": "do MIMI chọn, muốn khác thì nhắn “đổi màu cam”"}.get(why, "theo mẫu của bạn")
+        color = f"CHƯA đúng màu: {off}" if off else f"{color}; kiểu {slide_style.STYLES[look['kieu']]}; đã đo màu trong tệp" + (f"; chưa làm được {look['chua_duoc']}" if look.get("chua_duoc") else "")
         codes = sum(bool(x.get("code")) for s in slides for x in (s, s.get("trai") or {}, s.get("phai") or {}))
         return [
             {"nhom": "Nội dung", "dat": checked and not serious and not code, "chi_tiet": (f"Thỏ Mây đối chiếu với {source}" if checked else "Bản sửa này Thỏ Mây chưa đối chiếu lại") + (f"; {codes} đoạn code, máy {'thấy còn lỗi' if code else 'không thấy lỗi cú pháp'}" if codes else "")},
             {"nhom": "Sư phạm", "dat": not lead, "chi_tiet": f"{count('tinh_huong', 'cau_hoi')} slide tình huống, câu hỏi; {count('nhiem_vu')} nhiệm vụ; {count('ghi_nho')} ghi nhớ; " + ("; ".join(lead) if lead else "đáp án nằm trong ghi chú")},
-            {"nhom": "Thiết kế", "dat": True, "chi_tiet": f"{len({s['kieu'] for s in scenes})} dạng bố cục, một bảng màu, phông Quicksand, một nhân vật robot"},
+            {"nhom": "Thiết kế", "dat": not off and not look.get("chua_duoc"), "chi_tiet": f"{color}; {len({s['kieu'] for s in scenes})} dạng bố cục, phông Quicksand"},
             {"nhom": "Kĩ thuật", "dat": not rest, "chi_tiet": "; ".join(rest[:3]) if rest else "Máy đo từng ô: không tràn chữ, không đè nhau; đã mở lại tệp, đủ chữ, đủ hình, phông nhúng sẵn"},
         ]

@@ -9,7 +9,7 @@ from conftest import activity, default_answers, make_book, ok, wait
 from pptx import Presentation
 from test_de_thi import send
 
-from app import chat, slide_flow, slide_layout, slide_pptx
+from app import chat, slide_flow, slide_layout, slide_pptx, slide_style
 
 CODE = 'n = int(input("Nhập n: "))\nif n % 2 == 0:\n    print("Số chẵn")\nelse:\n    print("Số lẻ")'
 FLOW = {"nut": [{"id": "a", "kieu": "dieu_kien", "chu": "Mật khẩu đúng?"}, {"id": "b", "kieu": "xu_li", "chu": "Vào hệ thống"}, {"id": "c", "kieu": "xu_li", "chu": "Báo lỗi"}, {"id": "d", "kieu": "ket_thuc", "chu": "Kết thúc"}],
@@ -406,3 +406,129 @@ def test_so_do_lap_mai_va_cau_hoi_thieu_code():
     long = "Em có thể xác định được số lần lặp trong mỗi ví dụ trên không?"
     said = [f["loi"] for f in slide_flow.check([s("tinh_huong", "Vòng quanh sân", cau_hoi=long), s("cau_hoi", long, dap_an="Có"), s("cau_hoi", "Tổng này có giá trị bao nhiêu?", dap_an="45")], [], {})]
     assert any("lặp lại" in x for x in said) and any("slide không có" in x for x in said)
+
+
+# ---------- màu và kiểu trình bày ----------
+
+@pytest.mark.parametrize("text, editing, mau", [
+    ("làm slide bài 20 tin học 10 màu cam", False, "cam"), ("lam slide bai 20 tin 10 mau cam", False, "cam"), ("làm slide bài 5 tin 7, tông cam và trắng", False, "cam"),
+    ("không dùng màu xanh, dùng màu tím", False, "tim"), ("từ nay slide dùng tông hồng", False, "hong"), ("phong cách sổ tay, màu xanh lá phối vàng", False, "la"),
+    ("mình yêu cầu màu cam nhưung sản phẩm vẫn là màu xanh", True, "cam"), ("mình muốn màu cam mà sao vẫn ra xanh", True, "cam"), ("đổi màu xanh sang cam", True, "cam"),
+    ("đổi từ xanh dương sang xanh ngọc", True, "ngoc"), ("sao lại màu xanh, mình bảo cam mà", True, "cam"), ("cam nhé", True, "cam"), ("thay màu xanh bằng màu đỏ đô", True, "do"),
+    ("tô chữ màu đỏ ở từ khóa", True, None), ("slide 3 đổi màu cam", True, None), ("cảm ơn mimi, thêm bài tập", True, None), ("đề nghị tìm thêm ví dụ", True, None),
+    ("làm slide bài 3 công nghệ 6", False, None), ("làm slide Bài 9 Quả cam và màu sắc", False, None), ("khối lệnh màu xanh trong Scratch", False, None), ("làm slide bài Kiểu dữ liệu đơn giản", False, None),
+])
+def test_doc_loi_dan_ve_mau(text, editing, mau):
+    want = slide_style.read(text, editing)
+    assert want.get("mau") == mau
+    if mau is None:
+        assert not want
+
+
+@pytest.mark.parametrize("text", ["mình yêu cầu màu cam nhưung sản phẩm vẫn là màu xanh", "đổi cả bộ slide sang màu hồng pastel nhé", "sao lại màu xanh, mình bảo cam mà", "giữ nguyên nội dung, chỉ đổi màu cam thôi", "màu xanh này chán quá, đổi màu cam"])
+def test_loi_chi_noi_ve_mau_thi_khong_can_ai(text):
+    assert slide_style.read(text, True)["con_lai"] == ""
+
+
+def test_moi_bang_mau_deu_doc_duoc_va_phan_biet_dung_sai():
+    for p in slide_style.PALETTES.values():
+        assert slide_style.contrast(p["chinh"], "FFFFFF") >= 3 and slide_style.contrast(p["chinh"], p["luu_y"]) >= 3  # chữ lớn, đậm
+        assert slide_style.contrast(p["dam"], p["dai"]) >= 7 and slide_style.contrast(p["luu_y"], p["dam"]) >= 7
+        assert min(slide_style.contrast(p[k], "FFFFFF") for k in ("dung", "sai")) >= 4.5
+        assert slide_style.apart(p["dung"], p["sai"]) > 50 and min(slide_style.apart(p["chinh"], p[k]) for k in ("dung", "sai")) > 35
+
+
+@pytest.mark.parametrize("kieu", slide_style.STYLES)
+def test_moi_kieu_trinh_bay_deu_vua_khung(kieu):
+    look = {"mau": "cam", "kieu": kieu}
+    slides = [*deck()[:6], s("cau_hoi", "Tên biến nào hợp lệ?", lua_chon=["`_a`", "`3b`", "`my home`", "`xyz`"], dap_an="A"), s("cau_hoi", "In ra gì?", code=">>> n = 5\n>>> print(n + 3)", dap_an="8", robot="suy_nghi"),
+              s("so_sanh", "Đặt tên biến", canh_bao=True, trai={"tieu_de": "HỢP LỆ", "y": ["`ho_ten`", "`diem1`"]}, phai={"tieu_de": "KHÔNG HỢP LỆ", "y": ["`12abc`", "`my country`"]}), *deck()[8:]]
+    _, scenes, faults = slide_layout.compose(slides, {"ten_bai": "Bài 5", "phong_cach": look})
+    assert faults == []
+    names = {i["anh"] for x in scenes for i in x["khoi"] if i["loai"] == "hinh"}
+    content = slide_pptx.build(scenes, "Bài 5", {n: slide_style.picture(slide_layout.ASSETS, n) for n in names}, look)
+    assert slide_pptx.verify(content, scenes) == [] and slide_style.wrong(slide_pptx.colors(content), look) == ""
+    assert slide_style.wrong(slide_pptx.colors(content), {"mau": "tim", "kieu": kieu})  # giao nhầm màu thì máy phải thấy
+
+
+def design(job):
+    return next(k for k in job["review"]["kiem_dinh"] if k["nhom"] == "Thiết kế")
+
+
+def test_dan_mau_cam_thi_slide_mau_cam(api, fake):
+    fake.answers = slide_answers()
+    job = slide_job(api, "làm slide bài 5 tin học 7 màu cam")
+    used = slide_pptx.colors(_bytes(output(api, job)[0]))
+    assert used["D9500B"] > 20 and "004AAD" not in used
+    assert design(job)["dat"] and "màu cam" in design(job)["chi_tiet"] and "bạn yêu cầu" in design(job)["chi_tiet"]
+    scene = ok(api.get(f"/api/jobs/{job['id']}/slides/1"))[0]
+    robot = next(i["anh"] for i in scene["khoi"] if i.get("anh", "").startswith("robot_"))
+    assert robot.endswith(".cam") and scene["nen"] and api.get(f"/api/slide-assets/{robot}.png").content[:4] == b"\x89PNG"
+    assert api.get("/api/slide-assets/robot_chao.la-hoac.png").status_code == 404
+
+
+def test_doi_mau_bo_da_xong_khong_ton_luot_ai(api, fake):
+    fake.answers = slide_answers()
+    job = slide_job(api)
+    before, text = len(kinds(fake)), [words(x) for x in output(api, job)[0].slides]
+    said = send(api, "mình yêu cầu màu cam nhưung sản phẩm vẫn là màu xanh")
+    assert said["job"]["id"] == job["id"]
+    job = wait(api, job["id"])
+    assert job["version"] == 2 and len(kinds(fake)) == before
+    new = output(api, job, 2)[0]
+    assert [words(x) for x in new.slides] == text and "004AAD" not in slide_pptx.colors(_bytes(new))
+    assert "màu cam" in job["ban"][-1]["da_doi"][0] and design(job)["dat"]
+    ok(api.post(f"/api/jobs/{job['id']}/revise", json={"text": "đổi sang màu cam"}))
+    job = wait(api, job["id"])
+    assert job["version"] == 2 and "đang dùng sẵn màu cam" in job["phan_hoi"]["ly_do"]
+
+
+def test_vua_doi_mau_vua_sua_noi_dung(api, fake):
+    fake.answers = slide_answers(slide_revise={"sua": [{"so": 10, "slide": s("ghi_nho", "Nhớ kĩ điều này", y=["Dùng mật khẩu mạnh"])}], "them": [], "xoa": [], "tra_loi": "Đã sửa slide ghi nhớ."})
+    job = slide_job(api)
+    ok(api.post(f"/api/jobs/{job['id']}/revise", json={"text": "đổi cả bộ màu tím, phần ghi nhớ viết ngắn lại một ý"}))
+    job = wait(api, job["id"])
+    used = slide_pptx.colors(_bytes(output(api, job, 2)[0]))
+    assert used.get("6D3FC0") and len(job["ban"][-1]["da_doi"]) == 2
+
+
+def test_khong_dan_thi_moi_bo_mot_ve_va_nho_mau_quen_dung():
+    first = slide_style.choose("làm slide bài 5", [], [])
+    second = slide_style.choose("làm slide bài 6", [], [first])
+    assert (first["mau"], first["kieu"]) == ("xanh", "goc") and not slide_style.same(first, second)
+    assert slide_style.choose("làm slide bài 7", ["Từ nay slide dùng màu hồng"], [first])["mau"] == "hong"
+    assert slide_style.choose("làm slide bài 7 màu cam", ["Từ nay slide dùng màu hồng"], [first])["mau"] == "cam"
+
+
+def test_nen_toi_thi_noi_that(api, fake):
+    fake.answers = slide_answers()
+    job = slide_job(api)
+    ok(api.post(f"/api/jobs/{job['id']}/revise", json={"text": "đổi nền tối"}))
+    job = wait(api, job["id"])
+    assert job["version"] == 1 and "chưa làm được nền tối" in job["phan_hoi"]["ly_do"]
+
+
+def test_cau_hoi_khoi_dong_truoc_ten_bai():
+    slides, _, _ = slide_layout.compose([s("cau_hoi", "Có 9 quả táo, thêm 2 quả thì viết thế nào?"), *deck()[:2]], {"ten_bai": "Bài 5"})
+    assert [x["kieu"] for x in slides].count("mo_dau") == 1 and slides[0]["kieu"] == "cau_hoi"
+
+
+def test_nhan_doi_mau_luc_doi_dang_lam(api, fake):
+    """Nhắn “màu cam” khi bộ slide chưa xong: áp dụng ngay cho bộ đó, không bắt nhắn lại."""
+    import threading
+    gate, plain_answers = threading.Event(), slide_answers()
+
+    def answers(kind, prompt, body):
+        if kind == "slide_review":
+            gate.wait(20)
+        return plain_answers(kind, prompt, body)
+    fake.answers = answers
+    ok(api.post("/api/files", data={"kind": "source", "mon": "Tin học", "lop": "7"}, files={"file": ("SGK Tin học 7.pdf", make_book())}))
+    job = send(api, "làm slide bài 5 tin học 7")["job"]["id"]
+    try:
+        said = send(api, "cho màu cam nhé")
+    finally:
+        gate.set()
+    done = wait(api, job)
+    assert said["job"]["id"] == job and "màu" in said["text"]
+    assert done["version"] == 1 and "D9500B" in slide_pptx.colors(_bytes(output(api, done)[0]))

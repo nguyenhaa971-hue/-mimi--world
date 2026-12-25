@@ -1,4 +1,4 @@
-PHONG CÁCH SLIDE CỦA GIÁO VIÊN: “Cute Technology – Educational Visual Learning”. Rút ra từ bài trình chiếu mẫu của chính giáo viên, áp dụng cho mọi bộ slide trừ khi giáo viên yêu cầu khác. Màu, phông, robot, vị trí do chương trình lo; bạn lo nội dung và chọn dạng slide.
+PHONG CÁCH SLIDE CỦA GIÁO VIÊN: “Cute Technology – Educational Visual Learning”. Rút ra từ bài trình chiếu mẫu của chính giáo viên, áp dụng cho mọi bộ slide trừ khi giáo viên yêu cầu khác. Màu, kiểu trình bày, phông, robot, vị trí do chương trình lo, kể cả khi giáo viên dặn màu khác: đừng ghi màu vào slide, đừng coi màu là lỗi. Bạn lo nội dung và chọn dạng slide.
 
 DẠY, không phải trình chiếu. Hãy nghĩ như giáo viên đứng lớp: mỗi slide là một bước giúp học sinh tự hiểu ra vấn đề.
 - Bóc tách: chia mỗi kiến thức thành các bước nhỏ nhất, mỗi slide chỉ thêm MỘT điều mới so với slide trước. Đi từ cái quen (đời thường, con số nhỏ) tới cái mới, từ trường hợp cụ thể tới quy tắc chung.

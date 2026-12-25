@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func
 
-from . import agents, ai, chat, config, docx_engine, exam_docx, hieu_y, quy_tac, security, slide_flow, slide_layout, sources, tri_nho, workflow
+from . import agents, ai, chat, config, docx_engine, exam_docx, hieu_y, quy_tac, security, slide_flow, slide_layout, slide_style, sources, tri_nho, workflow
 from .db import Conversation, File, Job, JobStep, Memory, Message, Session, Setting, UsageLog, User, init_db, now
 
 COOKIE = "mimi_session"
@@ -480,10 +480,11 @@ def slide_asset(name: str):
     """Hình robot và phông chữ của slide, không có dữ liệu riêng nên không cần đăng nhập."""
     if style := {"quicksand-regular.ttf": "Regular", "quicksand-bold.ttf": "Bold"}.get(name):
         return Response(slide_layout.font_bytes(style), media_type="font/ttf")
-    known = {f"robot_{r}.png" for r in slide_layout.ROBOTS} | {f"do_{p}.png" for p in slide_layout.PROPS}
-    if name not in known:
+    base, _, color = name.removesuffix(".png").partition(".")
+    known = {f"robot_{r}" for r in slide_layout.ROBOTS} | {f"do_{p}" for p in slide_layout.PROPS}
+    if not name.endswith(".png") or base not in known or color and (color not in slide_style.PALETTES or not base.startswith(slide_style.TINTED)):
         raise HTTPException(404, "Không có hình này.")
-    return FileResponse(slide_layout.ASSETS / name)
+    return Response(slide_style.picture(slide_layout.ASSETS, name.removesuffix(".png")), media_type="image/png")
 
 
 def _move(uid, job_id, allowed, status, change=lambda job: None):
