@@ -83,6 +83,9 @@ def make_runner(job_id: str) -> "Runner":
     if viec == "slide":
         from .slide_flow import SlideRunner
         return SlideRunner(job_id)
+    if viec == "anh_word":
+        from .anh_flow import PhotoRunner
+        return PhotoRunner(job_id)
     if viec != "giao_an":
         from .exam_flow import ExamRunner
         return ExamRunner(job_id)
@@ -403,7 +406,7 @@ class Runner:
                 for f in q.order_by(File.created_at.desc()).limit(60):
                     if f.mime != "application/pdf" and not f.pages:
                         continue
-                    if not _fits(f, spec):
+                    if (f.meta or {}).get("kin") or not _fits(f, spec):  # tệp giáo viên muốn giữ kín thì không bao giờ gửi cho AI
                         continue
                     if (f.meta or {}).get("scan"):
                         # Chỉ tự mở sách scan đã ghi đúng lớp, để không tốn lượt AI đọc nhầm sách
@@ -420,6 +423,8 @@ class Runner:
         return texts, images[: sources.MAX_IMAGE_PAGES], used, notes, places[: sources.MAX_IMAGE_PAGES]
 
     def _take(self, f, page_spec, spec, texts, images, used, places):
+        if (f.meta or {}).get("kin"):
+            raise sources.SourceError(f"“{f.name}” đang được giữ kín, không gửi cho AI, nên đội không soạn bài từ tệp này. Muốn dùng thì vào Thư viện bấm “Cho AI đọc” ở tệp đó rồi giao lại việc.")
         if f.mime.startswith("image/"):
             images.append((f.mime, f.content))
             places.append((f.id, f.mime, 0))

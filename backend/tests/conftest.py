@@ -97,6 +97,14 @@ def default_answers(kind, prompt, body):
     return out
 
 
+@pytest.fixture(autouse=True)
+def bo_chu(monkeypatch):
+    """Bộ đọc tại máy dùng bộ chữ nhỏ có sẵn trong thư mục thử, không tải gì từ mạng."""
+    from app import may_doc
+    folder = may_doc._ascii(Path(__file__).parent / "bo_chu")
+    monkeypatch.setattr(may_doc, "models", lambda: {"ki": folder, "nhanh": folder})
+
+
 @pytest.fixture(scope="session")
 def fake():
     return FAKE

@@ -116,7 +116,14 @@ label.check { display: flex; align-items: center; gap: 10px; }
 .chat textarea { resize: none; field-sizing: content; min-height: 62px; max-height: 180px; }
 .chat-tools { display: flex; justify-content: space-between; align-items: center; }
 .clips { list-style: none; padding: 0; display: grid; gap: 4px; font-size: .86rem; }
-.clips li { display: flex; justify-content: space-between; gap: 10px; overflow-wrap: anywhere; }
+.clips li { display: flex; justify-content: space-between; align-items: center; gap: 10px; overflow-wrap: anywhere; }
+.clips li img { width: 34px; height: 34px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); }
+.clips li button { margin-left: auto; }
+.chat-drop { outline: 3px dashed var(--violet); outline-offset: -8px; }
+.originals { margin: 14px 0; }
+.originals > div { display: flex; gap: 10px; overflow-x: auto; padding: 8px 0; }
+.originals a { flex: none; display: grid; gap: 4px; font-size: .84rem; text-align: center; max-width: 220px; overflow-wrap: anywhere; }
+.originals img { height: 150px; max-width: 220px; object-fit: contain; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
 .sheet-form { margin-top: 14px; }
 .sheet-form > .composer { margin-top: 12px; max-width: 860px; }
 .row select { width: auto; padding: 5px 8px; font-size: .9rem; }

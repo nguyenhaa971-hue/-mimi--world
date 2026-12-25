@@ -149,7 +149,8 @@ function SourceRow({ f, reload }: { f: FileItem; reload: () => void }) {
         <label>Môn<input value={meta.mon} onChange={(e) => setMeta({ ...meta, mon: e.target.value })} /></label><label>Lớp<input className="short" value={meta.lop} onChange={(e) => setMeta({ ...meta, lop: e.target.value })} /></label>
         {dirty && <button className="btn-text" disabled={act.busy} onClick={() => act.run(async () => { await api(`/files/${f.id}`, { method: "PATCH", body: meta }); reload(); })}>Lưu</button>}
         <ConfirmButton label="Xóa" ask="Xóa tài liệu này?" onYes={() => act.run(async () => { await api(`/files/${f.id}`, { method: "DELETE" }); reload(); })} /></div>
-      {f.meta.scan && !f.meta.lop && <p className="muted">Ghi lớp cho sách này để Thỏ Mây tự tìm bài.</p>}
+      {f.meta.kin && <p className="muted">Giữ kín trên máy, không gửi cho AI. <button className="btn-text" disabled={act.busy} onClick={() => act.run(async () => { await api(`/files/${f.id}`, { method: "PATCH", body: { kin: false } }); reload(); })}>Cho AI đọc</button></p>}
+      {f.meta.scan && !f.meta.kin && !f.meta.lop && <p className="muted">Ghi lớp cho sách này để Thỏ Mây tự tìm bài.</p>}
       <Fault>{act.error}</Fault>
     </li>
   );
