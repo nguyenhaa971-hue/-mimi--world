@@ -90,6 +90,11 @@ const WORDS: Record<Viec, Words> = {
     order: { tho: "Thỏ Mây, đọc đề gốc giúp hoàng thượng!", gau: "Gấu Nâu, chuẩn bị giấy kéo trộn đề!" },
     done: { research: "Đề gốc đây, mình đọc đủ câu và đáp án rồi!", worksheet: "Trộn xong hết mã đề, có cả bảng đáp án!" },
   },
+  anh_word: {
+    ten: "bản Word", note: { research: "Đang mở ảnh ra xem", write: "Đang chép lại từng chữ", revise: "Đang sửa bản Word", review: "Đang dò từng chữ với ảnh", deliver: "Đang dựng tệp Word" },
+    order: { tho: "Thỏ Mây, mở ảnh ra xem có rõ không!", cao: "Cáo Cam, chép đúng từng chữ, không được thêm bớt!" },
+    done: { research: "Ảnh đây, mình xếp theo thứ tự rồi!", write: "Chép xong rồi, nhờ bạn dò lại với ảnh!", revise: "Sửa xong rồi đây!" },
+  },
   slide: {
     ten: "bộ slide", note: { research: "Đang đọc trang SGK", script: "Đang viết từng slide", worksheet: "Đang cắt dán hình, xếp slide", revise: "Đang sửa slide", fix: "Đang chỉnh cho vừa khung", review: "Đang đối chiếu với SGK", deliver: "Đang xuất PowerPoint" },
     order: { tho: "Thỏ Mây, mở đúng trang SGK của bài này!", meo: "Mèo Lavender, chia nội dung thành từng slide!", gau: "Gấu Nâu, lo hình, robot và bố cục cho đẹp!" },

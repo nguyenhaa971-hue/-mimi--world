@@ -83,6 +83,9 @@ def make_runner(job_id: str) -> "Runner":
     if viec == "slide":
         from .slide_flow import SlideRunner
         return SlideRunner(job_id)
+    if viec == "anh_word":
+        from .anh_flow import PhotoRunner
+        return PhotoRunner(job_id)
     if viec != "giao_an":
         from .exam_flow import ExamRunner
         return ExamRunner(job_id)

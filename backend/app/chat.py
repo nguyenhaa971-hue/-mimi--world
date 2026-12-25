@@ -7,13 +7,13 @@ from __future__ import annotations
 import re
 from datetime import timedelta
 
-from . import agents, ai, docx_engine, exam_bank, exam_flow, workflow
+from . import agents, ai, anh_flow, docx_engine, exam_bank, exam_flow, workflow
 from .agents import I, S, arr, enum, obj
 from .db import File, Job, Message, Session, Setting, now
 from .sources import norm
 
 MEMORY = 14
-ACTIONS = ("khong", "giao_an", "de_thi", "ma_tran", "de_cuong", "tron_de", "bia", "slide", "tra_loi", "sua", "duyet", "tiep_tuc")
+ACTIONS = ("khong", "giao_an", "de_thi", "ma_tran", "de_cuong", "tron_de", "bia", "slide", "anh_word", "tra_loi", "sua", "duyet", "tiep_tuc")
 SPEC = obj(
     [], loai=enum("bai_hoc", "hoat_dong"), ten_bai=S, mon=S, lop=S, bo_sach=S, so_tiet=I, phut_moi_tiet=I, phieu_hoc_tap={"type": "boolean"}, kem_slide={"type": "boolean"}, so_slide=I,
     dot=enum("giua", "cuoi", "khac"), hoc_ki=I, ten_ki=S, pham_vi=arr(S), phut=I, so_de_goc=I, so_ma=I, ma_dau=I, dao_phuong_an={"type": "boolean"}, tron_chung={"type": "boolean"}, yeu_cau_them=S,
@@ -67,6 +67,38 @@ def quick_slide(text: str, profile: dict) -> dict | None:
     rest = re.sub(r"^\s*((mimi|oi|a|hay|giup|minh|em|cho|muon|can|nho|lam|tao|soan|thiet ke|dung|viet|ra|voi) +)+", "", " ".join(rest.split()) + " ")
     spec = workflow.quick_spec(f"soan {rest}", profile)
     return spec and {**spec, "yeu_cau_them": text.strip(), "so_slide": int(count[1]) if count else 0, "kem_giao_an": both}
+
+
+PHOTO_OFFER = "Chuyển thành Word, giữ đúng nội dung"
+CONVERT = re.compile(r"\b(danh may|danh lai|go (lai|ra|thanh|cho)|chep (lai|ra|thanh)|nhan (dien|dang)|scan|ocr|so hoa|lay chu|trich chu|(chuyen|doi|xuat|lam|viet|cho).{0,40}\b(sang|thanh|ra|qua|ve|to) (file |ban |dang |tep )*(word|docx?)|pdf (sang |ra |ve |thanh |qua |to |2 )?(file )?(word|docx?))\b|^(ra |sang |chuyen )?(file )?(word|docx?)( nhe| di| giup minh)?$")
+MAKING = re.compile(r"\b(soan|slides?|power ?point|(ra|tao) (them )?(bo )?(de|cau hoi)|lam (bo )?de|giai|tom tat|dich|tron|phan tich|nhan xet|cham bai|dap an cho|dua (tren|vao)|theo (noi dung|bai))\b")
+
+
+def is_photo(f) -> bool:
+    """Ảnh hoặc PDF: thứ chuyển được sang Word."""
+    return f.kind == "source" and (f.mime.startswith("image/") or f.mime == "application/pdf")
+
+
+def wants_word(text: str) -> bool:
+    return bool(CONVERT.search(norm(text))) and not MAKING.search(norm(text))
+
+
+def _photos(user_id, text, attached, history) -> dict | None:
+    """Gửi ảnh nhờ chuyển thành Word: đủ rõ thì làm luôn, không tốn lượt AI để hiểu."""
+    ids = attached or (next((ids for m in reversed(history) if m.role == "user" and (ids := [t["id"] for t in m.data.get("tep", [])])), []) if wants_word(text) and "?" not in text else [])
+    if not ids:
+        return None
+    with Session() as db:
+        found = {f.id: f for f in db.query(File).filter(File.user_id == user_id, File.id.in_(ids))}
+        shots = [i for i in ids if i in found and is_photo(found[i])]
+        rest = [f for i, f in found.items() if i not in shots]
+    if not shots or any(f.mime != workflow.DOCX for f in rest) or len(rest) > 1:
+        return None
+    if attached and not text:
+        if not all(found[i].mime.startswith("image/") for i in shots):
+            return None
+        return {"text": f"Nô tài nhận được {len(shots)} ảnh rồi ạ. Hoàng thượng muốn nô tài làm gì với ảnh này?", "job": None, "goi_y": [PHOTO_OFFER]}
+    return start_photos(user_id, text, ids) if wants_word(text) else None
 
 
 def quick_exam(text: str, profile: dict) -> dict | None:
@@ -129,6 +161,8 @@ def reply(user_id: str, text: str, attached: list[str]) -> dict:
     asked = next((m for m in reversed(history) if m.role == "mimi"), None)
     if not attached and (done := _answered(user_id, text, asked, jobs, profile)):
         return done
+    if done := _photos(user_id, text, attached, history):
+        return done
     if not any((attached, _waiting(jobs))):
         if spec := quick_slide(text, profile):
             return start_slides(user_id, text, spec, profile, [])
@@ -154,6 +188,10 @@ def _answered(user_id, text, asked, jobs, profile) -> dict | None:
         from . import main
         main.reply(waiting[0].id, main.TextIn(text=text), user_id)
         return {"text": "Tuân lệnh hoàng thượng! Nô tài báo đội làm tiếp ngay.", "job": waiting[0].id}
+    if len(waiting) == 1 and (waiting[0].data.get("dang_hoi") or {}).get("khoa") == "cho_mo" and _fills(text, waiting[0], profile):
+        from . import main
+        main.reply(waiting[0].id, main.TextIn(text=text), user_id)
+        return {"text": "Tuân lệnh hoàng thượng! Nô tài điền đúng như lời hoàng thượng rồi xuất tệp ngay.", "job": waiting[0].id}
     if asked and asked.data.get("cho") and (raw := _numbers(text, asked.data["cho"])):
         return start_exam(user_id, raw.get("yeu_cau_them") or text, raw, profile)
     if not asked or not asked.data.get("hoi_sua"):
@@ -164,6 +202,15 @@ def _answered(user_id, text, asked, jobs, profile) -> dict | None:
     if not job or "?" in text or FRESH.search(norm(text)) or workflow.quick_spec(text, profile) or quick_slide(text, profile) or quick_exam(text, profile) or _names_other(text, job):
         return None
     return _revise(user_id, job, text, "", asked)
+
+
+def _fills(text, job, profile) -> bool:
+    """Tin này là chữ đúng cho những chỗ mờ đội đang hỏi, không phải chuyện khác."""
+    spots = job.data.get("cho_mo") or []
+    if not anh_flow.parse_answers(text, spots):
+        return False
+    numbered = re.match(r"\s*\d{1,2}\s*[.):=-]", text)
+    return bool(numbered) or "?" not in text and len(text.split()) <= 15 and not is_edit(text) and not (workflow.quick_spec(text, profile) or quick_slide(text, profile) or quick_exam(text, profile))
 
 
 def _names_other(text, job) -> bool:
@@ -245,6 +292,12 @@ def act(user_id, text, attached, profile, answer, codes, names, history) -> dict
         if what == "slide" or raw.get("kem_slide"):
             return start_slides(user_id, text, {**spec, "so_slide": raw.get("so_slide") or 0, "kem_giao_an": what == "giao_an"}, profile, picked, said, raw.get("phieu_hoc_tap") is not False)
         return start_lesson(user_id, text, spec, profile, raw.get("phieu_hoc_tap") is not False, picked, said)
+    if what == "anh_word":
+        with Session() as db:
+            own = {f.id: f for f in db.query(File).filter(File.user_id == user_id, File.id.in_(picked))}
+        if not any(is_photo(f) for f in own.values()):
+            return {"text": _ask(said, "Hoàng thượng kẹp ảnh hoặc tệp PDF cần chuyển vào khung chat (ảnh thì dán bằng Ctrl+V cũng được) giúp nô tài ạ.", history), "job": None}
+        return start_photos(user_id, text, picked, said)
     if what in exam_flow.VIEC:
         raw |= {"viec": what, "tep": picked}
         spec = exam_flow.fill_spec(raw, profile)
@@ -262,6 +315,8 @@ def act(user_id, text, attached, profile, answer, codes, names, history) -> dict
     if what in ("tra_loi", "duyet", "tiep_tuc"):
         job = names.get((answer.get("viec") or "").strip()) or _likely(what, names)
         note = (answer.get("noi_dung") or "").strip() or text
+        if what == "tra_loi" and job and job.options.get("viec") == "anh_word":
+            note = text  # chữ giáo viên gõ được điền thẳng vào tài liệu nên không dùng lời AI chép lại
         if job is None:
             return {"text": said or "Nô tài chưa thấy việc nào phù hợp, hoàng thượng nói rõ tên việc giúp nô tài ạ.", "job": None}
         from fastapi import HTTPException
@@ -276,7 +331,7 @@ def act(user_id, text, attached, profile, answer, codes, names, history) -> dict
         except HTTPException:
             return {"text": f"Việc “{job.title}” hiện {STATUS[job.status]} nên nô tài chưa làm được điều này. Hoàng thượng mở việc đó ra xem giúp ạ.", "job": job.id}
         return {"text": said or "Tuân lệnh hoàng thượng!", "job": job.id}
-    return {"text": said or "Nô tài nghe đây ạ. Hoàng thượng muốn soạn giáo án, làm slide, đề cương, ma trận, đề kiểm tra hay trộn đề?", "job": None, "goi_y": quick if "?" in said else []}
+    return {"text": said or "Nô tài nghe đây ạ. Hoàng thượng muốn soạn giáo án, làm slide, đề cương, ma trận, đề kiểm tra, trộn đề hay chuyển ảnh, PDF thành Word?", "job": None, "goi_y": quick if "?" in said else []}
 
 
 def _likely(what, names):
@@ -313,6 +368,8 @@ def _meant(text, what, said, raw, answer, names, history):
             return None
         hit = named or latest
         return hit if hit in ready else None
+    if what == "anh_word":
+        return None
     # giao việc mới trùng với việc đã xong thì là sửa việc đó
     for j in [x for x in (named, latest) if x in ready]:
         spec, viec = j.data.get("spec") or {}, j.options.get("viec") or "giao_an"
@@ -355,7 +412,7 @@ def _ask(said, question, history) -> str:
 # ---------- thưởng cá, quất roi ----------
 
 DUTY = {"mimi": "MIMI (điều phối)", "tho": "Thỏ Mây (kiến thức, soát bài)", "meo": "Mèo Lavender (kịch bản, câu hỏi)", "cao": "Cáo Cam (lời văn, thể thức)", "gau": "Gấu Nâu (phiếu học tập, trộn đề, hình và bố cục slide)"}
-HINTS = {"giao_an": ["Sai kiến thức ở mục ", "Hoạt động cần đổi là ", "Viết ngắn lại phần ", "Thêm vào giáo án "], "de_thi": ["Sai đáp án ở câu ", "Đổi câu khác cho câu ", "Quá khó ở câu ", "Lấy từ đề cương các câu "], "ma_tran": ["Đổi số câu của bài ", "Thêm bài "], "de_cuong": ["Sai đáp án ở câu ", "Thêm câu hỏi cho bài "], "tron_de": ["Đổi số mã đề thành ", "Mã đề bắt đầu từ "], "bia": ["Sửa trên bìa dòng "], "slide": ["Sửa slide số ", "Cắt thêm từ SGK bài ", "Thêm slide về ", "Viết ngắn lại slide "]}
+HINTS = {"giao_an": ["Sai kiến thức ở mục ", "Hoạt động cần đổi là ", "Viết ngắn lại phần ", "Thêm vào giáo án "], "de_thi": ["Sai đáp án ở câu ", "Đổi câu khác cho câu ", "Quá khó ở câu ", "Lấy từ đề cương các câu "], "ma_tran": ["Đổi số câu của bài ", "Thêm bài "], "de_cuong": ["Sai đáp án ở câu ", "Thêm câu hỏi cho bài "], "tron_de": ["Đổi số mã đề thành ", "Mã đề bắt đầu từ "], "bia": ["Sửa trên bìa dòng "], "slide": ["Sửa slide số ", "Cắt thêm từ SGK bài ", "Thêm slide về ", "Viết ngắn lại slide "], "anh_word": ["Chép sai chữ ", "Còn thiếu phần ", "Đổi cỡ chữ thành ", "Căn giữa dòng "]}
 
 
 def question_for(job, lead) -> dict:
@@ -421,6 +478,31 @@ def start_slides(user_id, text, spec, profile, picked, said="", sheet=True) -> d
     job = _create(user_id, f"Slide {spec['ten_bai']} ({place})", text or spec["ten_bai"], {"viec": "slide", "sources": books, "worksheet": True}, {"phieu": spec})
     what = f"soạn giáo án {spec['ten_bai']}, {place}, rồi làm slide PowerPoint theo đúng kịch bản đó" if both else f"làm slide PowerPoint {spec['ten_bai']}, {place}, theo phong cách của hoàng thượng"
     return {"text": said or f"{ACCEPTED}Nô tài cho đội {what}.", "job": first["job"] if both else job}
+
+
+def start_photos(user_id, text, ids, said="") -> dict:
+    with Session() as db:
+        found = {f.id: f for f in db.query(File).filter(File.user_id == user_id, File.id.in_(ids))}
+        shots = [found[i] for i in ids if i in found and is_photo(found[i])]
+        sample = next((f.id for f in found.values() if f.mime == workflow.DOCX), "")
+        totals = [len(f.pages or [""]) for f in shots]
+        pages, picks = "", [range(n) for n in totals]
+        if len(shots) == 1 and totals[0] > 1 and (m := re.search(r"\btrang (\d+)(?: ?(?:den|toi) ?| )?(\d+)?", norm(text))):
+            a, b = int(m[1]), int(m[2] or m[1])
+            if 1 <= a <= b <= totals[0]:
+                pages, picks = f"{a}-{b}", [range(a - 1, b)]
+        hard = sum(len(anh_flow.split_pages(f, p)) for f, p in zip(shots, picks))
+    total = sum(map(len, picks))
+    if hard > anh_flow.MAX_PAGES or total > anh_flow.MAX_ALL:
+        most = anh_flow.MAX_PAGES if hard > anh_flow.MAX_PAGES else anh_flow.MAX_ALL
+        what = "trang ảnh hoặc bản scan" if hard > anh_flow.MAX_PAGES else "trang"
+        return {"text": f"Bẩm hoàng thượng, mỗi lần nô tài chuyển được tối đa {most} {what} mà lần này có {hard if hard > anh_flow.MAX_PAGES else total}. Hoàng thượng gửi từng phần, hoặc với PDF thì nhắn “chuyển trang 1 đến {most} sang Word” giúp nô tài ạ.", "job": None}
+    if hard and not ai.is_ready(user_id):
+        return {"text": "Khởi bẩm hoàng thượng, đội chưa được kết nối AI nên chưa đọc được ảnh và bản scan. Mời hoàng thượng vào Cài đặt dán API key miễn phí rồi nhắn lại.", "job": None}
+    name = "trang ảnh" if all(f.mime.startswith("image/") for f in shots) else "trang PDF"
+    job = _create(user_id, f"Chuyển {total} {name} thành Word", text or PHOTO_OFFER, {"viec": "anh_word", "sources": [{"id": f.id, "pages": pages} for f in shots], "mau": sample, "worksheet": False}, {})
+    how = "PDF này có sẵn chữ nên nô tài lấy thẳng từ tệp, không tốn lượt AI." if not hard else "Chỗ nào nhìn không rõ, nô tài sẽ hỏi chứ không đoán."
+    return {"text": said or f"{ACCEPTED}Nô tài cho đội chuyển {total} {name} thành tệp Word, giữ đúng từng chữ. {how}", "job": job}
 
 
 def start_exam(user_id, text, raw, profile, said="") -> dict:

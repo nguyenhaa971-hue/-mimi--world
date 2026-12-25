@@ -79,11 +79,23 @@ Nhắn `làm slide bài 19 tin học 10`, thêm số slide nếu muốn (`làm 2
 
 Phong cách nằm trong `backend/app/skills/slide.md` (cách dẫn dắt) và `backend/app/slide_layout.py` (màu, phông, bố cục).
 
+## Chuyển ảnh chụp và PDF thành Word
+
+Kẹp, dán (Ctrl+V) hoặc kéo thả ảnh, PDF vào khung chat rồi nhắn `chuyển sang word`. Muốn lấy vài trang của PDF thì nhắn `chuyển trang 3 đến 7 sang word`.
+
+- **PDF có sẵn chữ** (xuất từ Word): máy lấy chữ thẳng từ tệp, không tốn lượt AI, rồi đếm lại đủ từng kí tự. Bảng, bảng lồng, hình, cột, phông, cỡ chữ, lề được giữ theo bản PDF.
+- **Ảnh chụp và PDF scan**: Cáo Cam chép nguyên văn, Thỏ Mây dò lại từng chữ với ảnh. Bản gốc sai chính tả thì vẫn giữ như ảnh và báo riêng cho bạn.
+- **Không đoán.** Chỗ mờ, lóa, khuất được liệt kê theo số để bạn trả lời, ví dụ `1. Hà Nội; 2. đúng`. Chỗ bạn để trống được tô vàng trong tệp.
+- **Thể thức.** Văn bản hành chính dàn theo Nghị định 30/2020/NĐ-CP. Giáo án và đề kiểm tra theo khổ giấy, phông, cỡ chữ, lề của mẫu bạn đã tải lên Thư viện; kẹp thêm một tệp Word thì theo tệp đó. Thiếu số hiệu, nơi nhận hay người ký thì đội chỉ báo, không tự thêm.
+- Con dấu và chữ kí tay không được chép. Khung viền trang trí của bìa PDF không được giữ.
+- Mỗi lần tối đa 20 trang ảnh hoặc bản scan, 150 trang PDF có chữ. Ảnh HEIC của iPhone cần đổi sang JPG trước nếu trình duyệt không mở được.
+
 ## Chi phí và giới hạn
 
 - Phần mềm không tốn phí. AI dùng bậc miễn phí của Gemini hoặc OpenRouter, hoặc [Ollama](https://ollama.com) chạy ngay trên máy.
 - Một bộ đề tốn khoảng 2 lượt khi có sẵn ma trận, 3 lượt khi đội phải tự lập. Một tin nhắn trò chuyện tốn 1 lượt ngắn; câu giao việc rõ ràng thì không tốn.
 - Một bộ slide thường tốn 2 lượt AI, thêm 1 lượt nếu máy còn thấy lỗi phải sửa. Mỗi lần yêu cầu sửa slide tốn 1 đến 2 lượt.
+- Chuyển ảnh hoặc bản scan sang Word tốn 2 lượt AI cho mỗi 5 trang. PDF có sẵn chữ không tốn lượt nào.
 - Một giáo án thường tốn 3 lượt AI. Lần đầu dùng một mẫu mới hoặc một cuốn SGK bản scan mới tốn thêm để đọc: 2 lượt cho mẫu, 1 lượt cho sách. Mỗi vòng sửa lỗi hoặc mỗi lần bạn yêu cầu sửa tốn thêm 1 lượt đối chiếu lại. Bạn đặt giới hạn lượt mỗi ngày trong Cài đặt. Hết lượt thì việc tạm dừng, bấm **Tiếp tục** để chạy tiếp từ bước dở.
 - AI có thể sai. Hãy đọc lại trước khi duyệt.
 
@@ -92,6 +104,7 @@ Phong cách nằm trong `backend/app/skills/slide.md` (cách dẫn dắt) và `b
 - API key được mã hóa trên máy chủ và không gửi về trình duyệt.
 - Họ tên, trường, tổ do chương trình tự điền, không gửi cho AI. Tên người ở phần ký trong mẫu được che trước khi gửi. Việc che dựa trên quy tắc nên có thể sót: đừng tải lên tài liệu có thông tin học sinh.
 - Google có thể dùng nội dung gửi ở bậc miễn phí để cải thiện sản phẩm. Muốn không gửi gì ra ngoài thì chọn Ollama và tắt tra web.
+- Ảnh và trang scan cần chuyển sang Word được gửi nguyên cho dịch vụ AI, kể cả tên người trong đó. PDF có sẵn chữ được xử lí ngay trên máy, trừ khi bạn yêu cầu sửa.
 - Nội dung đề kiểm tra do AI viết cũng đi qua dịch vụ đó. Đề cần giữ bí mật tuyệt đối thì dùng Ollama.
 - Dữ liệu nằm trong thư mục `data/`, đã được loại khỏi Git. Đừng đưa SGK hay giáo án lên GitHub.
 
@@ -110,7 +123,7 @@ Giữ lại giá trị `MIMI_SECRET` Render tạo ra: mất nó thì phải dán
 ```
 khoi-dong.py        mở web và tự cập nhật; thư mục có .git thì không tự cập nhật
 backend/app/        FastAPI: main (API), workflow (điều phối), agents (câu lệnh cho AI),
-                    ai (Gemini, OpenRouter, Ollama), chat (trò chuyện), exam_flow, exam_docx, exam_mix (ra đề, trộn đề), docx_engine (điền mẫu Word), sources (đọc SGK)
+                    ai (Gemini, OpenRouter, Ollama), chat (trò chuyện), exam_flow, exam_docx, exam_mix (ra đề, trộn đề), docx_engine (điền mẫu Word), anh_flow, anh_docx, pdf_blocks (ảnh và PDF thành Word), sources (đọc SGK)
 backend/app/skills/ kỹ năng soạn giáo án, viết bằng tiếng Việt, sửa trực tiếp được
 backend/static/     giao diện đã dựng sẵn, để người dùng không cần cài Node
 web/                mã nguồn giao diện: React, Three.js

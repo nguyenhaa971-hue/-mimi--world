@@ -322,14 +322,14 @@ def delete_file(file_id: str, uid: str = Depends(user_id)):
 
 
 @app.get("/api/files/{file_id}/content")
-def download(file_id: str, uid: str = Depends(user_id)):
+def download(file_id: str, xem: bool = False, uid: str = Depends(user_id)):
     if file_id.startswith("builtin:"):
         name, mime, content = workflow.builtin_templates().get(file_id[8:], {}).get("ten", "mau") + ".docx", workflow.DOCX, workflow.template_bytes(uid, file_id)
     else:
         with Session() as db:
             f = _own_file(db, uid, file_id)
             name, mime, content = f.name, f.mime, f.content
-    return Response(content, media_type=mime, headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"})
+    return Response(content, media_type=mime, headers={"Content-Disposition": f"{'inline' if xem and mime in ('image/png', 'image/jpeg', 'application/pdf') else 'attachment'}; filename*=UTF-8''{quote(name)}"})
 
 
 @app.post("/api/files/{file_id}/analyze")
@@ -385,7 +385,7 @@ def _job(job: Job, full=False, steps=()):
         d = job.data
         out |= {
             "viec": job.options.get("viec") or "giao_an", "request": job.request, "options": job.options, "answers": d.get("answers", []), "spec": d.get("spec"), "sources": d.get("sources"),
-            "confirm": (d.get("brief") or {}).get("can_giao_vien_xac_nhan", []), "review": d.get("review"), "doi_chieu": d.get("doi_chieu"),
+            "confirm": (d.get("brief") or {}).get("can_giao_vien_xac_nhan", []), "review": d.get("review"), "doi_chieu": d.get("doi_chieu"), "anh": d.get("anh", []),
             "template": {k: d["template"][k] for k in ("file_id", "ten", "tam")} if d.get("template") else None, "revisions": d.get("revisions", []),
             "steps": [{"id": s.id, "key": s.key, "agent": s.agent, "status": s.status, "summary": s.summary, "started_at": _iso(s.started_at), "finished_at": _iso(s.finished_at)} for s in steps],
         }
