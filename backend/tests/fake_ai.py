@@ -50,7 +50,7 @@ class FakeAI:
                 if isinstance(answer, tuple):  # tìm web: (chữ, nguồn)
                     cand = {"content": {"parts": [{"text": answer[0]}]}, "finishReason": "STOP", "groundingMetadata": {"groundingChunks": [{"web": {"uri": u, "title": t}} for t, u in answer[1]]}}
                 else:
-                    cand = {"content": {"parts": [{"text": json.dumps(answer, ensure_ascii=False)}]}, "finishReason": "STOP"}
+                    cand = {"content": {"parts": [{"text": answer if isinstance(answer, str) else json.dumps(answer, ensure_ascii=False)}]}, "finishReason": "STOP"}
                 usage = {"promptTokenCount": 10, "candidatesTokenCount": 20}
                 if ":streamGenerateContent" not in self.path:
                     return self._send(200, {"candidates": [cand], "usageMetadata": usage})

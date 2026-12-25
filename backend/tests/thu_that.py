@@ -128,8 +128,9 @@ def run(api, kind, result, Session, UsageLog, Job):
     with Session() as db:
         for u in db.query(UsageLog).order_by(UsageLog.id).offset(first):
             print(f"  AI {u.created_at:%H:%M:%S} {u.agent} {u.model} {'ok' if u.ok else 'HỎNG'} {u.tokens_in}/{u.tokens_out} {u.note[:140]}")
-        if deck := db.get(Job, jid).data.get("slide") or db.get(Job, jid).data.get("viet") or db.get(Job, jid).data.get("dan_y"):  # hỏng giữa chừng vẫn còn nội dung để xem
-            (result / f"{kind} - nội dung.json").write_text(json.dumps(deck, ensure_ascii=False, indent=1), encoding="utf-8")
+        left = db.get(Job, jid).data
+        if kept := {k: left[k] for k in ("dan_y", "viet", "slide", "y_chinh") if left.get(k)}:  # hỏng giữa chừng vẫn còn nội dung để xem
+            (result / f"{kind} - nội dung.json").write_text(json.dumps(kept, ensure_ascii=False, indent=1), encoding="utf-8")
     print("BÁO CÁO", json.dumps(job["review"], ensure_ascii=False, indent=1)[:5000])
     print("XÁC NHẬN", job["confirm"])
     rows = (job["doi_chieu"] or {}).get("dong", [])

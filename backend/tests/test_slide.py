@@ -45,7 +45,7 @@ def slide_answers(slides=None, cuts=None, **over):
             return over[kind](prompt) if callable(over[kind]) else over[kind]
         if kind == "slide_plan":
             cut = lambda ma, box, loai: {"ma": ma, "loai": loai, "anh": 1, "box_2d": box, "nhan": f"Khung {ma}"}
-            return {"ten_bai_chinh_xac": "Bài 5. An toàn thông tin", "khop_nguon": "co", "chu_de": "CHỦ ĐỀ 3: An toàn", "so_tiet_ppct": 1, "y_chinh": ["An toàn thông tin là gì"], "can_giao_vien_xac_nhan": [], "dan_y": [{"kieu": x["kieu"], "tieu_de": x["tieu_de"], "noi_dung": "Theo sách", "hinh": x.get("hinh", "")} for x in slides or deck()],
+            return {"ten_bai_chinh_xac": "Bài 5. An toàn thông tin", "khop_nguon": "co", "chu_de": "CHỦ ĐỀ 3: An toàn", "so_tiet_ppct": 1, "y_chinh": ["An toàn thông tin là gì"], "can_giao_vien_xac_nhan": [], "dan_y": [{"kieu": x["kieu"], "tieu_de": x["tieu_de"], "noi_dung": "Theo sách", "nguon": "sgk", "hinh": x.get("hinh", "")} for x in slides or deck()],
                     "hinh_sgk": cuts if cuts is not None else [cut("h1", [105, 90, 210, 900], "bai_tap"), cut("h2", [400, 90, 510, 900], "huong_dan")]}
         if kind == "slide_write":
             return {"viet": [{"so": n, "slide": copy.deepcopy((slides or deck())[n - 1])} for n in asked(prompt)]}
@@ -353,6 +353,7 @@ def test_ket_qua_code_theo_may():
 
 def test_dan_y_so_sai_thi_boc_tach_lai(api, fake, monkeypatch):
     monkeypatch.setattr(slide_flow, "LEAST", 12)
+    monkeypatch.setattr(slide_flow, "thin", lambda rows, spec, real=slide_flow.thin: real([{**r, "nguon": "tu_them"} for r in rows], spec))
     longer = [*deck()[:3], s("cau_hoi", "Tên nào an toàn hơn?", lua_chon=["123", "Me0-2026!"], dap_an="B"), s("tinh_huong", "Bạn Bình cho mượn mật khẩu", cau_hoi="Nên không?"), *deck()[3:]]
     short, full, plans = slide_answers(), slide_answers(longer), []
 
@@ -370,3 +371,38 @@ def test_dan_y_so_sai_thi_boc_tach_lai(api, fake, monkeypatch):
     assert len(plans) == 2 and "mới có 10 slide, cần ít nhất 12" in plans[1]
     prs = output(api, job)[0]
     assert len(prs.slides) == 13 and "MIMI tự thêm" in list(prs.slides)[3].notes_slide.notes_text_frame.text and "MIMI tự thêm" not in words(list(prs.slides)[3])
+
+
+def test_viet_lap_thi_nhat_lai_slide_da_tron(api, fake):
+    """Đúng lỗi đã gặp với Gemini thật: viết được vài slide rồi lặp mãi một đoạn. Slide đã trọn thì giữ, chỉ viết tiếp phần thiếu."""
+    base, parts = slide_answers(), []
+
+    def answers(kind, prompt, body):
+        out = base(kind, prompt, body)
+        if kind == "slide_write":
+            parts.append(asked(prompt))
+            if len(parts) == 1:
+                return json.dumps({"viet": out["viet"][:5]}, ensure_ascii=False)[:-2] + ', {"so": 6, "slide": {"kieu": "vi_du", "ghi_chu": "' + "Cảm ơn các em. " * 400
+        return out
+    fake.answers = answers
+    job = slide_job(api)
+    assert job["status"] == "WAITING_APPROVAL" and parts == [[1, 2, 3, 4, 5, 6, 7, 8], [6, 7, 8, 9, 10]], (job["error"], parts)
+    assert len(output(api, job)[0].slides) == 11
+
+
+def test_loi_dan_lan_man_thi_cat():
+    note = slide_flow.clean(s("vi_du", "A") | {"ghi_chu": "Mời em đọc. " + "Cảm ơn các em. " * 60 + "Câu dài. " * 3})["ghi_chu"]
+    assert note == "Mời em đọc. Cảm ơn các em. Câu dài."
+
+
+def test_so_do_lap_mai_va_cau_hoi_thieu_code():
+    node = lambda i, k, c: {"id": i, "kieu": k, "chu": c}
+    line = lambda a, b, n="": {"tu": a, "den": b, "nhan": n}
+    nut = [node("a", "xu_li", "i = 0"), node("b", "dieu_kien", "i < n"), node("c", "xu_li", "Khối lệnh"), node("d", "xu_li", "i = i + 1"), node("e", "ket_thuc", "Kết thúc")]
+    good = {"nut": nut, "noi": [line("a", "b"), line("b", "c", "Đúng"), line("c", "d"), line("d", "b"), line("b", "e", "Sai")]}
+    bad = {"nut": nut[:4], "noi": [line("a", "b"), line("b", "c", "Đúng"), line("c", "b"), line("b", "d", "Sai")]}
+    assert slide_flow.flow_faults(good) == [] and slide_flow.flow_faults(FLOW) == []
+    assert len(slide_flow.flow_faults(bad)) == 2
+    long = "Em có thể xác định được số lần lặp trong mỗi ví dụ trên không?"
+    said = [f["loi"] for f in slide_flow.check([s("tinh_huong", "Vòng quanh sân", cau_hoi=long), s("cau_hoi", long, dap_an="Có"), s("cau_hoi", "Tổng này có giá trị bao nhiêu?", dap_an="45")], [], {})]
+    assert any("lặp lại" in x for x in said) and any("slide không có" in x for x in said)

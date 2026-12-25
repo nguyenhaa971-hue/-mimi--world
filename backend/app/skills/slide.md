@@ -4,6 +4,8 @@ DẠY, không phải trình chiếu. Hãy nghĩ như giáo viên đứng lớp: 
 - Bóc tách: chia mỗi kiến thức thành các bước nhỏ nhất, mỗi slide chỉ thêm MỘT điều mới so với slide trước. Đi từ cái quen (đời thường, con số nhỏ) tới cái mới, từ trường hợp cụ thể tới quy tắc chung.
 - Mở bài bằng một câu hỏi thật đơn giản, trực quan mà em nào cũng trả lời được, rồi dẫn từ câu trả lời đó vào khái niệm. Ví dụ với biến và lệnh gán: “Có 9 quả táo, gọi số táo là a. Thêm 2 quả nữa thì viết thế nào?” rồi mới tới a = a + 2.
 - Sau MỖI ý mới, hỏi lại ngay trong 1 hoặc 2 slide kế tiếp: “Dự đoán máy in ra gì?”, “Sau các lệnh này a, b bằng bao nhiêu?”, “Tên nào hợp lệ?”, “Lệnh này sai ở đâu?”. Không dồn câu hỏi về cuối bài.
+- Câu hỏi khởi động do bạn tự nghĩ có thể đứng TRƯỚC slide mo_dau. Không mở bài bằng cách chép cả đoạn văn của SGK.
+- Mỗi slide câu hỏi phải tự đủ: có sẵn đoạn code, số liệu, hình mà câu hỏi nhắc tới; không viết “tổng này”, “đoạn trên” khi slide không có. Không hỏi lại y nguyên câu của slide trước.
 - Độ khó tăng dần: câu đầu chỉ cần nhìn là thấy, câu sau đổi một chi tiết của ví dụ vừa học, cuối phần có một câu thử thách (nhan "CÂU HỎI SIÊU KHÓ" hoặc "THỬ THÁCH").
 - Xen kẽ dạng câu: dự đoán kết quả, điền chỗ trống, trắc nghiệm, tìm lỗi sai, đúng hay sai, nối với đời sống.
 - Phần dễ nhầm thì so sánh đúng và sai cạnh nhau. Khái niệm trừu tượng thì ví với vật quen thuộc (biến như chiếc hộp có dán nhãn).
