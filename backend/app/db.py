@@ -50,7 +50,7 @@ class File(Base):
     __tablename__ = "files"
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    kind: Mapped[str] = mapped_column(String(20))  # template | source | exam | output | hinh
+    kind: Mapped[str] = mapped_column(String(20))  # template | source | exam | output | hinh | kho_hinh | kho_an
     name: Mapped[str] = mapped_column(String(300))
     mime: Mapped[str] = mapped_column(String(120))
     size: Mapped[int] = mapped_column(Integer)
@@ -124,6 +124,18 @@ class Message(Base):
     text: Mapped[str] = mapped_column(Text)
     job_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     data: Mapped[dict] = mapped_column(JSON, default=dict)  # {"tep": [{"id", "name"}]}
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class Palette(Base):
+    """Bảng màu slide do giáo viên tự pha."""
+    __tablename__ = "palettes"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    ten: Mapped[str] = mapped_column(String(60))
+    chinh: Mapped[str] = mapped_column(String(6))
+    dam: Mapped[str] = mapped_column(String(6), default="")
+    luu_y: Mapped[str] = mapped_column(String(6), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 

@@ -13,11 +13,14 @@ from functools import lru_cache
 
 from PIL import Image, ImageChops, ImageFont
 
-from . import config
+from . import config, slide_style
 
 W, H = 20.0, 11.25
 XANH, NAVY, LA, DO, VANG, NHAT, TRANG = "004AAD", "0F0D4A", "007A3F", "A91D2E", "FFEEAB", "F3F7FD", "FFFFFF"
 MO = "D6E4FA"  # xanh pha nhạt cho đường kẻ và vòng trang trí
+DAI, CHAM = "CFE8FB", "B9CCEB"  # dải tiêu đề, chấm trang trí
+NHAN, RE = slide_style.ROLES["nhan"], slide_style.ROLES["re"]  # đỏ đô và xanh lá chỉ để trang trí, không mang nghĩa Sai, Đúng
+# Các màu trên là màu gốc; compose() đổi sang bảng màu của bộ slide bằng slide_style.dye()
 ON_LIGHT = {"key": XANH, "dung": LA, "sai": DO, "code": XANH}
 ON_DARK = {"key": VANG, "dung": "7DF0B4", "sai": "FFB3B3", "code": VANG}
 FONT, MONO = "Quicksand", "Consolas"
@@ -109,6 +112,7 @@ def _trim(line):
 class Page:
     def __init__(self, slide: dict, deck: dict, number: int):
         self.s, self.deck, self.number = slide, deck, number
+        self.look = (deck.get("phong_cach") or slide_style.DEFAULT)["kieu"]
         self.items: list[dict] = []
         self.faults: list[str] = []
 
@@ -167,18 +171,36 @@ class Page:
 
     def robot(self, x, y, w, h):
         pose = self.s.get("robot")
-        if pose:
+        if own := self.s.get("_mon"):  # hình trong Kho của giáo viên
+            self.picture(f"kho:{own['id']}{'.goc' if own['giu_mau'] else ''}", x, y, w, h, own["ten"], own["co"])
+        elif pose:
             self.picture(f"robot_{pose}", x, y, w, h, "Robot minh họa")
         elif prop := self.s.get("do_vat"):
             self.picture(f"do_{prop}", x + w * 0.1, y + h * 0.15, w * 0.8, h * 0.7, "Hình minh họa")
-        return bool(pose or self.s.get("do_vat"))
+        return self.has_art
 
     @property
     def has_art(self):
-        return bool(self.s.get("robot") or self.s.get("do_vat"))
+        return bool(self.s.get("_mon") or self.s.get("robot") or self.s.get("do_vat"))
 
     def frame(self, x, y, w, h, color=XANH, fill=NHAT, name="Khung nội dung"):
-        """Khung có bốn góc đậm như mẫu."""
+        """Khung chứa nội dung. Mỗi kiểu trình bày có một dáng khung, vùng chữ bên trong như nhau."""
+        if self.look == "bo_tron":
+            self.box(x + 0.1, y + 0.12, w, h, MO, kind="round", r=0.45, name="Bóng khung")
+            self.box(x, y, w, h, TRANG, color, 2.25, kind="round", r=0.45, name=name)
+            return
+        if self.look == "so_tay":
+            self.box(x, y, w, h, fill if fill != NHAT else TRANG, color, 1.75, dash=True, name=name)
+            self.box(x + w / 2 - 1.1, y - 0.2, 2.2, 0.38, DAI, name="Băng dính")
+            return
+        if self.look == "toi_gian":
+            self.box(x, y, w, h, fill, name=name)
+            self.box(x, y, 0.14, h, color, name="Vạch khung")
+            return
+        if self.look == "cong_nghe":
+            self.box(x, y, w, h, fill if fill != NHAT else TRANG, color, 2, name=name)
+            self._bar(x, y - 0.16, w, color)
+            return
         self.box(x, y, w, h, fill, color, 1.75, name=name)
         n, t = min(1.0, w / 4, h / 3), 0.11
         for gx in (x - t / 2, x + w - n + t / 2):
@@ -188,26 +210,64 @@ class Page:
             for gy in (y - t / 2, y + h - n + t / 2):
                 self.box(gx, gy, t, n, color, name="Góc khung")
 
+    def _bar(self, x, y, w, color):
+        """Thanh tên cửa sổ với ba chấm."""
+        self.box(x - 0.014, y, w + 0.028, 0.34, color, name="Thanh cửa sổ")
+        for n in range(3):
+            self.box(x + 0.18 + n * 0.27, y + 0.09, 0.16, 0.16, (TRANG, VANG, MO)[n], kind="oval", name="Chấm cửa sổ")
+
     def tag(self, value, x=0.8, y=0.95, w=None, h=1.0):
-        """Nhãn viền xanh có góc đậm: Khái niệm, Ghi nhớ, Tình huống 1."""
+        """Nhãn có viền, nền theo kiểu trình bày: Khái niệm, Ghi nhớ, Tình huống 1."""
         w = w or min(6.0, max(2.8, width(value, True, False) * 38 / 72 + 0.8))
+        if self.look != "goc":
+            dark = self.look in ("bo_tron", "cong_nghe")
+            if self.look == "bo_tron":
+                self.box(x, y, w, h, XANH, kind="round", r=0.5, name="Khung nhãn")
+            elif self.look == "cong_nghe":
+                self.box(x, y, w, h, NAVY, name="Khung nhãn")
+                self.box(x, y, 0.16, h, XANH, name="Vạch nhãn")
+            elif self.look == "so_tay":
+                self.box(x, y, w, h, VANG, name="Khung nhãn")
+                self.box(x, y + h - 0.1, w, 0.1, XANH, name="Gạch nhãn")
+            else:
+                self.box(x, y + h - 0.07, w, 0.07, XANH, name="Gạch nhãn")
+            self.text(value, x, y, w, h, 38, 24, dark=dark, align="c", anchor="m", pad=0.18 if dark else 0.12, name="Nhãn")
+            return x + w
         self.box(x, y, w, h, TRANG, XANH, 1.5, name="Khung nhãn")
         self.box(x - 0.05, y - 0.05, 0.75, 0.13, XANH, name="Góc nhãn")
         self.box(x - 0.05, y - 0.05, 0.13, 0.6, XANH, name="Góc nhãn")
         self.text(value, x, y, w, h, 38, 24, align="c", anchor="m", pad=0.12, name="Nhãn")
         return x + w
 
-    def heading(self, chip=None, fill="CFE8FB", color=NAVY, dark=False):
+    def heading(self, chip=None, fill=DAI, color=NAVY, dark=False):
         """Thanh tiêu đề: nhãn xanh bên trái, dải nhạt bên phải."""
         x = 0.8
         if chip:
             w = max(2.9, width(chip, True, False) * 34 / 72 + 0.7)
             self.label(chip, x, 0.95, w, 1.05, XANH, 34)
+            if self.look == "bo_tron":
+                self.items[-2]["bo"] = 0.52
+            elif self.look != "goc":
+                self.items[-2]["dang"] = "rect"
             x += w - 0.25
-            self.items[-2:-2] = [{"loai": "khoi", "x": x, "y": 1.0, "w": 18.6 - x - 1.2, "h": 0.95, "nen": fill, "vien": None, "day": 0, "dang": "round", "dut": False, "ten": "Dải tiêu đề", "bo": 0.12}]
+            self.items[-2:-2] = [{"loai": "khoi", "x": x, "y": 1.0, "w": 18.6 - x - 1.2, "h": 0.95, "nen": fill, "vien": None, "day": 0, "dang": "round" if self.look in ("goc", "bo_tron") else "rect", "dut": False, "ten": "Dải tiêu đề", "bo": 0.47 if self.look == "bo_tron" else 0.12}]
+            strip = self.items[-3]
+            if self.look in ("toi_gian", "so_tay"):  # không tô dải, chỉ kẻ chân
+                strip.update(y=1.88 if self.look == "toi_gian" else 1.6, h=0.07 if self.look == "toi_gian" else 0.34, nen=XANH if self.look == "toi_gian" else VANG)
+            elif self.look == "cong_nghe":
+                strip.update(nen=TRANG, vien=XANH, day=2)
             self.text(self.s["tieu_de"], x + 0.55, 1.0, 18.6 - x - 1.95, 0.95, 38, 26, color, dark, anchor="m", name="Tiêu đề", title=True)
         else:
-            self.box(x, 1.0, 0.2, 1.0, XANH, name="Vạch tiêu đề")
+            if self.look == "bo_tron":
+                self.box(x - 0.1, 1.2, 0.42, 0.42, XANH, kind="oval", name="Chấm tiêu đề")
+            elif self.look == "so_tay":
+                self.box(x + 0.4, 1.62, min(17.0, width(plain(self.s["tieu_de"]), True, False) * 50 / 72 + 0.3), 0.32, VANG, name="Gạch tiêu đề")
+            elif self.look == "toi_gian":
+                self.box(x + 0.5, 2.05, 1.6, 0.1, XANH, name="Gạch tiêu đề")
+            elif self.look == "cong_nghe":
+                self.box(x - 0.05, 1.15, 0.45, 0.7, XANH, kind="mui", name="Mũi tiêu đề")
+            else:
+                self.box(x, 1.0, 0.2, 1.0, XANH, name="Vạch tiêu đề")
             self.text(self.s["tieu_de"], x + 0.5, 0.9, 16.9, 1.2, 50, 30, XANH, anchor="m", name="Tiêu đề", title=True)
 
     def numbered(self, rows, x, y, w, h, dark=False, size=BODY_MAX, colors=(XANH, NAVY), name="Ý"):
@@ -240,16 +300,42 @@ class Page:
         lines = source.expandtabs(4).strip("\n").split("\n")
         self.text([paint(line) for line in lines], x, y, w, h, size, 24, mono=True, bold=True, gap=0.12, anchor="m", pad=0.4, name=name)
 
-    def banner(self):
-        """Dải chủ đề ở góc dưới bên trái của slide mở đầu và slide chia phần."""
+    def banner(self, dx=0.0):
+        """Dải chủ đề ở góc dưới của slide mở đầu và slide chia phần."""
         topic = (self.deck.get("chu_de") or "").strip()
         if not topic:
+            return
+        if self.look != "goc":
+            x, dark = 0.9 + dx, self.look in ("bo_tron", "cong_nghe")
+            if dark:
+                self.box(x, 8.5, 9.6, 1.3, XANH if self.look == "bo_tron" else NAVY, kind="round" if self.look == "bo_tron" else "rect", r=0.6, name="Dải chủ đề")
+            else:
+                self.box(x, 8.5, 0.14 if self.look == "toi_gian" else 9.6, 1.3, XANH if self.look == "toi_gian" else VANG, name="Dải chủ đề")
+            self.text(topic, x + 0.45, 8.5, 8.7, 1.3, 28, 18, dark=dark, anchor="m", name="Chủ đề")
             return
         self.box(0, 8.75, 9.2, 1.35, NAVY, name="Nền dải chủ đề")
         self.box(0.55, 8.35, 9.6, 1.45, XANH, kind="dai", name="Dải chủ đề")
         self.text(topic, 1.0, 8.35, 8.2, 1.45, 28, 18, dark=True, anchor="m", name="Chủ đề")
 
     def ring(self, x, y, d):
+        """Nền phía sau robot lớn."""
+        if self.look == "bo_tron":
+            self.box(x, y, d, d, MO, kind="oval", name="Vòng nền")
+            for a, b, r in ((0.0, 0.02, 0.16), (0.9, 0.12, 0.1), (0.86, 0.86, 0.14)):
+                self.box(x + d * a, y + d * b, d * r, d * r, DAI, TRANG, 3, kind="oval", name="Bong bóng")
+            return
+        if self.look == "so_tay":
+            self.box(x + 0.15, y + 0.15, d, d, MO, name="Bóng giấy")
+            self.box(x, y, d, d, TRANG, CHAM, 1.5, name="Tờ giấy")
+            self.box(x + d / 2 - 1.2, y - 0.25, 2.4, 0.5, DAI, name="Băng dính")
+            return
+        if self.look == "toi_gian":
+            self.box(x + d * 0.05, y + d * 0.05, d * 0.9, d * 0.9, NHAT, kind="oval", name="Vòng nền")
+            return
+        if self.look == "cong_nghe":
+            self.box(x, y + 0.2, d, d - 0.4, NHAT, XANH, 2.5, name="Cửa sổ")
+            self._bar(x, y + 0.2, d, XANH)
+            return
         self.box(x, y, d, d, NHAT, MO, 3, kind="oval", name="Vòng nền")
         self.box(x + d * 0.09, y + d * 0.09, d * 0.82, d * 0.82, TRANG, MO, 1.5, kind="oval", dash=True, name="Vòng nền")
 
@@ -263,6 +349,11 @@ class Page:
 
     # ---- các mẫu slide ----
 
+    @property
+    def mirror(self):
+        """Kiểu bo tròn và sổ tay đặt robot bên trái, chữ bên phải ở slide mở đầu, chia phần."""
+        return self.look in ("bo_tron", "so_tay")
+
     def draw(self) -> "Page":
         getattr(self, self.s["kieu"])()
         self.footer()
@@ -270,32 +361,36 @@ class Page:
         return self
 
     def mo_dau(self):
-        self.ring(12.0, 1.6, 7.4)
+        dx = 7.6 if self.mirror else 0
+        self.ring(0.5 if dx else 12.0, 1.6, 7.4)
         if m := re.match(r"(?i)\s*(bài\s*\d+)\s*[.:–-]*\s*(.+)", self.s["tieu_de"], re.S):
-            self.label(m[1].upper(), 0.9, 1.1, 4.4, 1.35, NAVY, 58, name="Số bài")
+            self.label(m[1].upper(), 0.9 + dx, 1.1, 4.4, 1.35, NAVY, 58, name="Số bài")
+            if self.look == "bo_tron":
+                self.items[-2]["bo"] = 0.67
             title = m[2]
         else:
             title = self.s["tieu_de"]
-        self.text(title, 0.9, 2.75, 11.0, 4.3, 96, 44, XANH, anchor="m", name="Tiêu đề", title=True)
+        self.text(title, 0.9 + dx, 2.75, 11.0, 4.3, 96, 44, XANH, anchor="m", name="Tiêu đề", title=True)
         if self.s.get("phu"):
-            self.text(self.s["phu"], 0.9, 7.15, 11.0, 0.95, 32, 22, name="Dòng phụ")
-        self.banner()
-        self.robot(12.3, 1.1, 6.9, 9.1)
+            self.text(self.s["phu"], 0.9 + dx, 7.15, 11.0, 0.95, 32, 22, name="Dòng phụ")
+        self.banner(dx)
+        self.robot(0.75 if dx else 12.3, 1.1, 6.9, 9.1)
 
     def chia_phan(self):
-        self.ring(12.4, 2.0, 6.6)
-        self.box(0.9, 1.15, 5.0, 1.2, TRANG, NAVY, 2.5, kind="round", name="Khung số phần")
-        self.text(self.s.get("nhan") or "Nội dung", 0.9, 1.15, 5.0, 1.2, 42, 26, align="c", anchor="m", pad=0.12, name="Số phần")
-        self.text(self.s["tieu_de"], 0.9, 2.8, 11.3, 4.4, 100, 44, XANH, anchor="m", name="Tiêu đề", title=True)
-        self.banner()
-        self.robot(12.6, 1.4, 6.4, 8.6)
+        dx = 7.4 if self.mirror else 0
+        self.ring(0.7 if dx else 12.4, 2.0, 6.6)
+        self.box(0.9 + dx, 1.15, 5.0, 1.2, TRANG, NAVY, 2.5, kind="round" if self.look in ("goc", "bo_tron") else "rect", r=0.6 if self.look == "bo_tron" else 0.12, name="Khung số phần")
+        self.text(self.s.get("nhan") or "Nội dung", 0.9 + dx, 1.15, 5.0, 1.2, 42, 26, align="c", anchor="m", pad=0.12, name="Số phần")
+        self.text(self.s["tieu_de"], 0.9 + dx, 2.8, 10.9 if dx else 11.3, 4.4, 100, 44, XANH, anchor="m", name="Tiêu đề", title=True)
+        self.banner(dx)
+        self.robot(0.8 if dx else 12.6, 1.4, 6.4, 8.6)
 
     def _concept(self, chip_fill=None):
         right = self.has_art
         wide = 13.4 if right else 18.4
         end = self.tag(self.s.get("nhan") or KINDS[self.s["kieu"]])
         if chip_fill:
-            self.box(end + 0.4, 0.8, wide + 0.8 - end - 0.4, 1.3, chip_fill, kind="round", name="Nền tiêu đề")
+            self.box(end + 0.4, 0.8, wide + 0.8 - end - 0.4, 1.3, chip_fill, kind="round" if self.look in ("goc", "bo_tron") else "rect", r=0.6 if self.look == "bo_tron" else 0.12, name="Nền tiêu đề")
             self.text(self.s["tieu_de"], end + 0.4, 0.8, wide + 0.8 - end - 0.4, 1.3, 54, 30, dark=True, align="c", anchor="m", pad=0.2, name="Tiêu đề", title=True)
             top = 2.8
         else:
@@ -315,12 +410,20 @@ class Page:
         need = 1.0 + sum(1.35 + 0.75 * (len(plain(r)) // (42 if right else 62)) for r in rows)
         high = min(bottom - top, max(2.9, need))
         top += (bottom - top - high) * (0.5 if chip_fill else 0.3)
-        self.box(0, top + high / 2 - 0.9, 0.8, 1.8, XANH, kind="mui", name="Mũi chỉ")
-        self.box(0.8, top, wide, high, NAVY, kind="round", name="Hộp kiến thức", r=0.25)
-        if len(rows) == 1:
-            self.text(rows[0], 1.35, top, wide - 1.1, high, 50, BODY_MIN, dark=True, anchor="m", pad=0.25, name="Kiến thức")
+        # xen kẽ hộp đậm và hộp sáng để các slide ghi nhớ, khái niệm trong bộ không giống hệt nhau
+        dark = (self.look in ("goc", "bo_tron", "cong_nghe")) != bool(self.s.get("_lan", 0) % 2)
+        if self.look == "goc" and dark:
+            self.box(0, top + high / 2 - 0.9, 0.8, 1.8, XANH, kind="mui", name="Mũi chỉ")
+        if not dark:
+            self.frame(0.8, top, wide, high)
         else:
-            self.numbered(rows, 1.3, top + 0.35, wide - 1.0, high - 0.7, True, 46, name="Ý kiến thức")
+            self.box(0.8, top, wide, high, XANH if self.look == "bo_tron" else NAVY, kind="round" if self.look in ("goc", "bo_tron") else "rect", name="Hộp kiến thức", r=0.6 if self.look == "bo_tron" else 0.25)
+            if self.look == "cong_nghe":
+                self._bar(0.8, top - 0.16, wide, XANH)
+        if len(rows) == 1:
+            self.text(rows[0], 1.35, top, wide - 1.1, high, 50, BODY_MIN, dark=dark, anchor="m", pad=0.25, name="Kiến thức")
+        else:
+            self.numbered(rows, 1.3, top + 0.35, wide - 1.0, high - 0.7, dark, 46, name="Ý kiến thức")
         if right:
             self.robot(14.5, 2.2, 4.9, 7.6)
 
@@ -328,7 +431,7 @@ class Page:
         self._concept()
 
     def ghi_nho(self):
-        self._concept(DO)
+        self._concept(NHAN)
 
     def tinh_huong(self):
         end = self.tag(self.s.get("nhan") or "Tình huống")
@@ -366,6 +469,11 @@ class Page:
             self.items.clear()
             self.heading(self.s.get("nhan") or "CÂU HỎI")
             return self._book(2.45)
+        turn = self.s.get("_lan", 0) % 2
+        if choices and not code and not rows and turn == 0 and max(len(plain(c)) for c in choices) <= 42 and len(plain(self.s["tieu_de"])) <= 130:
+            return self._quiz(choices)
+        if code and not choices and not rows and turn == 0 and max(map(len, code.split("\n"))) <= 40:
+            return self._guess(code)
         self.frame(x, top, wide, high)
         self.text(self.s["tieu_de"], x, top, wide, high, 46 if body else 60, BODY_MIN, XANH, anchor="m", align="l" if body else "c", pad=0.35, name="Câu hỏi", title=True)
         top += high + 0.45
@@ -379,6 +487,37 @@ class Page:
             self.box(x, top, wide, 10.05 - top, VANG, kind="round", r=0.25, name="Hộp gợi ý")
             self.numbered(rows, x + 0.5, top + 0.25, wide - 1.0, 10.05 - top - 0.5)
         self.robot(0.7 if flip else 14.2, 2.6, 5.1, 7.4)
+
+    def _quiz(self, choices):
+        """Câu đố trong màn hình máy tính."""
+        self.items.clear()
+        self.box(8.6, 9.45, 2.8, 0.75, NAVY, name="Chân màn hình")
+        self.box(7.0, 10.1, 6.0, 0.24, NAVY, kind="round", r=0.12, name="Đế màn hình")
+        self.box(1.9, 0.85, 16.2, 8.75, NAVY, kind="round", r=0.4, name="Vỏ màn hình")
+        self.box(2.25, 1.2, 15.5, 8.05, NHAT, name="Màn hình")
+        chip = self.s.get("nhan") or "QUIZ"
+        wide = max(3.4, width(chip, True, False) * 38 / 72 + 0.9)
+        self.label(chip, 10 - wide / 2, 1.5, wide, 1.0, XANH, 38)
+        self.text(self.s["tieu_de"], 2.8, 2.65, 14.4, 2.3, 46, BODY_MIN, XANH, align="c", anchor="m", name="Câu hỏi", title=True)
+        self._choices(choices, 2.9, 5.15, 14.1, 3.8)
+
+    def _guess(self, code):
+        """Dự đoán kết quả: code to bên trái, câu hỏi trong bong bóng lời của robot."""
+        self.items.clear()
+        self.heading_chip(self.s.get("nhan") or "DỰ ĐOÁN")
+        art = self.has_art
+        self.code(code, 0.8, 2.5, 10.4, 7.5, 46)
+        self.box(11.7, 2.5, 7.5, 3.9 if art else 7.5, VANG, kind="round", r=0.4, name="Bong bóng")
+        self.text(self.s["tieu_de"], 11.7, 2.5, 7.5, 3.9 if art else 7.5, 46, BODY_MIN, XANH, align="c", anchor="m", pad=0.35, name="Câu hỏi", title=True)
+        if art:
+            for n, d in enumerate((0.42, 0.28)):
+                self.box(13.3 + n * 0.45, 6.5 + n * 0.4, d, d, VANG, kind="oval", name="Đuôi bong bóng")
+            self.robot(13.2, 6.6, 6.0, 3.6)
+
+    def heading_chip(self, chip):
+        self.label(chip, 0.8, 0.95, max(3.4, width(chip, True, False) * 34 / 72 + 0.8), 0.95, XANH, 34)
+        if self.look not in ("goc", "bo_tron"):
+            self.items[-2]["dang"] = "rect"
 
     def _choices(self, choices, x, y, w, h):
         cols = 1 if len(choices) <= 2 and h >= 2.4 or max(len(plain(c)) for c in choices) > 42 and len(choices) <= 4 and h > 4.4 else 2
@@ -434,7 +573,7 @@ class Page:
             return
         side = out or self.has_art
         if longest > 44 and not out:  # dòng code dài cần cả bề ngang slide
-            side, self.s = None, {**self.s, "robot": "", "do_vat": ""}
+            side, self.s = None, {**self.s, "robot": "", "do_vat": "", "_mon": None}
         wide = 12.6 if side else 18.4
         high = min(4.2, 0.95 + 0.72 * n) if rows else min(7.2, 2.4 + 0.72 * n)
         self.code(code, 0.8, 2.6, wide, high, 46 if longest < 34 else 40)
@@ -465,7 +604,7 @@ class Page:
         if ask or rows:
             high = 3.6 if self.has_art else 5.4
             top = 2.75 if self.has_art else 3.5
-            self.frame(13.3, top, 5.8, high, DO, "FBE9EB", "Khung gợi ý")
+            self.frame(13.3, top, 5.8, high, DO, slide_style.ROLES["sai_nhat"], "Khung gợi ý")
             if ask:
                 self.text(ask, 13.3, top, 5.8, high, 36, 24, DO, align="c", anchor="m", pad=0.35, name="Câu hỏi")
             else:
@@ -489,7 +628,7 @@ class Page:
         fits = lambda s: all((lambda g: not g[1] and len(g[0]) * s * 1.25 / 72 <= high - 1.5)(wrap(runs(r), (w - 0.6) * 0.97, s, True, False)) for r in rows)
         size = next((s for s in range(BODY_MAX, BODY_MIN - 1, -1) if fits(s)), BODY_MIN)
         for i, r in enumerate(rows):
-            x, color = 0.8 + i * (w + gap), (XANH, LA, NAVY, DO, XANH)[i % 5]
+            x, color = 0.8 + i * (w + gap), (XANH, NAVY)[i % 2]
             self.box(x, top, w, high, TRANG, color, 2.5, kind="round", r=0.25, name=f"Thẻ bước {i + 1}")
             self.box(x + w / 2 - 0.6, top - 0.6, 1.2, 1.2, color, TRANG, 3, kind="oval", name=f"Số bước {i + 1}")
             self.text(str(i + 1), x + w / 2 - 0.6, top - 0.6, 1.2, 1.2, 44, 24, TRANG, align="c", anchor="m", name=f"Số bước {i + 1}", tight=True)
@@ -523,7 +662,7 @@ class Page:
             top_row = bool(head) and n == 0
             colors = ON_DARK if top_row else ON_LIGHT
             cells.append([[[{"t": x["t"], "c": colors.get(x.get("k"), TRANG if top_row else NAVY), **({"m": 1} if x.get("k") == "code" else {})} for x in line] for line in wrap(runs(cell), (cw - 0.4) * 0.97, size, True, False)[0]] for cell, cw in zip(r, share)])
-        self.items.append({"loai": "bang", "x": 0.8, "y": top, "w": w, "h": sum(tall), "cot": share, "hang": tall, "o": cells, "co": size, "dau": bool(head), "ten": "Bảng"})
+        self.items.append({"loai": "bang", "x": 0.8, "y": top, "w": w, "h": sum(tall), "cot": share, "hang": tall, "o": cells, "co": size, "dau": bool(head), "nen": [XANH, NHAT, XANH], "ten": "Bảng"})
         if ask:
             self.box(0.8, 8.5, w, 1.5, VANG, kind="round", r=0.25, name="Hộp câu hỏi")
             self.text(ask, 0.8, 8.5, w, 1.5, 36, 26, anchor="m", align="c", pad=0.25, name="Câu hỏi")
@@ -532,10 +671,13 @@ class Page:
 
     def so_sanh(self):
         self.heading(self.s.get("nhan") or None)
-        for side, x, color in (("trai", 0.8, XANH), ("phai", 10.3, DO if self.s.get("canh_bao") else LA)):
+        wrong = self.s.get("canh_bao")
+        for side, x, color in (("trai", 0.8, LA if wrong else XANH), ("phai", 10.3, DO if wrong else NAVY)):
             c = self.s.get(side) or {}
             self.frame(x, 3.0, 8.9, 7.0, color, TRANG)
             self.label(c.get("tieu_de") or "", x + 0.7, 2.55, 7.5, 0.95, color, 34, 22, name="Tên cột")
+            if wrong:
+                self.picture("do_dung" if side == "trai" else "do_sai", x + 7.75, 2.2, 1.3, 1.2, "Dấu đúng" if side == "trai" else "Dấu sai")
             rows, code = c.get("y") or [], (c.get("code") or "").strip("\n")
             top, high = 3.8, 5.9
             if code:
@@ -598,7 +740,7 @@ class Page:
     def nhiem_vu(self):
         self.picture("do_muc_tieu", 0.5, 0.55, 1.4, 1.5, "Mục tiêu")
         end = self.tag(self.s.get("nhan") or "Nhiệm vụ", 1.7)
-        self.text(self.s["tieu_de"], end + 0.5, 0.75, 18.9 - end - 0.5, 1.9, 42, 26, DO, anchor="m", name="Tiêu đề", title=True)
+        self.text(self.s["tieu_de"], end + 0.5, 0.75, 18.9 - end - 0.5, 1.9, 42, 26, NHAN, anchor="m", name="Tiêu đề", title=True)
         rows, code, out = self.s.get("y") or [], (self.s.get("code") or "").strip("\n"), (self.s.get("ket_qua") or "").strip("\n")
         if self._cut():
             return self._book(3.0)
@@ -652,7 +794,7 @@ def ink(i) -> tuple[float, float, float, float]:
 
 # ---------- tô màu code ----------
 
-TOKENS = re.compile(r"(?P<note>#.*)|(?P<str>\"[^\"]*\"|'[^']*'|“[^”]*”)|(?P<hole><[^<>=\d][^<>]*>|\.\.\.+|_{3,})|(?P<word>[A-Za-z_]\w*)|(?P<num>\d+(?:\.\d+)?)|(?P<rest>\s+|.)")
+TOKENS = re.compile(r"(?P<prompt>^(?:>>>|\.\.\.)(?= |$))|(?P<note>#.*)|(?P<str>\"[^\"]*\"|'[^']*'|“[^”]*”)|(?P<hole><[^<>=\d][^<>]*>|\.\.\.+|_{3,})|(?P<word>[A-Za-z_]\w*)|(?P<num>\d+(?:\.\d+)?)|(?P<rest>\s+|.)")
 WORDS = set("and as assert break class continue def del elif else except finally for from global if import in is lambda None not or pass raise return True False try while with yield".split())
 
 
@@ -660,7 +802,7 @@ def paint(line: str) -> list[dict]:
     out = []
     for m in TOKENS.finditer(line):
         kind, text = m.lastgroup, m.group(0)
-        color = {"note": "5A6B8C", "str": LA, "num": DO, "hole": DO}.get(kind) or (XANH if text in WORDS else "8A1C7C" if kind == "word" and line[m.end():].lstrip().startswith("(") else NAVY)
+        color = {"note": "5A6B8C", "prompt": "8A93A8", "str": LA, "num": DO, "hole": DO}.get(kind) or (XANH if text in WORDS else "8A1C7C" if kind == "word" and line[m.end():].lstrip().startswith("(") else NAVY)
         if out and out[-1]["c"] == color:
             out[-1]["t"] += text
         else:
@@ -770,7 +912,7 @@ def flow(page: Page, x0, y0, w, h):
         n, (cx, cy, ww, hh) = nodes[i], place[i]
         empty = not plain(n["chu"]).strip(" ?.…_")
         kind = {"dieu_kien": "thoi", "vao_ra": "binh_hanh", "bat_dau": "vien", "ket_thuc": "vien"}.get(n["kieu"], "rect")
-        fill, ink_, line = (TRANG, NAVY, NAVY) if empty else (LA, TRANG, None) if kind == "thoi" else (NAVY, TRANG, None) if kind == "vien" else ("CFE8FB", NAVY, None) if kind == "binh_hanh" else (VANG, DO, None)
+        fill, ink_, line = (TRANG, NAVY, NAVY) if empty else (RE, TRANG, None) if kind == "thoi" else (NAVY, TRANG, None) if kind == "vien" else (DAI, NAVY, None) if kind == "binh_hanh" else (VANG, NHAN, None)
         page.box(cx - ww / 2, cy - hh / 2, ww, hh, fill, line, 2.5, kind=kind, name=f"nut:{i}")
         tw, th = sizes[i]
         page.text("" if empty else n["chu"], cx - tw / 2, cy - th / 2, tw, th, size, 20, NAVY if ink_ == TRANG else ink_, ink_ == TRANG, "c", "m", name=f"Khối {plain(n['chu'])[:20] or 'trống'}")
@@ -792,7 +934,7 @@ def asset_size(name: str) -> tuple[int, int]:
 def tidy(slides: list[dict], deck: dict) -> list[dict]:
     """Bổ sung slide mở đầu, kết thúc; chọn robot vừa phải; đánh số phần. Không đổi nội dung kiến thức."""
     out = [copy.deepcopy(s) for s in slides if s.get("kieu") in KINDS and (s.get("tieu_de") or "").strip()]
-    if not out or out[0]["kieu"] != "mo_dau":
+    if not any(s["kieu"] == "mo_dau" for s in out[:4]):  # câu hỏi khởi động có thể đứng trước tên bài
         out.insert(0, {"kieu": "mo_dau", "tieu_de": deck.get("ten_bai") or "Bài học", "ghi_chu": ""})
     if out[-1]["kieu"] != "ket_thuc":
         out.append({"kieu": "ket_thuc", "tieu_de": "CẢM ƠN CÁC EM ĐÃ LẮNG NGHE!", "phu": "Chúc các em học tập tốt!", "ghi_chu": ""})
@@ -846,22 +988,70 @@ def whiten(png: bytes) -> bytes:
     return out.getvalue()
 
 
+def backdrop(look: dict) -> list[dict]:
+    """Họa tiết nền chung của cả bộ, theo kiểu trình bày."""
+    out = []
+    put = lambda x, y, w, h, fill, kind="rect", line=None, day=0, name="Họa tiết": out.append({"loai": "khoi", "x": x, "y": y, "w": w, "h": h, "nen": fill, "vien": line, "day": day, "dang": kind, "dut": False, "ten": name, "bo": 0})
+    soft = MO if look.get("nen") else NHAT
+    if look.get("nen"):
+        put(0, 0, W, H, NHAT, name="Nền")
+    kieu = look["kieu"]
+    if kieu == "goc":
+        put(14.6, -3.6, 8.2, 8.2, soft, "oval", name="Vòng nền")
+        put(0, 10.98, W, 0.27, XANH, name="Dải chân")
+        for x, y in ((0.35, 0.3), (17.95, 9.35)):
+            for n in range(8):
+                put(x + n % 4 * 0.42, y + n // 4 * 0.42, 0.09, 0.09, CHAM, "oval", name="Chấm")
+    elif kieu == "bo_tron":
+        for x, y, d, c in ((16.6, -2.6, 5.6, soft), (15.4, -0.9, 1.5, DAI), (-2.4, 8.3, 5.2, soft), (18.9, 8.6, 2.0, soft), (0.2, 0.15, 0.4, DAI), (0.75, 0.3, 0.22, MO)):
+            put(x, y, d, d, c, "oval", name="Bong bóng")
+    elif kieu == "so_tay":
+        for n in range(1, 16):
+            put(0, n * 0.72, W, 0.02, MO, name="Dòng kẻ")
+        put(0.3, 0, 0.035, H, CHAM, name="Lề vở")
+        put(19.35, 10.6, 0.65, 0.65, CHAM, "gap", name="Góc giấy gập")
+    elif kieu == "toi_gian":
+        put(0, 0, W, 0.14, XANH, name="Vạch đầu")
+    else:
+        put(0, 10.98, W, 0.27, NAVY, name="Dải chân")
+        put(0, 10.98, 5.0, 0.27, XANH, name="Dải chân")
+        for y, x in ((0.3, 2.6), (0.58, 1.7)):  # mạch điện ở hai góc
+            put(0, y, x, 0.045, CHAM, name="Mạch")
+            put(x, y - 0.09, 0.22, 0.22, None, "oval", CHAM, 2.5, "Nút mạch")
+        put(19.62, 3.2, 0.045, 4.4, CHAM, name="Mạch")
+        for y in (3.0, 7.58):
+            put(19.53, y, 0.22, 0.22, None, "oval", CHAM, 2.5, "Nút mạch")
+    return out
+
+
 def compose(slides: list[dict], deck: dict) -> tuple[list[dict], list[dict], list[dict]]:
     """Trả về (nội dung sau khi tách, cảnh của từng slide, lỗi bố cục còn lại)."""
-    todo, done, scenes, faults = [(s, 0) for s in tidy(slides, deck)], [], [], []
+    look = deck.get("phong_cach") or slide_style.DEFAULT
+    back = slide_style.dye(backdrop(look), look)
+    todo, done, scenes, faults, seen = [(s, 0) for s in tidy(slides, deck)], [], [], [], {}
+    for s, _ in todo:  # lần thứ mấy gặp dạng này, để đổi bố cục khi dạng slide lặp lại
+        form = (s["kieu"], bool(s.get("lua_chon")), bool(s.get("code"))) if s["kieu"] == "cau_hoi" else s["kieu"]
+        s["_lan"] = seen[form] = seen.get(form, -1) + 1
+    if deck.get("gan_hinh"):  # kho_hinh.dress: chọn hình trong Kho của giáo viên cho từng slide
+        deck["gan_hinh"]([s for s, _ in todo])
     while todo:
         s, depth = todo.pop(0)
         page = Page(s, deck, len(done) + 1).draw()
+        if page.faults and s["kieu"] == "cau_hoi" and s["_lan"] % 2 == 0:  # màn hình đố vui, bong bóng hẹp hơn: không vừa thì dùng khung rộng
+            wider = {**s, "_lan": 1}
+            again = Page(wider, deck, len(done) + 1).draw()
+            if len(again.faults) < len(page.faults):
+                s, page = wider, again
         if page.faults and depth < 3 and (parts := split(s)):
             todo[:0] = [(p, depth + 1) for p in parts]
             continue
-        if page.faults and s.get("robot") and s["kieu"] not in ("mo_dau", "chia_phan", "ket_thuc"):  # chữ quan trọng hơn trang trí
-            bare = {**s, "robot": "", "do_vat": ""}
+        if page.faults and (s.get("robot") or s.get("_mon") and not s.get("mon")) and s["kieu"] not in ("mo_dau", "chia_phan", "ket_thuc"):  # chữ quan trọng hơn trang trí
+            bare = {**s, "robot": "", "do_vat": "", "_mon": None}
             again = Page(bare, deck, len(done) + 1).draw()
             if not again.faults:
                 s, page = bare, again
-        done.append(s)
-        scenes.append({"kieu": s["kieu"], "tieu_de": plain(s["tieu_de"]), "ghi_chu": notes(s), "khoi": page.items})
+        done.append({k: v for k, v in s.items() if k not in ("_lan", "_mon")})
+        scenes.append({"kieu": s["kieu"], "tieu_de": plain(s["tieu_de"]), "ghi_chu": notes(s), "khoi": slide_style.dye(page.items, look), "nen": back})
         faults += [{"so": len(done), "loi": f} for f in dict.fromkeys(page.faults)]
     return done, scenes, faults
 

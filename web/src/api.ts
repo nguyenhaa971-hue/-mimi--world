@@ -26,9 +26,15 @@ export interface Job extends JobSummary {
   sources: { muc: "sgk" | "web" | "khong"; thu_vien: string[]; web: { ten: string; url: string }[]; ghi_chu: string[] } | null;
   template: { file_id: string; ten: string; tam: boolean } | null;
   doi_chieu: Compared | null;
+  phong_cach: Look | null;
   anh: { id: string; name: string }[];
   review: { nhan_xet_chung: string; van_de: Issue[]; da_sua?: string[]; chua_soat?: boolean; may_kiem: string[]; kiem_dinh?: { nhom: string; dat: boolean; chi_tiet: string }[] } | null;
 }
+export interface Palette { ma: string; ten: string; chinh: string; dam: string; luu_y: string; dung: string; sai: string; mo: string; goc?: { ten: string; chinh: string; dam: string; luu_y: string } }
+export interface Palettes { co_san: Palette[]; cua_ban: Palette[]; kieu: { ma: string; ten: string }[] }
+export interface Look { mau: string; kieu: string; rieng: { ten: string } | null }
+/* Một món trong Kho hình */
+export interface StockItem { id: string; ten: string; loai: "robot" | "do_vat" | "trang_tri"; dang: "3d" | "phang" | "ca_hai"; nhom: string; tu_the: string[]; tu_khoa: string; co: [number, number]; dung: boolean; giu_mau: boolean; biet: boolean }
 export interface Settings {
   profile: Record<string, string>; ready: boolean; used_today: number; has_key: { gemini: boolean; openrouter: boolean }; gemini_auto: string[];
   ai: { provider: "gemini" | "openrouter" | "ollama"; model: string; daily_limit: number; web_search: boolean; ollama_url: string };

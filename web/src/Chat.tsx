@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, contentUrl, currentTalk, isActive, isImage, NEW_TALK, when, type ChatMessage, type FileItem, type JobSummary, type Settings, type TalkInfo } from "./api";
 import { ConfirmButton, Face, Fault, StatusChip, useAction, useData } from "./ui";
 
-const IDEAS = ["Làm 2 đề gốc cuối kì 1 lớp 6, trộn thành 8 mã đề", "Soạn bài 19 Tin học 10", "Làm slide bài 19 Tin học 10", "Chuyển ảnh chụp hoặc PDF này sang Word", "Lập ma trận giữa kì 2 Tin học lớp 6", "Soạn đề cương ôn tập cuối kì 1 lớp 6"];
+const IDEAS = ["Làm 2 đề gốc cuối kì 1 lớp 6, trộn thành 8 mã đề", "Soạn bài 19 Tin học 10", "Làm slide bài 19 Tin học 10 màu cam", "Chuyển ảnh chụp hoặc PDF này sang Word", "Lập ma trận giữa kì 2 Tin học lớp 6", "Soạn đề cương ôn tập cuối kì 1 lớp 6"];
 
 /* Khung trò chuyện với MIMI. Công việc giao từ đây hiện thành thẻ và tự cập nhật trạng thái thật. */
 export default function Chat({ jobs, settings, onSent, onClose, fresh, onFresh }: { fresh: ChatMessage[] | null; onFresh: () => void; jobs: JobSummary[]; settings: Settings | null; onSent: () => void; onClose: () => void }) {

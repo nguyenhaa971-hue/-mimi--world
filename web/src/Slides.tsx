@@ -6,21 +6,21 @@ import { Fault, useData } from "./ui";
 interface Run { t: string; c: string; m?: number }
 interface Item {
   loai: "khoi" | "chu" | "hinh" | "noi" | "bang"; x: number; y: number; w: number; h: number; ten: string;
-  nen: string | null; vien: string | null; day: number; dang: string; dut: boolean; bo: number;
+  nen: string | null | string[]; vien: string | null; day: number; dang: string; dut: boolean; bo: number;
   le: number; co: number; dong: number; cach: number; can: "l" | "c" | "r"; neo: "m" | "t"; dam: boolean; doan: Run[][][];
   anh: string; diem: [number, number][]; mau: string; cot: number[]; hang: number[]; o: Run[][][][]; dau: boolean;
 }
-export interface Scene { kieu: string; tieu_de: string; ghi_chu: string; khoi: Item[] }
+export interface Scene { kieu: string; tieu_de: string; ghi_chu: string; khoi: Item[]; nen?: Item[] }
 
 const U = 72; // cảnh đo bằng inch, vẽ bằng point để cỡ chữ dùng được ngay
-const BLUE = "#004AAD", PALE = "#F3F7FD";
+const BLUE = "#004AAD", PALE = "#F3F7FD"; // bộ slide làm trước khi có nhiều bảng màu
 const hex = (c: string | null) => (c ? `#${c}` : "none");
-const picture = (name: string) => (name.startsWith("sgk:") ? contentUrl(name.slice(4)) : `/api/slide-assets/${name}.png`);
+const picture = (name: string) => (name.startsWith("sgk:") ? contentUrl(name.slice(4)) : name.startsWith("kho:") ? `/api/kho-hinh/${name.slice(4).replace(".", "/anh?mau=").replace(/^([^/]+)$/, "$1/anh")}` : `/api/slide-assets/${name}.png`);
 const DOTS = [[0.35, 0.3], [17.95, 9.35]].flatMap(([x, y]) => [0, 1].flatMap((r) => [0, 1, 2, 3].map((c) => [x + c * 0.42, y + r * 0.42])));
 
 function Block({ i }: { i: Item }) {
   const [x, y, w, h] = [i.x * U, i.y * U, i.w * U, i.h * U];
-  const paint = { fill: hex(i.nen), stroke: hex(i.vien), strokeWidth: i.vien ? i.day : 0, strokeDasharray: i.dut ? `${i.day * 4} ${i.day * 3}` : undefined };
+  const paint = { fill: hex(i.nen as string | null), stroke: hex(i.vien), strokeWidth: i.vien ? i.day : 0, strokeDasharray: i.dut ? `${i.day * 4} ${i.day * 3}` : undefined };
   const poly = (...p: [number, number][]) => <polygon points={p.map(([a, b]) => `${x + a * w},${y + b * h}`).join(" ")} {...paint} />;
   const tip = (h / 2) / w; // đầu nhọn của dải và mũi tên bằng nửa chiều cao, như PowerPoint
   switch (i.dang) {
@@ -28,6 +28,7 @@ function Block({ i }: { i: Item }) {
     case "thoi": return poly([0.5, 0], [1, 0.5], [0.5, 1], [0, 0.5]);
     case "binh_hanh": return poly([0.2, 0], [1, 0], [0.8, 1], [0, 1]);
     case "dai": return poly([0, 0], [1 - tip, 0], [1, 0.5], [1 - tip, 1], [0, 1]);
+    case "gap": return poly([0, 0], [1, 0], [0, 1]);
     case "mui": return poly([0, 0], [1, 0.5], [0, 1]);
     case "mui_ten": return poly([0, 0.25], [1 - tip, 0.25], [1 - tip, 0], [1, 0.5], [1 - tip, 1], [1 - tip, 0.75], [0, 0.75]);
     default: return <rect x={x} y={y} width={w} height={h} rx={i.dang === "round" ? i.bo * U : i.dang === "vien" ? h / 2 : 0} {...paint} />;
@@ -63,6 +64,7 @@ function Arrow({ i }: { i: Item }) {
 }
 
 function Table({ i }: { i: Item }) {
+  const [head, pale, edge] = Array.isArray(i.nen) ? i.nen.map(hex) : [BLUE, PALE, BLUE];
   let y = i.y;
   return <>{i.o.map((cells, r) => {
     const top = y, high = i.hang[r];
@@ -72,7 +74,7 @@ function Table({ i }: { i: Item }) {
       const left = x, wide = i.cot[c];
       x += wide;
       return <Fragment key={c}>
-        <rect x={left * U} y={top * U} width={wide * U} height={high * U} fill={i.dau && r === 0 ? BLUE : (r - (i.dau ? 1 : 0)) % 2 === 0 ? "#fff" : PALE} stroke={BLUE} strokeWidth={1.5} />
+        <rect x={left * U} y={top * U} width={wide * U} height={high * U} fill={i.dau && r === 0 ? head : (r - (i.dau ? 1 : 0)) % 2 === 0 ? "#fff" : pale} stroke={edge} strokeWidth={1.5} />
         <Lines paras={[lines]} x={left * U} y={top * U} w={wide * U} h={high * U} size={i.co} line={1.25} gap={0} align="c" middle bold />
       </Fragment>;
     })}</Fragment>;
@@ -83,9 +85,11 @@ export function Slide({ scene, label }: { scene: Scene; label?: string }) {
   return (
     <svg className="slide" viewBox={`0 0 ${20 * U} ${11.25 * U}`} role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
       <rect width="100%" height="100%" fill="#fff" />
+      {scene.nen ? scene.nen.map((i, n) => <Block key={`nen-${n}`} i={i} />) : <>
       <circle cx={18.7 * U} cy={0.5 * U} r={4.1 * U} fill={PALE} />
       <rect y={10.98 * U} width="100%" height={0.27 * U} fill={BLUE} />
       {DOTS.map(([x, y]) => <circle key={`${x}-${y}`} cx={(x + 0.045) * U} cy={(y + 0.045) * U} r={0.045 * U} fill="#B9CCEB" />)}
+      </>}
       {scene.khoi.map((i, n) => {
         if (i.loai === "khoi") return <Block key={n} i={i} />;
         if (i.loai === "hinh") return <image key={n} href={picture(i.anh)} x={i.x * U} y={i.y * U} width={i.w * U} height={i.h * U} />;
