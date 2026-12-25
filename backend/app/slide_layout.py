@@ -1004,6 +1004,8 @@ def backdrop(look: dict) -> list[dict]:
     if look.get("nen"):
         put(0, 0, W, H, NHAT, name="Nền")
     kieu = look["kieu"]
+    if kieu.startswith("tep:"):
+        return out  # nền nằm ở từng slide, lấy từ tệp của giáo viên
     if kieu == "goc":
         put(14.6, -3.6, 8.2, 8.2, soft, "oval", name="Vòng nền")
         put(0, 10.98, W, 0.27, XANH, name="Dải chân")
@@ -1048,7 +1050,11 @@ def compose(slides: list[dict], deck: dict) -> tuple[list[dict], list[dict], lis
     """Trả về (nội dung sau khi tách, cảnh của từng slide, lỗi bố cục còn lại)."""
     from .slide_dang import DANG
     look = deck.get("phong_cach") or slide_style.DEFAULT
-    form_of = DANG[look["kieu"]]
+    if deck.get("mau_tep"):  # theo bố cục, trang trí của tệp giáo viên tải lên
+        from .mau_dang import TheoTep as form_of
+        deck.pop("_phan", None)
+    else:
+        form_of = DANG.get(look["kieu"], Page)
     draw = lambda slide: form_of(slide, deck, len(done) + 1).draw()
     back = slide_style.dye(backdrop(look), look)
     todo, done, scenes, faults, seen = [(s, 0) for s in tidy(slides, deck)], [], [], [], {}
@@ -1060,9 +1066,12 @@ def compose(slides: list[dict], deck: dict) -> tuple[list[dict], list[dict], lis
     while todo:
         s, depth = todo.pop(0)
         page = draw(s)
+        if page.faults and deck.get("mau_tep") and depth < 3 and s["kieu"] != "bang" and (parts := split(s)):  # tách đôi còn hơn rời khỏi dáng của tệp
+            todo[:0] = [(p, depth + 1) for p in parts]
+            continue
         if page.faults and form_of is not Page:  # nhiều chữ quá so với dáng của kiểu này: thử bỏ hình, rồi dùng dáng khung góc rộng hơn
-            for again in (draw(_bare(s)), Page(s, deck, len(done) + 1).draw()):
-                if not again.faults:
+            for again in (lambda: draw(_bare(s)), lambda: Page(s, deck, len(done) + 1).draw()):
+                if not (again := again()).faults:
                     s, page = again.s, again
                     break
         if page.faults and s["kieu"] == "cau_hoi" and s["_lan"] % 2 == 0:  # màn hình đố vui, bong bóng hẹp hơn: không vừa thì dùng khung rộng

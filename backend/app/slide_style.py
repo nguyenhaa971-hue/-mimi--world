@@ -79,6 +79,7 @@ def base(look: dict) -> dict:
 
 STYLES = {"goc": "khung góc", "bo_tron": "thẻ bo tròn", "so_tay": "sổ tay", "toi_gian": "tối giản", "cong_nghe": "cửa sổ công nghệ", "mang_mau": "mảng màu lớn", "truyen_tranh": "truyện tranh", "o_luoi": "ô lưới"}
 DEFAULT = {"mau": "xanh", "kieu": "goc"}
+TEP = "tep:"  # kiểu theo tệp PowerPoint của giáo viên: “tep:<mã>”, tên nằm ở ten_kieu
 
 # ---------- đọc lời dặn ----------
 
@@ -166,11 +167,33 @@ def _own(t: str, own) -> tuple[dict | None, tuple[int, int] | None]:
     return None, None
 
 
+FROM_FILE = re.compile(r"(?<!\w)(?:theo|như|giống|dùng|lấy|áp dụng|vận dụng|ứng dụng|bám)(?: (?!nội dung)[^\s,.;]+){0,3}? (?:bố cục|trang trí|phong cách|kiểu|thiết kế|mẫu|giao diện|dáng)(?: [^\s,.;]+){0,6}? (?:tệp|file|kho(?: slide)?|tải lên|đã tải|up lên|powerpoint|pptx)(?: (?:slide|powerpoint|mà|mình|tôi|em|đã|tải|gửi|lên|của|đi|nhé|nha|trong|kho|cho|hoàn toàn|luôn))*(?!\w)")
+
+
+def _file(t: str, files) -> tuple[dict | None, tuple[int, int]] | None:
+    """“kiểu Bài 17 của mình”, “theo bố cục và trang trí của tệp mình tải lên”: theo một tệp PowerPoint trong Kho slide."""
+    for f in sorted(files, key=lambda f: -len(f["ten"])):
+        if m := re.search(rf"(?<!\w)(?:(?:theo|dùng|sang|như) )*(?:bố cục|kiểu|mẫu|tệp|file|phong cách|thiết kế|giao diện)(?: (?:của|tệp|file|theo|như|mẫu|slide|powerpoint|là))* {re.escape(_tidy(f['ten']))}(?!\w)", t):
+            return f, m.span()
+    if m := FROM_FILE.search(t):
+        return files[0] if files else None, m.span()
+    return None
+
+
 def read(text: str, editing=False, own=()) -> dict:
     """Màu và kiểu mà giáo viên muốn cho cả bộ slide. editing: đang nhắn sửa bộ đã xong, khi đó “cam nhé” cũng là một yêu cầu.
 
     own: các bảng màu giáo viên tự pha. Trả về các khóa có trong lời dặn: mau, rieng, phu, nen, kieu, khac (danh sách thứ muốn đổi khác đi), chua_duoc (điều chưa làm được), con_lai (lời dặn khác, đã bỏ phần về màu)."""
     t, out, spans, wanted = _tidy(text), {}, [], []
+    files, own = [p for p in own if p.get("tep")], [p for p in own if not p.get("tep")]
+    if found := _file(t, files):
+        kind, spot = found
+        t = f"{t[:spot[0]]} , {t[spot[1]:]}"
+        if kind is None:  # muốn theo tệp nhưng Kho chưa có tệp nào rút được bố cục
+            out |= {"khac": ["kieu"], "thieu_tep": True}
+        elif not _denied(t[:spot[0]].rstrip(), ""):
+            out |= {"kieu": TEP + kind["id"], "tep": kind}
+    asked = dict(out)
     mine, spot = _own(t, own)
     if mine:
         if _denied(t[:spot[0]].rstrip(), t[spot[1]:]):
@@ -208,14 +231,14 @@ def read(text: str, editing=False, own=()) -> dict:
         if wanted[-1][1]:
             out["nen"] = True
     if mine:
-        out = {"mau": "rieng", "rieng": mine}
+        out = {**asked, "mau": "rieng", "rieng": mine}
     for m in STYLED.finditer(t):
-        if not _denied(t[:m.start()].rstrip(), t[m.end():]):
+        if not _denied(t[:m.start()].rstrip(), t[m.end():]) and "tep" not in out:
             out["kieu"] = _KIND[m["k"] or m["h"]]
         spans.append(m.span())
     for m in OTHER.finditer(t) if whole else ():
         what = "mau" if (m[1] or m[2] or "") in ("màu", "mầu") else "kieu"
-        if what not in out:
+        if what not in out and what not in out.get("khac", []):
             out.setdefault("khac", []).append(what)
         spans.append(m.span())
     if spans and "mau" not in out and "kieu" not in out and "khac" not in out:  # chỉ nói không thích màu đang dùng
@@ -259,28 +282,53 @@ def choose(request: str, habits: list[str], used: list[dict], own=()) -> dict:
         got = read(wish, own=own)
         if "mau" in got:
             habit = {k: v for k, v in habit.items() if k == "kieu"}
-        habit |= {k: v for k, v in got.items() if k in (*COLORED, "kieu")}
+        habit |= {k: v for k, v in got.items() if k in (*COLORED, "kieu", "tep")}
+    files = [p for p in own if p.get("tep")]
     mau, kieu = _next(MAU, [u.get("mau") for u in used]), _next(KIEU, [u.get("kieu") for u in used])
     look = {"mau": mau, "kieu": kieu, "vi": {"mau": "tu_chon", "kieu": "tu_chon"}}
+    if files and not (used and str(used[0].get("kieu")).startswith(TEP)):  # tệp giáo viên tải lên được dùng xen kẽ với các kiểu có sẵn
+        look = _follow(look, _next(files, [next((f for f in files if TEP + f["id"] == u.get("kieu")), None) for u in used]))
     for source, why in ((habit, "ghi_nho"), (told, "yeu_cau")):
         if "mau" in source:
             look = {k: v for k, v in look.items() if k not in COLORED} | {k: source[k] for k in COLORED if k in source}
             look["vi"] = {**look["vi"], "mau": why}
+            look.pop("mau_tep", None)
         if "kieu" in source:
             look["kieu"], look["vi"] = source["kieu"], {**look["vi"], "kieu": why}
+            look = _follow(look, source["tep"]) if source.get("tep") else _leave(look, mau)
     if told.get("chua_duoc"):
         look["chua_duoc"] = told["chua_duoc"]
+    if told.get("thieu_tep"):
+        look["chua_duoc"] = "bố cục theo tệp vì Kho slide chưa có tệp PowerPoint nào dùng làm mẫu"
     return look
 
 
-def change(look: dict, want: dict) -> dict:
+def _follow(look: dict, file: dict) -> dict:
+    """Theo một tệp: lấy luôn màu của tệp, trừ khi giáo viên đã dặn màu."""
+    look = {**look, "kieu": TEP + file["id"], "ten_kieu": file["ten"]}
+    if file.get("chinh") and (look.get("vi") or {}).get("mau", "tu_chon") == "tu_chon":
+        look = {k: v for k, v in look.items() if k not in COLORED} | {"mau": "rieng", "rieng": {"ten": f"của tệp {file['ten']}", "chinh": file["chinh"], "dam": file.get("dam") or "", "luu_y": file.get("luu_y") or ""}, "mau_tep": True}
+    return look
+
+
+def _leave(look: dict, mau="xanh") -> dict:
+    """Thôi theo tệp: bỏ tên tệp, và bỏ màu của tệp nếu màu đó không phải do giáo viên chọn."""
+    look = {k: v for k, v in look.items() if k != "ten_kieu"}
+    if look.pop("mau_tep", None) and (look.get("vi") or {}).get("mau", "tu_chon") == "tu_chon":
+        look = {k: v for k, v in look.items() if k not in COLORED} | {"mau": mau}
+    return look
+
+
+def change(look: dict, want: dict, files=()) -> dict:
     """Phong cách mới sau lời nhắn sửa."""
     new = {k: v for k, v in look.items() if k != "chua_duoc"} | {"vi": dict(look.get("vi") or {})}
     if "mau" in want:
         new = {k: v for k, v in new.items() if k not in COLORED} | {k: want[k] for k in COLORED if k in want}
         new["vi"]["mau"] = "yeu_cau"
+        new.pop("mau_tep", None)
     if "kieu" in want:
         new["kieu"], new["vi"]["kieu"] = want["kieu"], "yeu_cau"
+        new = _follow(new, want["tep"]) if want.get("tep") else _leave(new)
     for what in want.get("khac", []):
         if what == "mau":
             avoid = {look["mau"], *want.get("bo", [])}
@@ -288,8 +336,9 @@ def change(look: dict, want: dict) -> dict:
             for k in ("phu", "nen", "rieng"):
                 new.pop(k, None)
         else:
-            order = KIEU
-            new["kieu"] = order[(order.index(look["kieu"]) + 1) % len(order)]
+            order = [*KIEU, *(TEP + f["id"] for f in files)]
+            now = new["kieu"] = order[(order.index(look["kieu"]) + 1) % len(order)] if look["kieu"] in order else KIEU[1]
+            new = _follow(new, next(f for f in files if TEP + f["id"] == now)) if now.startswith(TEP) else _leave(new)
         new["vi"][what] = "tu_chon"
     if want.get("chua_duoc"):
         new["chua_duoc"] = want["chua_duoc"]
@@ -302,7 +351,11 @@ def same(a: dict, b: dict) -> bool:
 
 def name(look: dict, full=True) -> str:
     color = base(look)["ten"] + (f" phối {PALETTES[look['phu']]['ten']}" if look.get("phu") else "") + (", nền pha màu" if look.get("nen") else "")
-    return f"màu {color}, kiểu {STYLES[look['kieu']]}" if full else color
+    return f"màu {color}, kiểu {style(look)}" if full else color
+
+
+def style(look: dict) -> str:
+    return STYLES.get(look["kieu"]) or f"theo tệp “{look.get('ten_kieu') or 'của bạn'}”"
 
 
 # ---------- tô màu ----------

@@ -13,7 +13,8 @@ from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.opc.constants import RELATIONSHIP_TYPE as RT
 from pptx.opc.package import Part
 from pptx.opc.packuri import PackURI
-from pptx.oxml.ns import qn
+from pptx.oxml import parse_xml
+from pptx.oxml.ns import nsdecls, qn
 from pptx.util import Emu, Inches, Pt
 
 from . import slide_layout as L, slide_style
@@ -76,7 +77,9 @@ def _slide(prs, layout, scene, pictures):
     named, moved = {}, []
     for item in scene["khoi"]:
         kind = item["loai"]
-        if kind == "khoi":
+        if item.get("lam_nen"):
+            _ground(slide, item, pictures)
+        elif kind == "khoi":
             sp = _shape(slide, item)
             named[item["ten"]] = sp
         elif kind == "chu":
@@ -101,6 +104,19 @@ def _slide(prs, layout, scene, pictures):
             sp.name = f"Khối {name[4:]}"
     if scene["ghi_chu"]:
         slide.notes_slide.notes_text_frame.text = scene["ghi_chu"]
+
+
+def _ground(slide, item, pictures):
+    """Nền lấy từ tệp của giáo viên đặt làm nền thật của slide, bấm vào chữ không bị vướng."""
+    fill = slide.background.fill
+    fill.solid()
+    if item["loai"] == "khoi":
+        fill.fore_color.rgb = RGBColor.from_string(item["nen"])
+        return
+    _, link = slide.part.get_or_add_image_part(io.BytesIO(pictures[item["anh"]]))
+    props = slide._element.cSld.find(qn("p:bg")).find(qn("p:bgPr"))
+    props.remove(props.find(qn("a:solidFill")))
+    props.insert(0, parse_xml(f'<a:blipFill {nsdecls("a", "r")} dpi="0" rotWithShape="1"><a:blip r:embed="{link}"/><a:srcRect/><a:stretch><a:fillRect/></a:stretch></a:blipFill>'))
 
 
 def _paint(shape, item):
@@ -328,10 +344,10 @@ def verify(content: bytes, scenes: list[dict]) -> list[str]:
                 text = flat("".join(r["t"] for line in lines for r in line))
                 if text and text not in have:
                     out.append(f"Slide {n} mất chữ “{text[:30]}”")
-        want, got = sum(i["loai"] == "hinh" for i in scene["khoi"]), [s for s in slide.shapes if s.shape_type is not None and s._element.tag == qn("p:pic")]
+        want, got = sum(i["loai"] == "hinh" and not i.get("lam_nen") for i in scene["khoi"]), [s for s in slide.shapes if s.shape_type is not None and s._element.tag == qn("p:pic")]
         if want != len(got) or any(not s.image.blob for s in got):
             out.append(f"Slide {n} thiếu hình")
-        if any(s.width * s.height > 0.9 * prs.slide_width * prs.slide_height for s in got):
+        if not any(i.get("cua_tep") for i in scene["khoi"]) and any(s.width * s.height > 0.9 * prs.slide_width * prs.slide_height for s in got):
             out.append(f"Slide {n} là một tấm ảnh nguyên trang")
         if slide.shapes.title is None or not slide.shapes.title.text_frame.text.strip():
             out.append(f"Slide {n} không có tiêu đề")

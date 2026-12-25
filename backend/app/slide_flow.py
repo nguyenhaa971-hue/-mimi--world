@@ -626,7 +626,8 @@ def code_error(code: str, slide: dict) -> str:
 def deck_of(user_id: str, d: dict, look: dict | None = None) -> dict:
     """Những gì cả bộ slide dùng chung khi xếp bố cục."""
     name, stock = d["spec"]["ten_bai"], kho_hinh.items(user_id)
-    return {"ten_bai": name, "ten_ngan": name[:70], "chu_de": d.get("chu_de") or "", "hinh": d.get("hinh") or {}, "phong_cach": look or d["phong_cach"],
+    look = look or d["phong_cach"]
+    return {"ten_bai": name, "ten_ngan": name[:70], "chu_de": d.get("chu_de") or "", "hinh": d.get("hinh") or {}, "phong_cach": look, "mau_tep": kho_hinh.pages(user_id, look["kieu"]),
             "gan_hinh": lambda slides: kho_hinh.dress(slides, stock, d.get("robot") or kho_hinh.MIMI, "tin" in norm(d["spec"].get("mon") or "tin").split())}
 
 
@@ -649,6 +650,7 @@ def recolored(user_id: str, data: dict, look: dict) -> list[dict]:
     """Bộ slide đã xong, xem thử bằng màu, kiểu khác. Không lưu gì."""
     return slide_layout.compose(copy.deepcopy(data["slide"]), deck_of(user_id, data, look))[1]
 
+NO_FILE = "Trong Kho slide chưa có tệp PowerPoint nào để lấy bố cục, nên MIMI đổi sang kiểu có sẵn khác. Bạn tải một bộ slide đã làm, có chữ thật và từ 3 slide trở lên, lên trang Kho slide nhé."
 MORE = "Chỉ màu đổi, bố cục và nội dung giữ nguyên. Muốn trang trí, sắp xếp khác hẳn thì nhắn “đổi bố cục khác”; muốn viết lại từ đầu thì nhắn “làm lại slide”."
 
 
@@ -698,7 +700,7 @@ class SlideRunner(Runner):
         with Session() as db:
             before = [j.data for j in db.query(Job).filter(Job.user_id == self.user_id, Job.id != self.id).order_by(Job.created_at.desc()).limit(40) if j.options.get("viec") == "slide"]
         used = [d.get("phong_cach") or slide_style.DEFAULT for d in before if d.get("phong_cach") or d.get("version")]
-        return slide_style.choose(f"{self.data['spec']['yeu_cau_them']} . {self.request}", self.learned, used[:slide_style.NHO], kho_hinh.palettes(self.user_id))
+        return slide_style.choose(f"{self.data['spec']['yeu_cau_them']} . {self.request}", self.learned, used[:slide_style.NHO], kho_hinh.looks(self.user_id))
 
     def _first_robot(self) -> str:
         """Mỗi bộ slide một nhóm robot: theo lời giáo viên, không dặn thì đổi nhóm so với các bộ gần đây."""
@@ -719,8 +721,8 @@ class SlideRunner(Runner):
                 job.options = {k: v for k, v in job.options.items() if k != "loi_mau"}
         if wish:
             _, _, rest = self._redress(wish)
-            if want := slide_style.read(rest, True, kho_hinh.palettes(self.user_id)):
-                self.data["phong_cach"] = slide_style.change(self.data["phong_cach"], want)
+            if want := slide_style.read(rest, True, kho_hinh.looks(self.user_id)):
+                self.data["phong_cach"] = slide_style.change(self.data["phong_cach"], want, kho_hinh.templates(self.user_id))
             self._set()
 
     def _redress(self, note) -> tuple[list[str], str, str]:
@@ -757,13 +759,15 @@ class SlideRunner(Runner):
         return changes, " ".join(([f"{c}." for c in changes]) + said), want["con_lai"]
     def _restyle(self, note) -> tuple[list[str], str, bool]:
         """Phần về màu, kiểu trong lời nhắn sửa. Trả về (điều đã đổi, câu trả lời, còn việc cho AI không)."""
-        d, want = self.data, slide_style.read(note, True, kho_hinh.palettes(self.user_id))
+        d, want = self.data, slide_style.read(note, True, kho_hinh.looks(self.user_id))
         if not want:
             return [], "", True
         old = d.setdefault("phong_cach_truoc", d["phong_cach"])  # chạy lại sau khi bị ngắt vẫn biết màu cũ
-        new = d["phong_cach"] = slide_style.change(old, want)
+        new = d["phong_cach"] = slide_style.change(old, want, kho_hinh.templates(self.user_id))
         self._set()
         cannot = f"Đội chưa làm được {want['chua_duoc']}, vì chữ và hình SGK được dựng cho nền sáng." if want.get("chua_duoc") else ""
+        if want.get("thieu_tep"):
+            cannot = " ".join(x for x in (cannot, NO_FILE) if x)
         if slide_style.same(old, new):
             return [], cannot or f"Bộ slide đang dùng sẵn {slide_style.name(new)} rồi. Bạn muốn màu hay kiểu nào khác thì nhắn tên màu đó nhé.", bool(want["con_lai"])
         return [f"Đổi cả bộ sang {slide_style.name(new)}"], " ".join(x for x in (f"Đã đổi cả bộ sang {slide_style.name(new)}.", MORE if old["kieu"] == new["kieu"] and not want["con_lai"] else "", cannot) if x), bool(want["con_lai"])
@@ -975,7 +979,7 @@ class SlideRunner(Runner):
         with self.step(key, "gau", doing) as done:
             scenes, faults = self._compose()
             robots = sum(any((i.get("anh") or "").startswith("robot_") for i in s["khoi"]) for s in scenes)
-            stock = sum(any((i.get("anh") or "").startswith("kho:") for i in s["khoi"]) for s in scenes)
+            stock = sum(any((i.get("anh") or "").startswith("kho:") and not i.get("cua_tep") for i in s["khoi"]) for s in scenes)
             books = sum((i.get("anh") or "").startswith("sgk:") for s in scenes for i in s["khoi"])
             done["summary"] = f"Xếp {len(scenes)} slide, {len({s['kieu'] for s in scenes})} dạng bố cục" + (f", hình trong Kho ở {stock} slide" if stock else "") + (f", robot ở {robots} slide" if robots else "") + (f", {books} hình từ SGK" if books else "") + (f". Máy thấy {len(faults)} chỗ cần chỉnh" if faults else "")
         return faults
@@ -1143,7 +1147,9 @@ class SlideRunner(Runner):
         look = d["phong_cach"]
         off, why = slide_style.wrong(colors, look), (look.get("vi") or {}).get("mau")
         color = f"màu {slide_style.name(look, False)} " + {"yeu_cau": "như bạn yêu cầu", "ghi_nho": "theo điều bạn đã dặn", "tu_chon": "do MIMI chọn, muốn khác thì nhắn “đổi màu cam”"}.get(why, "theo mẫu của bạn")
-        color = f"CHƯA đúng màu: {off}" if off else f"{color}; kiểu {slide_style.STYLES[look['kieu']]}; đã đo màu trong tệp" + (f"; chưa làm được {look['chua_duoc']}" if look.get("chua_duoc") else "")
+        if look.get("mau_tep"):
+            color = f"màu {slide_style.name(look, False)}, muốn khác thì nhắn “đổi màu cam”"
+        color = f"CHƯA đúng màu: {off}" if off else f"{color}; kiểu {slide_style.style(look)}; đã đo màu trong tệp" + (f"; chưa làm được {look['chua_duoc']}" if look.get("chua_duoc") else "")
         codes = sum(bool(x.get("code")) for s in slides for x in (s, s.get("trai") or {}, s.get("phai") or {}))
         return [
             {"nhom": "Nội dung", "dat": checked and not serious and not code, "chi_tiet": (f"Thỏ Mây đối chiếu với {source}" if checked else "Bản sửa này Thỏ Mây chưa đối chiếu lại") + (f"; {codes} đoạn code, máy {'thấy còn lỗi' if code else 'không thấy lỗi cú pháp'}" if codes else "")},

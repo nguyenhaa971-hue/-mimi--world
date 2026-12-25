@@ -7,18 +7,22 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import logging
 import re
 import unicodedata
 
 from PIL import Image, ImageDraw
 from pptx import Presentation
 
-from . import ai, slide_layout, slide_style
+from . import ai, mau_tep, slide_layout, slide_style
 from .agents import S, arr, enum, obj
 from .db import File, Palette, Session
 from .sources import SourceError, norm
 
+log = logging.getLogger("mimi")
 KIND, HIDDEN = "kho_hinh", "kho_an"  # kho_an: đã xóa khỏi Kho nhưng còn bộ slide cũ đang dùng
+TEMPLATE, PIECE = "kho_mau", "kho_nen"  # tệp PowerPoint lấy làm mẫu bố cục, và các mảnh nền, trang trí tách từ tệp đó
+KINDS = (KIND, HIDDEN, TEMPLATE, PIECE)
 MAX_SIDE, MIN_SIDE, MAX_ITEMS, SHEET = 1200, 80, 200, 24
 MIMI = "mimi"  # robot dựng sẵn của web
 TYPES = ("robot", "do_vat", "trang_tri")
@@ -64,7 +68,8 @@ def _picture(data: bytes) -> tuple[bytes, int, int] | None:
                 return None
             image = raw.convert("RGBA")
     except (OSError, ValueError, Image.DecompressionBombError):
-        return None
+        if b"<svg" not in data[:2000] or not (image := mau_tep.vector(data)):
+            return None
     box = image.getchannel("A").point(lambda v: 255 if v > 8 else 0).getbbox()
     if not box or min(box[2] - box[0], box[3] - box[1]) < MIN_SIDE:
         return None
@@ -89,7 +94,8 @@ def _from_pptx(content: bytes):
     whole = deck.slide_width * deck.slide_height
     for slide in deck.slides:
         for blip in slide._element.iter(f"{A}blip"):
-            rel = slide.part.rels.get(blip.get(f"{R}embed") or "")
+            svg = next((s.get(f"{R}embed") for s in blip.iter() if s.tag.endswith("}svgBlip")), None)
+            rel = slide.part.rels.get(blip.get(f"{R}embed") or svg or "")
             if not rel or rel.is_external:
                 continue
             shape = blip.getparent()
@@ -104,9 +110,11 @@ def _from_pptx(content: bytes):
 
 def add(user_id: str, name: str, content: bytes) -> dict:
     """Tách và cất từng món. Trả về {them, trung, bo}: số món mới, số món đã có, số hình bị bỏ qua."""
-    ext = name.lower().rsplit(".", 1)[-1]
+    ext, plan, old = name.lower().rsplit(".", 1)[-1], None, set()
     if ext == "pptx":
         found = list(_from_pptx(content))
+        plan = _template(user_id, name, content)
+        old = plan.pop("bo", old)
     elif ext in ("png", "jpg", "jpeg", "webp"):
         found = [(content, re.sub(r"[_-]+", " ", name.rsplit(".", 1)[0]), False)]
     else:
@@ -117,13 +125,16 @@ def add(user_id: str, name: str, content: bytes) -> dict:
         room = MAX_ITEMS - sum(f.kind == KIND for f in have.values())
         for data, about, covers in found:
             code = hashlib.sha256(data).hexdigest()[:16]
+            if code in old:  # ảnh chụp bài, code, ảnh nền của bộ slide mẫu: không phải hình để dùng lại
+                skipped += 1
+                continue
             if code in have:
                 same += have[code].kind == KIND
                 if have[code].kind == HIDDEN:  # xóa rồi tải lại: đưa trở lại Kho
                     have[code].kind, new = KIND, new + 1
                 continue
             made = _picture(data)
-            if not made or covers and _solid(data) or new >= room:
+            if not made or covers and _solid(made[0]) or new >= room:
                 skipped += 1
                 continue
             png, w, h = made
@@ -134,9 +145,81 @@ def add(user_id: str, name: str, content: bytes) -> dict:
             db.add(f)
             have[code] = f
             new += 1
-    if not new and not same:
+    if not new and not same and not (plan and plan.get("so_trang")):
         raise SourceError("Không tìm thấy hình nào dùng được trong tệp này. Hình phải là ảnh riêng, mỗi cạnh từ 80 điểm ảnh trở lên.")
-    return {"them": new, "trung": same, "bo": skipped}
+    return {"them": new, "trung": same, "bo": skipped, "mau": plan if plan and plan.get("so_trang") else None}
+
+
+# ---------- tệp PowerPoint làm mẫu bố cục ----------
+
+def _template(user_id: str, name: str, content: bytes) -> dict:
+    """Rút bố cục, trang trí của tệp và cất lại. {ten, so_trang, bo: mã các ảnh thuộc bài cũ}; tệp chỉ có hình rời thì so_trang bằng 0."""
+    code = hashlib.sha256(content).hexdigest()[:16]
+    with Session() as db:
+        for f in db.query(File).filter_by(user_id=user_id, kind=TEMPLATE):
+            if f.meta.get("ma") == code:
+                return {"ten": f.meta["ten"], "so_trang": len(f.meta["trang"]), "bo": set(f.meta.get("bo") or [])}
+    try:
+        plan = mau_tep.read(content)
+    except SourceError:
+        raise
+    except Exception:  # tệp lạ: vẫn lấy được hình rời
+        log.exception("Không rút được bố cục của tệp")
+        return {"so_trang": 0}
+    if not plan["trang"]:
+        return {"so_trang": 0}
+    with Session.begin() as db:
+        taken = {norm(f.meta["ten"]) for f in db.query(File).filter_by(user_id=user_id, kind=TEMPLATE)}
+        base = " ".join(re.sub(r"[_“”\"'()\[\]{},.;:]+", " ", name.rsplit(".", 1)[0]).split())[:36].strip() or "Tệp của mình"
+        label = next(t for t in (base, *(f"{base} {n}" for n in range(2, 99))) if norm(t) not in taken)
+        ids = {}
+        for key, data in plan["hinh"].items():
+            f = File(user_id=user_id, kind=PIECE, name="Trang trí", mime="image/png" if data[:4] == b"\x89PNG" else "image/jpeg", size=len(data), content=data, meta={"ma": key})
+            db.add(f)
+            db.flush()
+            ids[key] = f.id
+        for p in plan["trang"]:
+            for m in p["manh"]:
+                key = m.pop("ma")
+                m |= {"anh": ids[key], "dac": plan["hinh"][key][:4] != b"\x89PNG"}
+        db.add(File(user_id=user_id, kind=TEMPLATE, name=f"{label}.pptx", mime="application/vnd.openxmlformats-officedocument.presentationml.presentation", size=len(content), content=content,
+                    meta={"ma": code, "ten": label, "trang": plan["trang"], "mau": plan["mau"], "bo": sorted(plan["bo"]), "manh": list(ids.values())}))
+    return {"ten": label, "so_trang": len(plan["trang"]), "bo": plan["bo"]}
+
+
+def templates(user_id: str) -> list[dict]:
+    """Các tệp làm mẫu bố cục, mới nhất đứng đầu."""
+    with Session() as db:
+        return [{"tep": True, "id": f.id, "ten": f.meta["ten"], "so_trang": len(f.meta["trang"]), **(f.meta.get("mau") or {})} for f in db.query(File).filter_by(user_id=user_id, kind=TEMPLATE).order_by(File.created_at.desc(), File.id)]
+
+
+def pages(user_id: str, kieu: str) -> list[dict] | None:
+    """Các trang mẫu của kiểu “tep:<mã>”. Tệp đã bị xóa thì None, slide lùi về kiểu khung góc."""
+    if not kieu.startswith(slide_style.TEP):
+        return None
+    with Session() as db:
+        f = db.query(File).filter_by(user_id=user_id, kind=TEMPLATE, id=kieu.removeprefix(slide_style.TEP)).first()
+        return f.meta["trang"] if f else None
+
+
+def looks(user_id: str) -> list[dict]:
+    """Mọi thứ giáo viên có thể gọi tên khi dặn về màu, kiểu: bộ màu tự pha và tệp mẫu."""
+    return [*palettes(user_id), *templates(user_id)]
+
+
+def drop_template(user_id: str, template_id: str) -> bool:
+    """Xóa tệp mẫu; mảnh trang trí mà bộ slide cũ còn dùng thì giữ lại. Trả về có tệp đó không."""
+    from .slide_flow import SCENE
+    with Session.begin() as db:
+        f = db.query(File).filter_by(user_id=user_id, kind=TEMPLATE, id=template_id).first()
+        if not f:
+            return False
+        scenes = b"".join(c for (c,) in db.query(File.content).filter_by(user_id=user_id, kind=SCENE))
+        gone = [i for i in f.meta["manh"] if i.encode() not in scenes]
+        for n in range(0, len(gone), 200):
+            db.query(File).filter(File.user_id == user_id, File.kind == PIECE, File.id.in_(gone[n:n + 200])).delete(synchronize_session=False)
+        db.delete(f)
+    return True
 
 
 # ---------- nhận diện ----------
@@ -241,7 +324,8 @@ def wish(text: str, stock: list[dict]) -> dict:
     t = norm(text)
     if groups and STOCK.search(t) and not SLIDE.search(t) and "?" not in text and not re.search(r"\b(?:khong|dung co|bo) (?:dung |lay |can )?(?:\w+ )*kho\b", t) and not re.search(r"\b(?:sua|xoa|viet|ngan|bot|cau hoi|bai tap|noi dung|mau|kieu|phong cach)\b", t):
         # “vận dụng đa dạng hơn đồ họa trong kho slide”: đổi robot, và nếu đòi đa dạng thì đổi cả bố cục
-        return {"robot": "kho", "con_lai": "đổi bố cục khác" if re.search(r"\b(?:da dang|sang tao|phong phu|moi me|khac|bo cuc|trang tri)\b", t) else ""}
+        follow = re.search(r"\b(?:theo|giong|nhu)\b.*\b(?:bo cuc|trang tri|thiet ke|dang)\b", t)
+        return {"robot": "kho", "con_lai": "theo mẫu trong kho slide" if follow else "đổi bố cục khác" if re.search(r"\b(?:da dang|sang tao|phong phu|moi me|khac|bo cuc|trang tri)\b", t) else ""}
     for part in re.split(r"(?<=[.;,!?\n])\s*|\s+(?:và|với lại|rồi|đồng thời)\s+", text):
         t = f" {' '.join(norm(part).split())} "
         t = " ".join(re.sub(r"[^\w\s]", " ", t).split())

@@ -283,6 +283,8 @@ details ul { padding-left: 20px; margin-top: 8px; display: grid; gap: 6px; }
 .pick-look { justify-self: start; }
 .stock-group { display: grid; gap: 8px; margin-top: 8px; }
 .stock-group h3 { margin: 0; font-size: 1rem; }
+.plans { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.plans .row { align-items: center; }
 .stock { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; align-items: start; }
 .stock > .open { grid-column: 1 / -1; display: grid; grid-template-columns: 150px minmax(0, 560px); gap: 12px; align-items: start; }
 .thumb { width: 100%; padding: 8px; display: grid; gap: 6px; border: 1.5px solid var(--line); border-radius: 8px; background: #fff; text-align: left; font-size: .88rem; line-height: 1.35; cursor: pointer; }
