@@ -69,6 +69,46 @@ def quick_slide(text: str, profile: dict) -> dict | None:
     return spec and {**spec, "yeu_cau_them": text.strip(), "so_slide": int(count[1]) if count else 0, "kem_giao_an": both}
 
 
+REMAKE = re.compile(rf"\b(lam|soan|tao|viet|thiet ke|dung) (moi |lai )(moi |lai )?((giup|cho|minh|em|toi|ca|toan bo|mot|1|bo|cai|\d+) )*{SLIDES}\b|\b(lam|soan|tao|viet|thiet ke|dung|ra)( (giup|cho|minh|em|mot|1|them))* (bo ({SLIDES} )?|{SLIDES} )(khac|moi)\b(?! ve)")
+
+
+MAKE_NEW = re.compile(rf"\b(lam|soan|tao|viet|thiet ke|dung|ra)( (giup|cho|minh|em|toi|mot|1|lai|bo|cai|\d+))* {SLIDES} (?:(?:cho|cua|ve) )?bai \d")  # “thiết kế slide bài 20”: gọi tên bài là giao việc mới
+
+
+def remake(text: str) -> bool:
+    """“Làm lại slide bài 20 màu cam”: muốn một bộ soạn mới, không phải tô lại bộ cũ. “Làm lại slide 5” chỉ là sửa một slide."""
+    t = norm(text)
+    one = re.search(rf"\b({SLIDES}|trang)( so| thu)? \d", t)
+    kept = re.search(r"\b(giu (nguyen |lai )?noi dung|noi dung (thi )?(van )?giu)\b", t)
+    return "?" not in text and not one and not kept and bool(REMAKE.search(t) or MAKE_NEW.search(t))
+
+
+def _afresh(user_id, text, jobs, history, profile) -> dict | None:
+    """Mở việc mới cho bộ slide cần làm lại. Bộ cũ còn nguyên, bộ mới được viết lại từ sách và tự chọn bố cục, robot khác."""
+    if not remake(text) or (whole := quick_slide(text, profile)) and whole["kem_giao_an"]:
+        return None
+    number = lambda name: re.findall(r"\bbai (\d+)", norm(name or ""))
+    spec_of = lambda j: j.data.get("spec") or {}
+    said = hieu_y.facts(text)
+    old = [j for j in jobs if j.options.get("viec") == "slide" and _editable(j)]
+    if number(text):
+        old = [j for j in old if number(spec_of(j).get("ten_bai")) == number(text) and (not said["lop"] or said["lop"] in re.findall(r"\d+", str(spec_of(j).get("lop"))))]
+    job = _latest(old, history)
+    if not job:
+        return None
+    if not number(text):  # “làm lại slide cho ngắn hơn”: có lời dặn cụ thể về bộ đang nói tới thì là sửa bộ đó
+        rest = REMAKE.sub(" ", norm(text))
+        look = slide_style.read(text, True, kho_hinh.palettes(user_id))
+        rest = REMAKE.sub(" ", norm(look["con_lai"])) if look else rest
+        if len(slide_style.SMALL.sub(" ", FILLER.sub(" ", rest)).split()) > 1:
+            return None
+    spec = spec_of(job)
+    count = re.search(r"\b(\d{1,2}) (?:slides?|trang slide)\b", re.sub(r"\bbai \d+", " ", norm(text)))
+    asked = {**{k: spec.get(k, v) for k, v in (("loai", "bai_hoc"), ("ten_bai", ""), ("mon", ""), ("lop", ""), ("cap", ""), ("bo_sach", ""), ("so_tiet", 0), ("phut_moi_tiet", 45))}, "yeu_cau_them": text.strip(), "cau_hoi": "", "so_slide": int(count[1]) if count else 0}
+    return start_slides(user_id, text, asked, profile, [x["id"] for x in job.options.get("sources") or []],
+                        f"{ACCEPTED}Nô tài cho đội soạn một bộ slide {asked['ten_bai']} mới từ đầu, bố cục khác bộ trước. Bộ cũ vẫn giữ nguyên. Lần sau nếu chỉ cần đổi màu bộ đang có, hoàng thượng nhắn “đổi màu cam” là xong ngay, không tốn lượt AI.")
+
+
 PHOTO_OFFER = "Chuyển thành Word, giữ đúng nội dung"
 CONVERT = re.compile(r"\b(danh may|danh lai|go (lai|ra|thanh|cho)|chep (lai|ra|thanh)|nhan (dien|dang)|scan|ocr|so hoa|lay chu|trich chu|(chuyen|doi|xuat|lam|viet|cho).{0,40}\b(sang|thanh|ra|qua|ve|to) (file |ban |dang |tep )*(word|docx?)|pdf (sang |ra |ve |thanh |qua |to |2 )?(file )?(word|docx?))\b|^(ra |sang |chuyen )?(file )?(word|docx?)( nhe| di| giup minh)?$")
 MAKING = re.compile(r"\b(soan|slides?|power ?point|(ra|tao) (them )?(bo )?(de|cau hoi)|lam (bo )?de|giai|tom tat|dich|tron|phan tich|nhan xet|cham bai|dap an cho|dua (tren|vao)|theo (noi dung|bai))\b")
@@ -198,6 +238,8 @@ def reply(user_id: str, text: str, attached: list[str], talk_id: str | None = No
     files = [f for f in files if not (f.meta or {}).get("kin") or f.id in attached]
     shown, open_ = {m.job_id for m in history}, {j.id: j for j in jobs}
     if not attached and not _waiting([j for j in jobs if j.id in shown]):  # việc chờ ở phiên khác không cản việc mới, trừ khi là cùng một bài
+        if done := _afresh(user_id, text, jobs, history, profile):
+            return done
         if done := _recolor(user_id, text, jobs, history, profile):
             return done
         if (spec := quick_slide(text, profile)) and not _asked_again(spec, "slide", open_):
@@ -588,7 +630,7 @@ def _meant(text, what, said, raw, answer, names, history):
             return None
         hit = named or latest
         return hit if hit in ready else None
-    if what == "anh_word":
+    if what == "anh_word" or what == "slide" and remake(text):
         return None
     # giao việc mới trùng với việc đã xong thì là sửa việc đó
     for j in [x for x in (named, latest) if x in ready]:
@@ -614,8 +656,7 @@ def _recolor(user_id, text, jobs, history, profile) -> dict | None:
     if "?" in text and not dress and not {"mau", "kieu"} & set(look):  # chỉ hỏi về màu thì để MIMI trả lời
         return None
     if _editable(job):
-        spec = quick_slide(text, profile)
-        return None if spec and norm(spec["ten_bai"]) != norm((job.data.get("spec") or {}).get("ten_bai") or "") else _revise(user_id, job, text, "")
+        return None if quick_slide(text, profile) or remake(text) else _revise(user_id, job, text, "")  # “làm slide bài 20 màu cam” là làm bộ mới
     if quick_slide(text, profile) or job.status not in (*BUSY, "PAUSED", "FAILED"):
         return None
     with Session.begin() as db:

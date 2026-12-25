@@ -111,7 +111,7 @@ function ColorField({ name, value, auto, onChange }: { name: string; value: stri
 /* Đổi màu bộ slide đã xong: xem thử ngay trên chính các slide đó, ưng mới tạo bản mới */
 export function Recolor({ job, look, busy, onUse }: { job: string; look: Look; busy: boolean; onUse: (text: string) => void }) {
   const [open, setOpen] = useState(false);
-  if (!open) return <button className="btn btn-soft pick-look" onClick={() => setOpen(true)}>Đổi màu, đổi kiểu</button>;
+  if (!open) return <button className="btn btn-soft pick-look" onClick={() => setOpen(true)}>Đổi màu, đổi bố cục</button>;
   return <Try job={job} look={look} busy={busy} onUse={onUse} close={() => setOpen(false)} />;
 }
 
@@ -138,14 +138,14 @@ function Try({ job, look, busy, onUse, close }: { job: string; look: Look; busy:
   };
   return (
     <div className="panel">
-      <h2>Đổi màu, đổi kiểu</h2>
+      <h2>Đổi màu, đổi bố cục</h2>
       <PaletteButtons data={data} value={pick} onPick={setMau} />
       <StyleButtons data={data} value={kieu} onPick={setKieu} />
       <Fault>{trouble}</Fault>
       {changed && !pick && <p className="muted">Bộ màu đang dùng đã bị xóa khỏi Kho. Chọn một bộ màu ở trên để xem thử.</p>}
       {changed && seen && <div className="samples">{seen.slice(0, 6).map((s, n) => <Slide key={n} scene={s} label={`Xem thử slide ${n + 1}`} />)}</div>}
-      <div className="row"><button className="btn" disabled={busy || !changed || !seen} onClick={use}>Dùng cho cả bộ</button><button className="btn-text" onClick={close}>Thôi</button><small>Nội dung giữ nguyên, không tốn lượt AI.</small></div>
-      <small>Muốn tự pha màu thì vào <a href="#/kho-slide">Kho slide</a>.</small>
+      <div className="row"><button className="btn" disabled={busy || !changed || !seen} onClick={use}>Dùng cho cả bộ</button><button className="btn-text" onClick={close}>Thôi</button><small>Chọn kiểu khác thì bố cục, trang trí đổi hẳn. Nội dung giữ nguyên, không tốn lượt AI.</small></div>
+      <small>Muốn viết lại nội dung thì nhắn MIMI “làm lại slide”. Muốn tự pha màu thì vào <a href="#/kho-slide">Kho slide</a>.</small>
     </div>
   );
 }

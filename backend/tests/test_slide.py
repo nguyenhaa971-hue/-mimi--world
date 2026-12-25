@@ -534,6 +534,62 @@ def test_khong_dan_thi_moi_bo_mot_ve_va_nho_mau_quen_dung():
     assert slide_style.choose("làm slide bài 7 màu cam", ["Từ nay slide dùng màu hồng"], [first])["mau"] == "cam"
 
 
+def test_moi_kieu_mot_bo_cuc_khac_han():
+    """Đổi kiểu mà tiêu đề, hình, các ý vẫn nằm chỗ cũ thì giáo viên thấy như chỉ đổi màu."""
+    places = {}
+    for kieu in slide_style.STYLES:
+        _, scenes, faults = slide_layout.compose(deck()[:3] + deck()[8:], {"ten_bai": "Bài 5", "phong_cach": {"mau": "xanh", "kieu": kieu}})
+        assert faults == []
+        places[kieu] = [tuple(next((round(i["x"]), round(i["y"]), round(i["w"])) for i in x["khoi"] if i.get("tieu_de"))) + tuple(next(((round(i["x"]), round(i["y"])) for i in x["khoi"] if i["loai"] == "hinh"), ())) for x in scenes]
+    for a in places:
+        for b in places:
+            assert a == b or sum(p != q for p, q in zip(places[a], places[b])) * 2 >= len(places[a]), (a, b)
+
+
+def test_cung_mot_mau_thi_bo_sau_van_khac_bo_cuc():
+    used = []
+    for _ in slide_style.STYLES:
+        used.insert(0, slide_style.choose("làm slide bài 5 màu cam", [], used))
+    assert {u["mau"] for u in used} == {"cam"} and len({u["kieu"] for u in used}) == len(slide_style.STYLES)
+
+
+@pytest.mark.parametrize("text, moi", [
+    ("làm lại slide bài 20 câu lệnh lặp for cho mình, mình muốn màu cam", True), ("lam lai slide bai 20 mau cam", True), ("làm lại cả bộ slide màu tím", True), ("làm bộ slide khác", True), ("làm lại 25 slide bài 20", True),
+    ("thiết kế slide bài 20 câu lệnh lặp for cho mình kết hợp cả phiếu bài tập vào slide và có các câu hỏi phụ củng cố", True), ("sửa slide bài 20 cho dễ hơn", False),
+    ("làm lại slide 5", False), ("đổi màu cam", False), ("thêm slide mới về vòng lặp", False), ("làm lại bộ slide, giữ nguyên nội dung, đổi bố cục", False), ("làm bộ đề mới", False),
+])
+def test_lam_lai_slide_la_lam_bo_moi(text, moi):
+    assert chat.remake(text) == moi
+
+
+@pytest.mark.parametrize("text", ["làm lại slide bài 5 cho mình, mình muốn màu cam", "làm lại slide đi, màu cam", "làm slide bài 5 tin học 7 màu cam"])
+def test_nhan_lam_lai_thi_viet_bo_moi(api, fake, text):
+    fake.answers = slide_answers()
+    old = slide_job(api)
+    before = kinds(fake).count("slide_write")
+    new = wait(api, send(api, text)["job"]["id"])
+    assert new["id"] != old["id"] and new["version"] == 1 and kinds(fake).count("slide_write") > before
+    assert new["phong_cach"]["mau"] == "cam" and new["phong_cach"]["kieu"] != old["phong_cach"]["kieu"]
+    assert api.get(f"/api/jobs/{old['id']}").json()["version"] == 1
+
+
+@pytest.mark.parametrize("text", ["đổi bố cục khác", "slide vẫn giống hệt cái cũ"])
+def test_doi_bo_cuc_giu_noi_dung(api, fake, text):
+    fake.answers = slide_answers()
+    old = slide_job(api)
+    before = len(kinds(fake))
+    assert send(api, text)["job"]["id"] == old["id"]
+    new = wait(api, old["id"])
+    assert new["version"] == 2 and len(kinds(fake)) == before and new["phong_cach"]["kieu"] != old["phong_cach"]["kieu"]
+
+
+def test_bo_slide_trung_va_phan_tiep_nhac_lai():
+    a = s("khai_niem", "Cú pháp for", y=["Biến i lần lượt nhận giá trị từ 0 đến n-1", "Khối lệnh lùi vào"])
+    again, more = s("khai_niem", "Cú pháp lệnh for (tiếp)", y=["Biến `i` lần lượt nhận giá trị từ 0 đến n-1"]), s("khai_niem", "Cú pháp for (tiếp)", y=["Khối lệnh lùi vào", "Lặp đúng n lần"])
+    out, said = slide_flow.once([a, copy.deepcopy(a), again, more])
+    assert [x["tieu_de"] for x in out] == ["Cú pháp for", "Cú pháp for (tiếp)"] and out[1]["y"] == ["Lặp đúng n lần"] and len(said) == 2
+
+
 def test_nen_toi_thi_noi_that(api, fake):
     fake.answers = slide_answers()
     job = slide_job(api)
@@ -664,6 +720,20 @@ def test_nho_ai_dat_ten_hinh_mot_luot(api, fake):
     assert (row["ten"], row["tu_khoa"], row["biet"]) == ("Chiếc lá xanh", "môi trường, lá cây", True)
     assert ok(api.post("/api/kho-hinh/nhan-dien"))["so"] == 0 and len(fake.calls) == calls + 1
     assert api.post("/api/kho-hinh", files={"file": ("x.pptx", b"khong phai")}).status_code == 400
+
+
+def test_bo_cu_nhan_dung_kho_slide_thi_dung_that(api, fake):
+    """Bộ làm xong trước khi tải hình lên Kho: nhắn “dùng đồ họa trong kho slide” phải đổi sang hình của giáo viên, không tốn lượt AI."""
+    fake.answers = slide_answers()
+    old = slide_job(api)
+    assert not any(a.startswith("kho:") for x in drawn(api, old, 1) for a in x)
+    fill_stock(api)
+    before = len(kinds(fake))
+    ok(api.post(f"/api/jobs/{old['id']}/revise", json={"text": "oki nhưng mình muốn bạn vận dụng sáng tạo và đa dạng hơn những đồ họa có trong kho slide"}))
+    new = wait(api, old["id"])
+    shown = [a for x in drawn(api, new, 2) for a in x]
+    assert new["version"] == 2 and len(kinds(fake)) == before and any(a.startswith("kho:") for a in shown) and not any(a.startswith("robot_") for a in shown)
+    assert new["phong_cach"]["kieu"] != old["phong_cach"]["kieu"]
 
 
 def test_tu_pha_bo_mau_roi_goi_ten(api, fake):

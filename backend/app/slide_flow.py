@@ -237,6 +237,28 @@ def thin(rows: list[dict], spec) -> str:
     return "; ".join(out)
 
 
+def once(slides: list[dict]) -> tuple[list[dict], list[str]]:
+    """Bỏ slide trùng: y hệt một slide trước, hoặc phần “(tiếp)” chỉ nhắc lại ý đã có. Trả về (các slide, điều đã bỏ)."""
+    words = lambda x: norm(slide_layout.plain(x or ""))
+    whole = lambda s: (s["kieu"], *(words(json.dumps(s.get(k), ensure_ascii=False)) if s.get(k) else "" for k in ("tieu_de", "y", "cau_hoi", "code", "lua_chon", "cot", "hang", "trai", "phai", "nut", "hinh", "ket_qua")))
+    out, said, seen, told = [], [], set(), {}
+    for s in slides:
+        title = f"“{slide_layout.plain(s['tieu_de'])[:60]}”"
+        if s["kieu"] not in ("mo_dau", "chia_phan", "ket_thuc") and whole(s) in seen:
+            said.append(f"Bỏ slide {title} vì trùng slide trước")
+            continue
+        if s["tieu_de"].endswith("(tiếp)") and s.get("y"):
+            new = [r for r in s["y"] if not any(difflib.SequenceMatcher(None, words(r), old).ratio() > 0.85 for old in told.get(s["kieu"], []))]
+            if not new and not (s.get("cau_hoi") or s.get("code") or s.get("hinh")):
+                said.append(f"Bỏ slide {title} vì chỉ nhắc lại ý đã có")
+                continue
+            s = {**s, "y": new}
+        seen.add(whole(s))
+        told.setdefault(s["kieu"], []).extend(words(r) for r in s.get("y") or [])
+        out.append(s)
+    return out, said
+
+
 def tried(slides: list[dict]) -> list[dict]:
     """Máy tính thử code: ket_qua sai thì thay bằng kết quả thật, câu hỏi về code thì ghi kết quả thật cạnh đáp án cho giáo viên."""
     scenes = [s for s in slides if s["kieu"] == "tinh_huong" and re.fullmatch(r"(?i)\s*tình huống\s*\d*\s*", s.get("nhan") or "")]
@@ -605,7 +627,7 @@ def deck_of(user_id: str, d: dict, look: dict | None = None) -> dict:
     """Những gì cả bộ slide dùng chung khi xếp bố cục."""
     name, stock = d["spec"]["ten_bai"], kho_hinh.items(user_id)
     return {"ten_bai": name, "ten_ngan": name[:70], "chu_de": d.get("chu_de") or "", "hinh": d.get("hinh") or {}, "phong_cach": look or d["phong_cach"],
-            "gan_hinh": lambda slides: kho_hinh.dress(slides, stock, d.get("robot") or kho_hinh.MIMI)}
+            "gan_hinh": lambda slides: kho_hinh.dress(slides, stock, d.get("robot") or kho_hinh.MIMI, "tin" in norm(d["spec"].get("mon") or "tin").split())}
 
 
 SAMPLE = [
@@ -626,6 +648,9 @@ def sample(user_id: str, look: dict) -> list[dict]:
 def recolored(user_id: str, data: dict, look: dict) -> list[dict]:
     """Bộ slide đã xong, xem thử bằng màu, kiểu khác. Không lưu gì."""
     return slide_layout.compose(copy.deepcopy(data["slide"]), deck_of(user_id, data, look))[1]
+
+MORE = "Chỉ màu đổi, bố cục và nội dung giữ nguyên. Muốn trang trí, sắp xếp khác hẳn thì nhắn “đổi bố cục khác”; muốn viết lại từ đầu thì nhắn “làm lại slide”."
+
 
 class SlideRunner(Runner):
     def run(self):
@@ -673,12 +698,10 @@ class SlideRunner(Runner):
         with Session() as db:
             before = [j.data for j in db.query(Job).filter(Job.user_id == self.user_id, Job.id != self.id).order_by(Job.created_at.desc()).limit(40) if j.options.get("viec") == "slide"]
         used = [d.get("phong_cach") or slide_style.DEFAULT for d in before if d.get("phong_cach") or d.get("version")]
-        return slide_style.choose(f"{self.data['spec']['yeu_cau_them']} . {self.request}", self.learned, used[:len(slide_style.ROTA)], kho_hinh.palettes(self.user_id))
+        return slide_style.choose(f"{self.data['spec']['yeu_cau_them']} . {self.request}", self.learned, used[:slide_style.NHO], kho_hinh.palettes(self.user_id))
 
     def _first_robot(self) -> str:
         """Mỗi bộ slide một nhóm robot: theo lời giáo viên, không dặn thì đổi nhóm so với các bộ gần đây."""
-        if self.data.get("version"):
-            return kho_hinh.MIMI
         stock = kho_hinh.items(self.user_id)
         for told in (f"{self.data['spec']['yeu_cau_them']}. {self.request}", *self.learned):
             if (want := kho_hinh.wish(told, stock).get("robot")) and want != "khac":
@@ -708,7 +731,10 @@ class SlideRunner(Runner):
             return [], "", note
         old, changes, said = d["robot"], [], []
         if group := want.get("robot"):
+            if group == "kho":  # “dùng đồ họa trong Kho slide”
+                group = "khac" if old == kho_hinh.MIMI else old
             new = kho_hinh.next_set(stock, [], old) if group == "khac" else group
+            d["robot_vi"] = "yeu_cau"
             label = lambda g: "robot có sẵn của web" if g == kho_hinh.MIMI else f"nhóm “{g}”"
             if new == old:
                 said.append(f"Bộ slide đang dùng {label(old)}" + (", trong Kho hình chưa có nhóm robot nào khác. Bạn tải thêm ở trang Kho slide nhé." if group == "khac" else " rồi."))
@@ -740,7 +766,7 @@ class SlideRunner(Runner):
         cannot = f"Đội chưa làm được {want['chua_duoc']}, vì chữ và hình SGK được dựng cho nền sáng." if want.get("chua_duoc") else ""
         if slide_style.same(old, new):
             return [], cannot or f"Bộ slide đang dùng sẵn {slide_style.name(new)} rồi. Bạn muốn màu hay kiểu nào khác thì nhắn tên màu đó nhé.", bool(want["con_lai"])
-        return [f"Đổi cả bộ sang {slide_style.name(new)}"], " ".join(x for x in (f"Đã đổi cả bộ sang {slide_style.name(new)}.", cannot) if x), bool(want["con_lai"])
+        return [f"Đổi cả bộ sang {slide_style.name(new)}"], " ".join(x for x in (f"Đã đổi cả bộ sang {slide_style.name(new)}.", MORE if old["kieu"] == new["kieu"] and not want["con_lai"] else "", cannot) if x), bool(want["con_lai"])
 
     # ---- đọc nguồn, viết ----
 
@@ -893,7 +919,7 @@ class SlideRunner(Runner):
             missing = [n for n in range(1, len(rows) + 1) if str(n) not in d["viet"]]
             if len(missing) > max(1, len(rows) // 10):
                 raise ai.AIError("output", f"AI mới viết được {len(rows) - len(missing)}/{len(rows)} slide. Phần đã viết vẫn còn.")
-            d["slide"] = [d["viet"][str(n)] for n in range(1, len(rows) + 1) if n not in missing]
+            d["slide"], _ = once([d["viet"][str(n)] for n in range(1, len(rows) + 1) if n not in missing])
             if missing:
                 d["brief"]["can_giao_vien_xac_nhan"] = [*d["brief"]["can_giao_vien_xac_nhan"], "AI chưa viết được slide: " + "; ".join(slide_layout.plain(rows[n - 1]["tieu_de"]) for n in missing)]
             d.pop("viet")  # dàn ý giữ lại để biết câu nào tự thêm
@@ -1024,6 +1050,10 @@ class SlideRunner(Runner):
     def revise_slides(self) -> bool:
         d, note = self.data, self.data["revision"]
         dressed, told, rest = self._redress(note)
+        if d["robot"] == kho_hinh.MIMI and d.get("robot_vi") != "yeu_cau" and kho_hinh.sets(kho_hinh.items(self.user_id)):
+            d["robot"] = self._first_robot()  # bộ làm trước khi có Kho hình: từ bản này dùng robot của giáo viên
+            if d["robot"] != kho_hinh.MIMI:
+                dressed.append(f"Dùng robot trong Kho slide của bạn, nhóm “{d['robot']}”")
         styled, said, more = self._restyle(rest) if rest else ([], "", False)
         styled, said, note_ = dressed + styled, " ".join(x for x in (told, said) if x), rest or note
         if not more:  # chỉ đổi màu, kiểu: nội dung giữ nguyên nên không tốn lượt AI, không phải soát lại
@@ -1044,6 +1074,8 @@ class SlideRunner(Runner):
                 self._note("Lần sửa đầu chưa đổi được gì, đang làm lại")
                 problem = "LẦN TRƯỚC bạn trả về nội dung y như cũ nên bộ slide chưa đổi gì. Lần này phải sửa thật."
             if changes:
+                new, dropped = once(new)
+                changes += dropped
                 d["slide"], d["hinh"] = new, {**(d.get("hinh") or {}), **cuts}
             done["summary"] = "Đã sửa: " + "; ".join(changes) if changes else "Chưa sửa được: " + (answer["tra_loi"].strip() or "AI không đổi gì.")
         if changes:

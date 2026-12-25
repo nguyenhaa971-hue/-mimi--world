@@ -24,6 +24,7 @@ MIMI = "mimi"  # robot dựng sẵn của web
 TYPES = ("robot", "do_vat", "trang_tri")
 LOOKS = ("3d", "phang", "ca_hai")
 NEAR = {"may_tinh": ("máy tính", "laptop"), "sach": ("sách",), "bong_den": ("ý tưởng", "gợi ý"), "muc_tieu": ("mục tiêu",)}
+ANY_TIN = ("máy tính", "laptop", "bàn phím", "chuột", "sách")  # bài Tin học nào cũng hợp
 MOST = 4  # một hình robot xuất hiện tối đa bấy nhiêu lần ở các slide nội dung
 A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
@@ -230,10 +231,17 @@ def _strip(text: str) -> str:
     return unicodedata.normalize("NFC", text).lower()
 
 
+STOCK = re.compile(r"\bkho (?:slide|hinh|do hoa|item|anh)\b")
+
+
 def wish(text: str, stock: list[dict]) -> dict:
     """Lời dặn về hình: robot (tên nhóm, “khac”, hoặc robot của web), dat ([(số slide, mã hình)]), con_lai (phần còn lại của lời dặn)."""
     out, rest = {}, []
     groups = sets(stock)
+    t = norm(text)
+    if groups and STOCK.search(t) and not SLIDE.search(t) and "?" not in text and not re.search(r"\b(?:khong|dung co|bo) (?:dung |lay |can )?(?:\w+ )*kho\b", t) and not re.search(r"\b(?:sua|xoa|viet|ngan|bot|cau hoi|bai tap|noi dung|mau|kieu|phong cach)\b", t):
+        # “vận dụng đa dạng hơn đồ họa trong kho slide”: đổi robot, và nếu đòi đa dạng thì đổi cả bố cục
+        return {"robot": "kho", "con_lai": "đổi bố cục khác" if re.search(r"\b(?:da dang|sang tao|phong phu|moi me|khac|bo cuc|trang tri)\b", t) else ""}
     for part in re.split(r"(?<=[.;,!?\n])\s*|\s+(?:và|với lại|rồi|đồng thời)\s+", text):
         t = f" {' '.join(norm(part).split())} "
         t = " ".join(re.sub(r"[^\w\s]", " ", t).split())
@@ -282,15 +290,22 @@ def _about(item: dict, title: str, body: str) -> int:
     return best
 
 
-def dress(slides: list[dict], stock: list[dict], group: str) -> None:
-    """Gắn hình trong Kho vào slide (trường _mon). Robot: đúng một nhóm, chọn hình theo tư thế. Đồ vật: chỉ khi nội dung nhắc tới."""
+def dress(slides: list[dict], stock: list[dict], group: str, tin=False) -> None:
+    """Gắn hình trong Kho vào slide (trường _mon). Robot: đúng một nhóm, chọn hình theo tư thế, không để một hình lặp nhiều lần.
+
+    Đồ vật: khi nội dung nhắc tới; bài Tin học (tin) thì slide còn trống hình được thêm máy tính, laptop, sách. Họa tiết trang trí: slide mở đầu, chia phần, kết thúc (trường _canh)."""
     by_id = {i["id"]: i for i in stock}
     robots = sets(stock).get(group) or []
     look = next((i["dang"] for i in robots if i["dang"] != "ca_hai"), "3d")
     things = [i for i in stock if i["loai"] == "do_vat" and i["dung"] and i["biet"] and i["dang"] in (look, "ca_hai")]
     count, last, added = {}, None, 0
+    general = [i for i in things if tin and any(w in _strip(i["tu_khoa"]) for w in ANY_TIN)]
+    decor = [i for i in stock if i["loai"] == "trang_tri" and i["dung"] and i["biet"] and i["dang"] in (look, "ca_hai")] if robots else []
     for s in slides:
         s.pop("_mon", None)
+        s.pop("_canh", None)
+        if decor and s["kieu"] in ("mo_dau", "chia_phan", "ket_thuc"):
+            s["_canh"], decor = decor[0], [*decor[1:], decor[0]]
         if s.get("mon") in by_id:  # giáo viên chỉ định
             s["_mon"] = by_id[s["mon"]]
             continue
@@ -299,7 +314,7 @@ def dress(slides: list[dict], stock: list[dict], group: str) -> None:
         body = slide_layout.plain(" ".join(x for x in [s.get("cau_hoi"), *(s.get("y") or [])] if x))
         fit = [(i, _about(i, title, body)) for i in things if not count.get(i["id"])]
         if s.get("robot") and robots:
-            pick = max(robots, key=lambda i: (3 * (s["robot"] in i["tu_the"]) + _about(i, title, body) - 2 * (i["id"] == last) - 0.5 * count.get(i["id"], 0)))
+            pick = max(robots, key=lambda i: (3 * (s["robot"] in i["tu_the"]) + _about(i, title, body) - 2.5 * (i["id"] == last) - 1.2 * count.get(i["id"], 0)))
             if cover or count.get(pick["id"], 0) < MOST:
                 s["_mon"], last = pick, pick["id"]
                 count[pick["id"]] = count.get(pick["id"], 0) + (not cover)
@@ -307,11 +322,12 @@ def dress(slides: list[dict], stock: list[dict], group: str) -> None:
             s["robot"] = ""
         if s.get("robot") or cover:
             continue
+        room = s["kieu"] in ("tinh_huong", "khai_niem", "ghi_nho", "cau_hoi", "nhiem_vu", "quy_trinh") and not s.get("code") and not s.get("hinh") and added < max(3, len(slides) // 3)
         near = NEAR.get(s.get("do_vat") or "")
         if near:
             best = next((i for i, _ in fit if any(n in _strip(i["tu_khoa"]) for n in near)), None)
-        elif not s.get("do_vat") and s["kieu"] in ("tinh_huong", "khai_niem", "ghi_nho", "cau_hoi") and not s.get("code") and not s.get("hinh") and added < max(2, len(slides) // 5):
-            best = max((p for p in fit if p[1]), key=lambda p: p[1], default=(None,))[0]
+        elif not s.get("do_vat") and room:
+            best = max((p for p in fit if p[1]), key=lambda p: p[1], default=(None,))[0] or next((i for i in general if not count.get(i["id"])), None)
         else:
             best = None
         if best:
