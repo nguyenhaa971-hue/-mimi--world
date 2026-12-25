@@ -15,7 +15,7 @@ export interface Scene { kieu: string; tieu_de: string; ghi_chu: string; khoi: I
 const U = 72; // cảnh đo bằng inch, vẽ bằng point để cỡ chữ dùng được ngay
 const BLUE = "#004AAD", PALE = "#F3F7FD"; // bộ slide làm trước khi có nhiều bảng màu
 const hex = (c: string | null) => (c ? `#${c}` : "none");
-const picture = (name: string) => (name.startsWith("sgk:") ? contentUrl(name.slice(4)) : `/api/slide-assets/${name}.png`);
+const picture = (name: string) => (name.startsWith("sgk:") ? contentUrl(name.slice(4)) : name.startsWith("kho:") ? `/api/kho-hinh/${name.slice(4).replace(".", "/anh?mau=").replace(/^([^/]+)$/, "$1/anh")}` : `/api/slide-assets/${name}.png`);
 const DOTS = [[0.35, 0.3], [17.95, 9.35]].flatMap(([x, y]) => [0, 1].flatMap((r) => [0, 1, 2, 3].map((c) => [x + c * 0.42, y + r * 0.42])));
 
 function Block({ i }: { i: Item }) {

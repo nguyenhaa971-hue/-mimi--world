@@ -47,6 +47,36 @@ PALETTES = {
     "nau": _palette("nâu", "8A4B2A", "3B1D0E", sai="B0123B"),
     "xam": _palette("xám đen", "3F4A5C", "14181F"),
 }
+
+
+def darker(color: str, want: float) -> str:
+    """Sẫm dần cho tới khi chữ trắng trên màu này (và ngược lại) đủ rõ."""
+    h, s, v = colorsys.rgb_to_hsv(*(x / 255 for x in rgb(color)))
+    while contrast(color, "FFFFFF") < want and v > 0.05:
+        v, s = v - 0.015, min(1, s + 0.02) if s > 0.05 else s  # đậm lên chứ không xỉn đi
+        color = "".join(f"{round(x * 255):02X}" for x in colorsys.hsv_to_rgb(h, s, v))
+    return color
+
+
+def custom(ten: str, chinh: str, dam="", luu_y="") -> dict:
+    """Bảng màu giáo viên tự pha. Màu nào quá nhạt để đọc chữ thì được làm sẫm; Đúng, Sai tự chọn sao cho không lẫn với màu chính."""
+    chinh, dam, luu_y = (c.upper() for c in (chinh, dam, luu_y))
+    main = darker(chinh, 3.6)  # chữ dùng màu này đều to và đậm
+    deep = darker(dam or main, 10)
+    note = luu_y or "FFEEAB"
+    while contrast(note, deep) < 7:
+        note = _mix(note, 0.85)
+    right, wrong_ = max(((d, s) for d in ("007A3F", "1257B0", "4B7A00") for s in ("A91D2E", "9B1048", "7A4A00", "9A3B00")), key=lambda p: min(apart(p[0], main), apart(p[1], main), apart(*p)))
+    return _palette(ten, main, deep, note, right, wrong_, nhat=_mix(chinh, 0.06), mo=_mix(chinh, 0.2))
+
+
+def base(look: dict) -> dict:
+    """Bảng màu của bộ slide: có sẵn, hoặc do giáo viên tự pha (chép luôn vào bộ slide nên xóa bảng cũng không ảnh hưởng)."""
+    if own := look.get("rieng"):
+        return custom(own["ten"], own["chinh"], own.get("dam") or "", own.get("luu_y") or "")
+    return PALETTES[look["mau"]]
+
+
 STYLES = {"goc": "khung góc", "bo_tron": "thẻ bo tròn", "so_tay": "sổ tay", "toi_gian": "tối giản", "cong_nghe": "cửa sổ công nghệ"}
 DEFAULT = {"mau": "xanh", "kieu": "goc"}
 
@@ -91,6 +121,7 @@ def _words(names: str) -> str:
 
 _ANY = "|".join(sorted((w for names in NAMES.values() for w in names.split("|")), key=len, reverse=True))
 _WHICH = {w: code for code, names in NAMES.items() for w in names.split("|")}
+COLOR_WORDS = frozenset(_WHICH)
 _ONE = rf"(?:{_ANY})(?!\w)"
 _LIST = rf"{_ONE}{SHADES}(?:{JOIN}{_ONE}{SHADES})*"
 ASKED = re.compile(rf"(?<!\w)(?:(?P<dau>{LEAD}) (?:nền )?|(?P<slide>slides?|trình chiếu|sang|thành|bằng) )(?P<mau>{_LIST})")
@@ -120,11 +151,28 @@ def _denied(before: str, after: str, itself="") -> bool:
     return bool(re.match(r" (?:này |đó |kia |hiện tại |cũ )*(?:sang|thành|bằng|qua)(?!\w)", after))
 
 
-def read(text: str, editing=False) -> dict:
+def _own(t: str, own) -> tuple[dict | None, tuple[int, int] | None]:
+    """Bảng màu tự pha được gọi bằng tên (“bộ màu Hoàng hôn”) hoặc bằng mã (#D9500B)."""
+    if m := re.search(r"(?:(?:bộ |bảng |tông )?(?:màu|mầu|mau) (?:là )?)?#([0-9a-f]{6})(?!\w)", t):
+        return {"ten": f"#{m[1].upper()}", "chinh": m[1].upper()}, m.span()
+    for p in sorted(own, key=lambda p: -len(p["ten"])):
+        key = norm(p["ten"]) if t.isascii() else _tidy(p["ten"])
+        if m := re.search(rf"(?<!\w)(?P<dau>(?:bộ|bảng|tông|tone|gam|bo|bang|tong)?(?: ?(?:màu|mầu|mau))?(?: (?:slide|riêng|của mình|tên|là|rieng|cua minh|ten|la))* )?{re.escape(key)}(?!\w)", t):
+            if (m["dau"] or "").strip() or len(key.split()) > 1:
+                return {k: p[k] for k in ("ten", "chinh", "dam", "luu_y") if p.get(k)}, m.span()
+    return None, None
+
+
+def read(text: str, editing=False, own=()) -> dict:
     """Màu và kiểu mà giáo viên muốn cho cả bộ slide. editing: đang nhắn sửa bộ đã xong, khi đó “cam nhé” cũng là một yêu cầu.
 
-    Trả về các khóa có trong lời dặn: mau, phu, nen, kieu, khac (danh sách thứ muốn đổi khác đi), chua_duoc (điều chưa làm được), con_lai (lời dặn khác, đã bỏ phần về màu)."""
+    own: các bảng màu giáo viên tự pha. Trả về các khóa có trong lời dặn: mau, rieng, phu, nen, kieu, khac (danh sách thứ muốn đổi khác đi), chua_duoc (điều chưa làm được), con_lai (lời dặn khác, đã bỏ phần về màu)."""
     t, out, spans, wanted = _tidy(text), {}, [], []
+    mine, spot = _own(t, own)
+    if mine:
+        if _denied(t[:spot[0]].rstrip(), t[spot[1]:]):
+            mine = None
+        t = t[:spot[0]] + " , " + t[spot[1]:]  # tên bảng có thể chứa tên màu, không đọc lại nữa
     whole = not re.search(r"(?<!\w)(?:slide|trang)(?: số)? \d", t) or bool(re.search(r"(?:cả|toàn) bộ|tất cả|mọi slide|các slide", t))
     for m in ASKED.finditer(t):
         before, after = t[:m.start()].rstrip(), t[m.end():]
@@ -156,6 +204,8 @@ def read(text: str, editing=False) -> dict:
             out["phu"] = wanted[-1][0][1]
         if wanted[-1][1]:
             out["nen"] = True
+    if mine:
+        out = {"mau": "rieng", "rieng": mine}
     for m in STYLED.finditer(t):
         if not _denied(t[:m.start()].rstrip(), t[m.end():]):
             out["kieu"] = _KIND[m["k"] or m["h"]]
@@ -193,17 +243,23 @@ def _next(options, used):
     return max(options, key=lambda o: used.index(o) if o in used else len(used) + 1)
 
 
-def choose(request: str, habits: list[str], used: list[dict]) -> dict:
+COLORED = ("mau", "phu", "nen", "rieng")
+
+
+def choose(request: str, habits: list[str], used: list[dict], own=()) -> dict:
     """Lời dặn của việc này, rồi điều đã ghi nhớ, rồi tự chọn khác với các bộ gần đây. used: phong cách các bộ trước, mới nhất đứng đầu."""
-    told, habit = read(request), {}
+    told, habit = read(request, own=own), {}
     for wish in reversed(habits):  # điều mới nhất ghi đè điều cũ
-        habit |= {k: v for k, v in read(wish).items() if k in ("mau", "phu", "nen", "kieu")}
+        got = read(wish, own=own)
+        if "mau" in got:
+            habit = {k: v for k, v in habit.items() if k == "kieu"}
+        habit |= {k: v for k, v in got.items() if k in (*COLORED, "kieu")}
     pairs = [(u.get("mau"), u.get("kieu")) for u in used]
     mau, kieu = _next(ROTA, pairs)
     look = {"mau": mau, "kieu": kieu, "vi": {"mau": "tu_chon", "kieu": "tu_chon"}}
     for source, why in ((habit, "ghi_nho"), (told, "yeu_cau")):
         if "mau" in source:
-            look = {k: v for k, v in look.items() if k not in ("phu", "nen")} | {k: source[k] for k in ("mau", "phu", "nen") if k in source}
+            look = {k: v for k, v in look.items() if k not in COLORED} | {k: source[k] for k in COLORED if k in source}
             look["vi"] = {**look["vi"], "mau": why}
         if "kieu" in source:
             look["kieu"], look["vi"] = source["kieu"], {**look["vi"], "kieu": why}
@@ -216,9 +272,7 @@ def change(look: dict, want: dict) -> dict:
     """Phong cách mới sau lời nhắn sửa."""
     new = {k: v for k, v in look.items() if k != "chua_duoc"} | {"vi": dict(look.get("vi") or {})}
     if "mau" in want:
-        for k in ("phu", "nen"):
-            new.pop(k, None)
-        new |= {k: want[k] for k in ("mau", "phu", "nen") if k in want}
+        new = {k: v for k, v in new.items() if k not in COLORED} | {k: want[k] for k in COLORED if k in want}
         new["vi"]["mau"] = "yeu_cau"
     if "kieu" in want:
         new["kieu"], new["vi"]["kieu"] = want["kieu"], "yeu_cau"
@@ -226,7 +280,7 @@ def change(look: dict, want: dict) -> dict:
         if what == "mau":
             avoid = {look["mau"], *want.get("bo", [])}
             new["mau"] = next(m for m in ("cam", "ngoc", "tim", "la", "hong", "troi", "xanh") if m not in avoid)
-            for k in ("phu", "nen"):
+            for k in ("phu", "nen", "rieng"):
                 new.pop(k, None)
         else:
             order = list(STYLES)
@@ -238,11 +292,11 @@ def change(look: dict, want: dict) -> dict:
 
 
 def same(a: dict, b: dict) -> bool:
-    return all((a.get(k) or None) == (b.get(k) or None) for k in ("mau", "phu", "nen", "kieu"))
+    return all((a.get(k) or None) == (b.get(k) or None) for k in (*COLORED, "kieu"))
 
 
 def name(look: dict, full=True) -> str:
-    color = PALETTES[look["mau"]]["ten"] + (f" phối {PALETTES[look['phu']]['ten']}" if look.get("phu") else "") + (", nền pha màu" if look.get("nen") else "")
+    color = base(look)["ten"] + (f" phối {PALETTES[look['phu']]['ten']}" if look.get("phu") else "") + (", nền pha màu" if look.get("nen") else "")
     return f"màu {color}, kiểu {STYLES[look['kieu']]}" if full else color
 
 
@@ -250,7 +304,7 @@ def name(look: dict, full=True) -> str:
 
 def palette(look: dict | None) -> dict:
     look = {**DEFAULT, **(look or {})}
-    out = dict(PALETTES[look["mau"]])
+    out = dict(base(look))
     if look.get("phu"):  # màu thứ hai giữ vai màu đậm: hộp kiến thức, chữ thường, số trang
         out["dam"] = PALETTES[look["phu"]]["dam"]
     return out
@@ -262,7 +316,8 @@ def dye(items: list[dict], look: dict | None) -> list[dict]:
     swap = {base: colors[role] for role, base in ROLES.items() if colors[role] != base}
     if not swap:
         return items
-    mau = {**DEFAULT, **(look or {})}["mau"]
+    mau = colors["chinh"] if (look or {}).get("rieng") else {**DEFAULT, **(look or {})}["mau"]
+    own_hue = 0.5 <= colorsys.rgb_to_hsv(*(x / 255 for x in rgb(colors["chinh"])))[0] <= 0.78  # hình trong Kho phần lớn xanh, tím: hợp sẵn với các bảng này
 
     def turn(value, key=""):
         if isinstance(value, dict):
@@ -271,6 +326,8 @@ def dye(items: list[dict], look: dict | None) -> list[dict]:
             return [turn(v, key) for v in value]
         if key == "anh" and str(value).startswith(TINTED):
             return f"{value}.{mau}"
+        if key == "anh" and str(value).startswith("kho:"):
+            return value if own_hue or "." in value else f"{value}.{colors['chinh']}"
         return swap.get(value, value) if key in ("nen", "vien", "mau", "c") and isinstance(value, str) else value
     return [turn(i) for i in items]
 
@@ -285,11 +342,26 @@ def picture(folder, name: str) -> bytes:
     data = (folder / f"{base}.png").read_bytes()
     if not mau:
         return data
+    return tint(data, PALETTES[mau]["chinh"] if mau in PALETTES else mau)
+
+
+def tint(data: bytes, color: str, wide=False) -> bytes:
+    """Đổi phần xanh của hình sang màu chính của bảng. wide: đổi cả dải xanh lơ, tím, hồng tím và giữ độ chênh sắc giữa các phần."""
     image = Image.open(io.BytesIO(data)).convert("RGBA")
     alpha = image.getchannel("A")
     hue, sat, val = image.convert("RGB").convert("HSV").split()
-    r, g, b = rgb(PALETTES[mau]["chinh"])
-    h, s, v_ = colorsys.rgb_to_hsv(r / 255, g / 255, b / 255)
+    h, s, v_ = colorsys.rgb_to_hsv(*(x / 255 for x in rgb(color)))
+    if wide:
+        near = [round(h * 255 + (v - 175) * 0.12) % 256 for v in range(256)]
+        part = hue.point(lambda v: 255 if 115 <= v <= 238 else 0)
+        hue = Image.composite(hue.point(near), hue, part)
+        sat = Image.composite(sat.point(lambda v: round(v * min(1, 0.25 + s))), sat, part)
+        val = Image.composite(val.point(lambda v: round(v * (0.55 + 0.45 * v_))), val, ImageChops.multiply(part, sat.point(lambda v: min(255, v * 2))))
+        new = Image.merge("HSV", (hue, sat, val)).convert("RGB")
+        new.putalpha(alpha)
+        out = io.BytesIO()
+        new.save(out, "PNG")
+        return out.getvalue()
     # phần càng nhạt (thân trắng) càng ít bị làm tối
     part = hue.point(lambda v: 255 if 120 <= v <= 185 else 0)  # chỉ phần xanh dương, xanh lơ
     calm, dim = min(1.0, s) * 0.95, 0.62 + 0.38 * v_
@@ -324,6 +396,6 @@ def wrong(used: dict[str, int], look: dict) -> str:
     """Đối chiếu màu đếm được trong tệp PowerPoint với bảng đã chọn. Trả về lỗi, rỗng là đạt."""
     colors = palette(look)
     if not used.get(colors["chinh"]):
-        return f"tệp không có màu {PALETTES[look['mau']]['ten']}"
+        return f"tệp không có màu {base(look)['ten']}"
     strange = [c for other in PALETTES.values() if other["chinh"] != colors["chinh"] for c in (other["chinh"],) if used.get(c) and c not in colors.values()]
     return f"tệp còn lẫn màu {', '.join(p['ten'] for p in PALETTES.values() if p['chinh'] in strange)}" if strange else ""

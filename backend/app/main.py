@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from contextlib import asynccontextmanager
 from typing import Literal
 from urllib.parse import quote
@@ -10,8 +11,8 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func
 
-from . import agents, ai, chat, config, docx_engine, exam_docx, hieu_y, quy_tac, security, slide_flow, slide_layout, slide_style, sources, tri_nho, workflow
-from .db import Conversation, File, Job, JobStep, Memory, Message, Session, Setting, UsageLog, User, init_db, now
+from . import agents, ai, chat, config, docx_engine, exam_docx, hieu_y, kho_hinh, quy_tac, security, slide_flow, slide_layout, slide_style, sources, tri_nho, workflow
+from .db import Conversation, File, Job, JobStep, Memory, Message, Palette, Session, Setting, UsageLog, User, init_db, now
 
 COOKIE = "mimi_session"
 throttle = security.Throttle()
@@ -235,7 +236,7 @@ def _own_file(db, uid, file_id) -> File:
 @app.get("/api/files")
 def list_files(uid: str = Depends(user_id)):
     with Session() as db:
-        files = [_file(f) for f in db.query(File).filter(File.user_id == uid, File.kind.notin_(("hinh", slide_flow.SCENE))).order_by(File.created_at.desc())]
+        files = [_file(f) for f in db.query(File).filter(File.user_id == uid, File.kind.notin_(("hinh", slide_flow.SCENE, kho_hinh.KIND, kho_hinh.HIDDEN))).order_by(File.created_at.desc())]
     builtin = [{"id": f"builtin:{k}", "name": t["ten"], "meta": {"map": t}} for k, t in workflow.builtin_templates().items()]
     return {"files": files, "builtin": builtin}
 
@@ -388,7 +389,7 @@ def _job(job: Job, full=False, steps=()):
         d = job.data
         out |= {
             "viec": job.options.get("viec") or "giao_an", "request": job.request, "options": job.options, "answers": d.get("answers", []), "spec": d.get("spec"), "sources": d.get("sources"),
-            "confirm": (d.get("brief") or {}).get("can_giao_vien_xac_nhan", []), "review": d.get("review"), "doi_chieu": d.get("doi_chieu"), "anh": d.get("anh", []),
+            "confirm": (d.get("brief") or {}).get("can_giao_vien_xac_nhan", []), "review": d.get("review"), "doi_chieu": d.get("doi_chieu"), "phong_cach": {k: d["phong_cach"].get(k) for k in ("mau", "kieu", "rieng")} if d.get("phong_cach") else None, "anh": d.get("anh", []),
             "template": {k: d["template"][k] for k in ("file_id", "ten", "tam")} if d.get("template") else None, "revisions": d.get("revisions", []),
             "steps": [{"id": s.id, "key": s.key, "agent": s.agent, "status": s.status, "summary": s.summary, "started_at": _iso(s.started_at), "finished_at": _iso(s.finished_at)} for s in steps],
         }
@@ -482,9 +483,175 @@ def slide_asset(name: str):
         return Response(slide_layout.font_bytes(style), media_type="font/ttf")
     base, _, color = name.removesuffix(".png").partition(".")
     known = {f"robot_{r}" for r in slide_layout.ROBOTS} | {f"do_{p}" for p in slide_layout.PROPS}
-    if not name.endswith(".png") or base not in known or color and (color not in slide_style.PALETTES or not base.startswith(slide_style.TINTED)):
+    if not name.endswith(".png") or base not in known or color and (color not in slide_style.PALETTES and not re.fullmatch("[0-9A-F]{6}", color) or not base.startswith(slide_style.TINTED)):
         raise HTTPException(404, "Không có hình này.")
     return Response(slide_style.picture(slide_layout.ASSETS, name.removesuffix(".png")), media_type="image/png")
+
+
+# ---------- kho slide: hình và bảng màu của giáo viên ----------
+
+@app.get("/api/kho-hinh")
+def stock(uid: str = Depends(user_id)):
+    return kho_hinh.items(uid)
+
+
+@app.post("/api/kho-hinh")
+async def stock_add(file: UploadFile = FormFile(...), uid: str = Depends(user_id)):
+    content = await file.read(config.MAX_UPLOAD_MB * 1024 * 1024 + 1)
+    if len(content) > config.MAX_UPLOAD_MB * 1024 * 1024:
+        raise HTTPException(413, f"Tệp lớn hơn {config.MAX_UPLOAD_MB} MB. Hãy tách bớt rồi tải lên.")
+    return await run_in_threadpool(kho_hinh.add, uid, (file.filename or "hinh").replace("\\", "/").split("/")[-1][-200:], content)
+
+
+@app.post("/api/kho-hinh/nhan-dien")
+def stock_label(uid: str = Depends(user_id)):
+    return {"so": kho_hinh.label(uid)}
+
+
+class StockPatch(BaseModel):
+    ten: str | None = Field(None, min_length=1, max_length=80)
+    loai: Literal["robot", "do_vat", "trang_tri"] | None = None
+    dang: Literal["3d", "phang", "ca_hai"] | None = None
+    nhom: str | None = Field(None, max_length=40)
+    tu_khoa: str | None = Field(None, max_length=300)
+    tu_the: list[Literal[slide_layout.ROBOTS]] | None = None
+    dung: bool | None = None
+    giu_mau: bool | None = None
+
+
+def _stock_item(db, uid, item_id) -> File:
+    f = db.query(File).filter(File.id == item_id, File.user_id == uid, File.kind.in_((kho_hinh.KIND, kho_hinh.HIDDEN))).first()
+    if not f:
+        raise HTTPException(404, "Không tìm thấy hình này trong Kho.")
+    return f
+
+
+@app.patch("/api/kho-hinh/{item_id}")
+def stock_patch(item_id: str, body: StockPatch, uid: str = Depends(user_id)):
+    with Session.begin() as db:
+        f = _stock_item(db, uid, item_id)
+        changes = body.model_dump(exclude_none=True)
+        f.meta = {**f.meta, **{k: v.strip() if isinstance(v, str) else v for k, v in changes.items()}, "biet": f.meta.get("biet") or bool(changes.get("ten"))}
+        f.name = f"{f.meta['ten']}.png"
+    return {"ok": True}
+
+
+@app.delete("/api/kho-hinh/{item_id}")
+def stock_delete(item_id: str, uid: str = Depends(user_id)):
+    """Bộ slide cũ còn dùng hình này thì hình chỉ rời khỏi Kho, để bộ đó vẫn mở được."""
+    with Session.begin() as db:
+        f = _stock_item(db, uid, item_id)
+        used = any(item_id.encode() in content for (content,) in db.query(File.content).filter_by(user_id=uid, kind=slide_flow.SCENE))
+        if used:
+            f.kind = kho_hinh.HIDDEN
+        else:
+            db.delete(f)
+    return {"con_dung": used}
+
+
+@app.get("/api/kho-hinh/{item_id}/anh")
+def stock_image(item_id: str, mau: str = "", uid: str = Depends(user_id)):
+    with Session() as db:
+        content = _stock_item(db, uid, item_id).content
+    return Response(kho_hinh.image(content, mau), media_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
+
+
+HEX = "^[0-9A-Fa-f]{6}$"
+
+
+class PaletteIn(BaseModel):
+    ten: str = Field(min_length=1, max_length=40)
+    chinh: str = Field(pattern=HEX)
+    dam: str = Field("", pattern=f"{HEX}|^$")
+    luu_y: str = Field("", pattern=f"{HEX}|^$")
+
+
+def _shown(ma: str, p: dict) -> dict:
+    return {"ma": ma, **{k: p[k] for k in ("ten", "chinh", "dam", "luu_y", "dung", "sai", "mo")}}
+
+
+@app.get("/api/bang-mau")
+def palettes(uid: str = Depends(user_id)):
+    own = [{**_shown(p["id"], slide_style.custom(p["ten"], p["chinh"], p["dam"], p["luu_y"])), "goc": {k: p[k] for k in ("ten", "chinh", "dam", "luu_y")}} for p in kho_hinh.palettes(uid)]
+    return {"co_san": [_shown(k, p) for k, p in slide_style.PALETTES.items()], "cua_ban": own, "kieu": [{"ma": k, "ten": v} for k, v in slide_style.STYLES.items()]}
+
+
+def _named(db, uid, body: PaletteIn, but="") -> dict:
+    """Tên bảng dùng để gọi trong tin nhắn nên không được trùng nhau, cũng không trùng tên màu có sẵn."""
+    name = " ".join(body.ten.split())
+    taken = {sources.norm(p.ten) for p in db.query(Palette).filter(Palette.user_id == uid, Palette.id != but)}
+    if sources.norm(name) in taken:
+        raise HTTPException(409, f"Đã có bộ màu tên “{name}”. Bạn đặt tên khác nhé.")
+    if name.lower() in slide_style.COLOR_WORDS:
+        raise HTTPException(409, f"“{name}” là tên màu có sẵn, MIMI sẽ hiểu nhầm. Bạn thêm một chữ nhé, ví dụ “{name} của mình”.")
+    return {"ten": name, "chinh": body.chinh.upper(), "dam": body.dam.upper(), "luu_y": body.luu_y.upper()}
+
+
+@app.post("/api/bang-mau")
+def palette_add(body: PaletteIn, uid: str = Depends(user_id)):
+    with Session.begin() as db:
+        if db.query(Palette).filter_by(user_id=uid).count() >= 60:
+            raise HTTPException(409, "Đã có 60 bộ màu. Xóa bớt bộ không dùng nhé.")
+        p = Palette(user_id=uid, **_named(db, uid, body))
+        db.add(p)
+        db.flush()
+        return {"id": p.id}
+
+
+def _own_palette(db, uid, palette_id) -> Palette:
+    p = db.query(Palette).filter_by(id=palette_id, user_id=uid).first()
+    if not p:
+        raise HTTPException(404, "Không tìm thấy bộ màu này.")
+    return p
+
+
+@app.put("/api/bang-mau/{palette_id}")
+def palette_put(palette_id: str, body: PaletteIn, uid: str = Depends(user_id)):
+    with Session.begin() as db:
+        p = _own_palette(db, uid, palette_id)
+        for k, v in _named(db, uid, body, palette_id).items():
+            setattr(p, k, v)
+    return {"id": palette_id}
+
+
+@app.delete("/api/bang-mau/{palette_id}")
+def palette_delete(palette_id: str, uid: str = Depends(user_id)):
+    with Session.begin() as db:
+        db.delete(_own_palette(db, uid, palette_id))
+    return {"ok": True}
+
+
+def _look(uid, mau: str, kieu: str) -> dict:
+    if kieu not in slide_style.STYLES:
+        raise HTTPException(400, "Không có kiểu trình bày này.")
+    if mau in slide_style.PALETTES:
+        return {"mau": mau, "kieu": kieu}
+    if own := next((p for p in kho_hinh.palettes(uid) if p["id"] == mau), None):
+        return {"mau": "rieng", "rieng": {k: own[k] for k in ("ten", "chinh", "dam", "luu_y")}, "kieu": kieu}
+    raise HTTPException(404, "Không tìm thấy bộ màu này.")
+
+
+@app.get("/api/slide-mau")
+def sample_slides(mau: str = "xanh", kieu: str = "goc", uid: str = Depends(user_id)):
+    return slide_flow.sample(uid, _look(uid, mau, kieu))
+
+
+@app.post("/api/slide-mau")
+def sample_draft(body: PaletteIn, kieu: str = "goc", uid: str = Depends(user_id)):
+    """Xem thử bộ màu đang pha, chưa lưu."""
+    _look(uid, "xanh", kieu)
+    own = body.model_dump()
+    return {"slide": slide_flow.sample(uid, {"mau": "rieng", "rieng": own, "kieu": kieu}), "bang": _shown("", slide_style.custom(**own))}
+
+
+@app.get("/api/jobs/{job_id}/xem-mau")
+def job_recolored(job_id: str, mau: str, kieu: str, uid: str = Depends(user_id)):
+    look = _look(uid, mau, kieu)
+    with Session() as db:
+        job = _own_job(db, uid, job_id)
+        if job.options.get("viec") != "slide" or not job.data.get("version"):
+            raise HTTPException(409, "Bộ slide này chưa làm xong.")
+        return slide_flow.recolored(uid, job.data, look)
 
 
 def _move(uid, job_id, allowed, status, change=lambda job: None):
