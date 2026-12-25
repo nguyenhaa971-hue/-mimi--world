@@ -294,6 +294,7 @@ class FilePatch(BaseModel):
     loai: str | None = Field(None, pattern="^(ma_tran|de|de_cuong|quy_dinh|khac)$")
     dot: str | None = Field(None, pattern="^(giua|cuoi|)$")
     hoc_ki: int | None = Field(None, ge=0, le=2)
+    kin: bool | None = None
 
 
 @app.patch("/api/files/{file_id}")
@@ -303,7 +304,7 @@ def patch_file(file_id: str, body: FilePatch, uid: str = Depends(user_id)):
         if body.name:
             ext = f.name[f.name.rfind("."):]
             f.name = body.name.strip() if body.name.strip().lower().endswith(ext.lower()) else body.name.strip() + ext
-        f.meta = {**(f.meta or {}), **body.model_dump(include={"mon", "lop"} | ({"loai", "dot", "hoc_ki"} if f.kind == "exam" else set()), exclude_none=True)}
+        f.meta = {**(f.meta or {}), **body.model_dump(include={"mon", "lop", "kin"} | ({"loai", "dot", "hoc_ki"} if f.kind == "exam" else set()), exclude_none=True)}
         if f.kind == "exam" and body.loai == "ma_tran" and not exam_docx.read_matrix(docx_engine.open_docx(f.content)):
             raise HTTPException(400, "Mình không đọc được bảng ma trận trong tệp này. Bảng cần có dòng Biết, Hiểu, Vận dụng dưới tên từng dạng câu.")
         return _file(f)
@@ -613,9 +614,9 @@ def chat_send(body: ChatIn, uid: str = Depends(user_id)):
     except ai.AIError as exc:  # lỗi AI thì giữ tin nhắn của giáo viên trong ô nhập để gửi lại
         raise HTTPException(503, "Máy chủ AI đang bận nên MIMI chưa đọc được tin này. Ít phút nữa bấm gửi lại nhé." if exc.kind in ("network", "output", "blocked") else str(exc).replace("Phần đã làm vẫn còn, mai bấm Tiếp tục để chạy nốt.", "Mai bạn nhắn lại nhé."))
     with Session.begin() as db:
-        db.add(Message(user_id=uid, role="user", text=text, data={"tep": files}))
+        db.add(Message(user_id=uid, role="user", text=text, data={"tep": files, **({"kin": True} if answer.get("kin") else {})}))
         db.flush()
-        db.add(Message(user_id=uid, role="mimi", text=answer["text"], job_id=answer["job"], data={k: answer[k] for k in ("goi_y", "hoi_sua", "mau", "cho") if answer.get(k)}))
+        db.add(Message(user_id=uid, role="mimi", text=answer["text"], job_id=answer["job"], data={k: answer[k] for k in ("goi_y", "hoi_sua", "mau", "cho", "kin", "het_kin") if answer.get(k)}))
     return chat_history(uid)
 
 

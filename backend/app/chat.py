@@ -74,6 +74,15 @@ CONVERT = re.compile(r"\b(danh may|danh lai|go (lai|ra|thanh|cho)|chep (lai|ra|t
 MAKING = re.compile(r"\b(soan|slides?|power ?point|(ra|tao) (them )?(bo )?(de|cau hoi)|lam (bo )?de|giai|tom tat|dich|tron|phan tich|nhan xet|cham bai|dap an cho|dua (tren|vao)|theo (noi dung|bai))\b")
 
 
+USE_AI = re.compile(r"\b(dung|bang|nho|cho|qua) (ai|gemini|openrouter)\b")
+FREE = "Nói chuyện khác"
+
+
+def wants_ai(text: str) -> bool:
+    """Giáo viên nói rõ là cho AI đọc. “Đừng dùng AI”, “không gửi cho AI” thì không phải."""
+    return bool(USE_AI.search(norm(text))) and not re.search(r"\b(đừng|không|ko|k|cấm|tránh|khỏi)\b", text.lower())
+
+
 def is_photo(f) -> bool:
     """Ảnh hoặc PDF: thứ chuyển được sang Word."""
     return f.kind == "source" and (f.mime.startswith("image/") or f.mime == "application/pdf")
@@ -154,15 +163,22 @@ def reply(user_id: str, text: str, attached: list[str]) -> dict:
         profile = dict(row.profile) if row else {}
         history = db.query(Message).filter_by(user_id=user_id).order_by(Message.id.desc()).limit(MEMORY).all()[::-1]
         jobs = db.query(Job).filter_by(user_id=user_id).order_by(Job.created_at.desc()).limit(8).all()
+        hidden = {j.id for j in db.query(Job).filter_by(user_id=user_id) if anh_flow.is_local(j.options)}  # mọi việc cũ, không chỉ các việc gần đây
         files = db.query(File).filter(File.user_id == user_id, File.kind.in_(("template", "source", "exam", "output"))).order_by(File.created_at.desc()).limit(120).all()
         files = [f for f in files if f.kind != "output" or (f.meta or {}).get("vai_tro") == "de_goc"][:70]
         for f in files:
             f.meta  # đọc trước khi đóng phiên
     asked = next((m for m in reversed(history) if m.role == "mimi"), None)
     if not attached and (done := _answered(user_id, text, asked, jobs, profile)):
-        return done
+        return {**done, "kin": done["job"] in hidden}
     if done := _photos(user_id, text, attached, history):
         return done
+    if not attached and asked and not asked.data.get("het_kin") and (asked.data.get("kin") or asked.job_id in hidden) and (done := _private(user_id, text, [j for j in jobs if j.id in hidden], history, profile)):
+        return done
+    # từ đây có thể gọi AI: bỏ hết những gì thuộc việc đọc tại máy
+    history = [m for m in history if not m.data.get("kin") and m.job_id not in hidden]
+    jobs = [j for j in jobs if j.id not in hidden]
+    files = [f for f in files if not (f.meta or {}).get("kin") or f.id in attached]
     if not any((attached, _waiting(jobs))):
         if spec := quick_slide(text, profile):
             return start_slides(user_id, text, spec, profile, [])
@@ -179,6 +195,40 @@ def reply(user_id: str, text: str, attached: list[str]) -> dict:
         return {"text": f"Bẩm hoàng thượng, đội {STATUS[job.status]} “{job.title}” nên chưa nhận sửa ngay được. Xong bản này hoàng thượng nhắn lại lời dặn vừa rồi, nô tài cho sửa liền ạ.", "job": job.id}
     answer = agents_answer(user_id, text, attached, profile, history, codes, names)
     return act(user_id, text, attached, profile, answer, codes, names, history)
+
+
+def _private(user_id, text, jobs, history, profile) -> dict | None:
+    """Đang nói về một tài liệu đọc tại máy: tin này có thể chứa nội dung của tài liệu nên không đưa cho AI. Trả về None khi chắc chắn là chuyện khác."""
+    t = norm(text)
+    if t == norm(FREE):
+        return {"text": "Dạ, hoàng thượng cứ dặn. Từ tin sau nô tài nhờ AI đọc như thường, còn tài liệu vừa rồi vẫn giữ kín trên máy.", "job": None, "kin": True, "het_kin": True}
+    if quick_slide(text, profile) or quick_exam(text, profile) or workflow.quick_spec(text, profile):
+        return None
+    job = _latest(jobs, history) if jobs else None
+    keep = lambda said, job_id=None, more=(): {"text": said, "job": job_id, "goi_y": [*more, FREE], "kin": True}
+    if job is None:
+        return keep("Tài liệu vừa rồi được giữ kín nên nô tài không nhờ AI đọc tin này. Nếu là chuyện khác, hoàng thượng bấm nút dưới rồi nhắn lại ạ.")
+    from fastapi import HTTPException
+    from . import main
+    try:
+        if job.status == "WAITING_INFO":
+            if (job.data.get("dang_hoi") or {}).get("khoa") == "cho_mo" and _fills(text, job, profile):
+                main.reply(job.id, main.TextIn(text=text), user_id)
+                return {"text": "Tuân lệnh hoàng thượng! Nô tài điền đúng như lời hoàng thượng rồi xuất tệp ngay.", "job": job.id, "kin": True}
+            return keep("Nô tài chưa ghép được tin này với chỗ đang hỏi. Hoàng thượng nhắn theo số, ví dụ “1. Hà Nội; 2. đúng”, hoặc bấm nút trả lời sẵn ạ.", job.id)
+        if job.status in ("PAUSED", "FAILED") and re.search(r"\b(tiep tuc|lam tiep|chay tiep|thu lai)\b", t):
+            main.resume(job.id, user_id)
+            return {"text": "Tuân lệnh hoàng thượng! Nô tài cho đội làm tiếp ngay.", "job": job.id, "kin": True}
+        if _editable(job) and re.match(r"^(duyet|ok duyet|dong y duyet)\b", t):
+            main.approve(job.id, user_id)
+            return {"text": "Tuân lệnh hoàng thượng!", "job": job.id, "kin": True}
+    except HTTPException:
+        return keep(f"Việc “{job.title}” hiện {STATUS[job.status]} nên nô tài chưa làm được điều này.", job.id)
+    if _editable(job) and "?" not in text and (is_edit(text) or anh_flow.THAY.search(text) or re.search(r"\b(co chu|phong|font|le (trai|phai|tren|duoi)|so trang|kho (ngang|doc))\b", t)):
+        return {**_revise(user_id, job, text, ""), "kin": True}
+    if job.status in BUSY:
+        return keep(f"Bẩm hoàng thượng, đội {STATUS[job.status]} “{job.title}” ạ.", job.id)
+    return keep("Bẩm hoàng thượng, tài liệu này được giữ kín trên máy nên nô tài không nhờ AI đọc tin về nó. Muốn sửa, hoàng thượng nhắn kiểu “sửa Lan thành Loan”, “cỡ chữ 13”. Nếu là chuyện khác thì bấm nút dưới ạ.", job.id)
 
 
 def _answered(user_id, text, asked, jobs, profile) -> dict | None:
@@ -210,7 +260,7 @@ def _fills(text, job, profile) -> bool:
     if not anh_flow.parse_answers(text, spots):
         return False
     numbered = re.match(r"\s*\d{1,2}\s*[.):=-]", text)
-    return bool(numbered) or "?" not in text and len(text.split()) <= 15 and not is_edit(text) and not (workflow.quick_spec(text, profile) or quick_slide(text, profile) or quick_exam(text, profile))
+    return bool(numbered) or "?" not in text and len(text.split()) <= 15 and not re.search(r"(?i)\b(gì|nào|nhỉ|sao|hình như|có lẽ|chắc là|không nhớ)\b", text) and not is_edit(text) and not (workflow.quick_spec(text, profile) or quick_slide(text, profile) or quick_exam(text, profile))
 
 
 def _names_other(text, job) -> bool:
@@ -493,16 +543,29 @@ def start_photos(user_id, text, ids, said="") -> dict:
                 pages, picks = f"{a}-{b}", [range(a - 1, b)]
         hard = sum(len(anh_flow.split_pages(f, p)) for f, p in zip(shots, picks))
     total = sum(map(len, picks))
-    if hard > anh_flow.MAX_PAGES or total > anh_flow.MAX_ALL:
-        most = anh_flow.MAX_PAGES if hard > anh_flow.MAX_PAGES else anh_flow.MAX_ALL
-        what = "trang ảnh hoặc bản scan" if hard > anh_flow.MAX_PAGES else "trang"
-        return {"text": f"Bẩm hoàng thượng, mỗi lần nô tài chuyển được tối đa {most} {what} mà lần này có {hard if hard > anh_flow.MAX_PAGES else total}. Hoàng thượng gửi từng phần, hoặc với PDF thì nhắn “chuyển trang 1 đến {most} sang Word” giúp nô tài ạ.", "job": None}
-    if hard and not ai.is_ready(user_id):
+    by_ai = wants_ai(text)
+    limit = anh_flow.MAX_PAGES if by_ai else anh_flow.MAX_LOCAL
+    if hard > limit or total > anh_flow.MAX_ALL:
+        most = limit if hard > limit else anh_flow.MAX_ALL
+        what = "trang ảnh hoặc bản scan" if hard > limit else "trang"
+        return {"text": f"Bẩm hoàng thượng, mỗi lần nô tài chuyển được tối đa {most} {what} mà lần này có {hard if hard > limit else total}. Hoàng thượng gửi từng phần, hoặc với PDF thì nhắn “chuyển trang 1 đến {most} sang Word” giúp nô tài ạ.", "job": None}
+    if by_ai and hard and not ai.is_ready(user_id):
         return {"text": "Khởi bẩm hoàng thượng, đội chưa được kết nối AI nên chưa đọc được ảnh và bản scan. Mời hoàng thượng vào Cài đặt dán API key miễn phí rồi nhắn lại.", "job": None}
     name = "trang ảnh" if all(f.mime.startswith("image/") for f in shots) else "trang PDF"
-    job = _create(user_id, f"Chuyển {total} {name} thành Word", text or PHOTO_OFFER, {"viec": "anh_word", "sources": [{"id": f.id, "pages": pages} for f in shots], "mau": sample, "worksheet": False}, {})
-    how = "PDF này có sẵn chữ nên nô tài lấy thẳng từ tệp, không tốn lượt AI." if not hard else "Chỗ nào nhìn không rõ, nô tài sẽ hỏi chứ không đoán."
-    return {"text": said or f"{ACCEPTED}Nô tài cho đội chuyển {total} {name} thành tệp Word, giữ đúng từng chữ. {how}", "job": job}
+    job = _create(user_id, f"Chuyển {total} {name} thành Word", text or PHOTO_OFFER, {"viec": "anh_word", "sources": [{"id": f.id, "pages": pages} for f in shots], "mau": sample, "worksheet": False, "noi_doc": "ai" if by_ai else "may"}, {})
+    if not by_ai:
+        _keep_private(user_id, [f.id for f in shots])
+    how = "PDF này có sẵn chữ nên nô tài lấy thẳng từ tệp, không gửi đi đâu." if not hard and not by_ai else "Nô tài đọc ngay trên máy, không gửi cho AI hay dịch vụ nào. Chỗ nào không chắc, nô tài sẽ hỏi chứ không đoán." if not by_ai else "Lần này ảnh được gửi cho AI đọc như hoàng thượng dặn. Chỗ nào nhìn không rõ, nô tài sẽ hỏi chứ không đoán."
+    return {"text": said or f"{ACCEPTED}Nô tài cho đội chuyển {total} {name} thành tệp Word, giữ đúng từng chữ. {how}", "job": job, "kin": not by_ai}
+
+
+def _keep_private(user_id, ids) -> None:
+    """Đánh dấu tệp là giữ kín để các việc khác không tự lấy gửi cho AI. Sách đã khai lớp, đã đọc mục lục là tài liệu dạy học nên để nguyên."""
+    with Session.begin() as db:
+        for f in db.query(File).filter(File.user_id == user_id, File.id.in_(ids)):
+            m = f.meta or {}
+            if not m.get("lop") and not m.get("muc_luc") and m.get("kin") is None:
+                f.meta = {**m, "kin": True}
 
 
 def start_exam(user_id, text, raw, profile, said="") -> dict:

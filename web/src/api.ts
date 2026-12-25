@@ -11,11 +11,11 @@ export interface Slot { id: string; ten: string; kind: string }
 export interface Rules { da_doc?: boolean; dong: { nd: string; tu: "mau" | "ban" }[] }
 export interface Compared { mau: string; dong: { ten: string; dat: boolean; ghi: string; tu?: "mau" | "ban" | "yeu_cau" }[] }
 export interface TemplateMap { slots: Slot[]; nhan_xet: string; dung_cho: string; lop?: string; nhom?: unknown[]; ghi_chu?: string[] }
-export interface FileItem { id: string; kind: "template" | "source" | "exam" | "output"; name: string; size: number; mime: string; version: number; job_id: string | null; created_at: string; meta: { map?: TemplateMap; quy_tac?: Rules; mon?: string; lop?: string; so_trang?: number; scan?: boolean; vai_tro?: string; nhom?: string; thu_tu?: number; loai?: string; dot?: string; hoc_ki?: number; so_de?: number; so_slide?: number; muc_luc?: { bai: { so: number; ten: string; trang: number }[] } } }
+export interface FileItem { id: string; kind: "template" | "source" | "exam" | "output"; name: string; size: number; mime: string; version: number; job_id: string | null; created_at: string; meta: { map?: TemplateMap; quy_tac?: Rules; mon?: string; lop?: string; so_trang?: number; scan?: boolean; kin?: boolean; vai_tro?: string; nhom?: string; thu_tu?: number; loai?: string; dot?: string; hoc_ki?: number; so_de?: number; so_slide?: number; muc_luc?: { bai: { so: number; ten: string; trang: number }[] } } }
 export interface Builtin { id: string; name: string; meta: { map: TemplateMap } }
 export interface Issue { muc_do: "nghiem_trong" | "nen_sua"; o_dau: string; van_de: string; cach_sua: string }
 export interface Job extends JobSummary {
-  viec: Viec; request: string; steps: Step[]; files: FileItem[]; ai_calls: number; ai_failed: number; ai_tokens: number; confirm: string[]; revisions: string[];
+  viec: Viec; request: string; options?: { noi_doc?: "may" | "ai" }; steps: Step[]; files: FileItem[]; ai_calls: number; ai_failed: number; ai_tokens: number; confirm: string[]; revisions: string[];
   answers: { hoi: string; dap: string }[];
   sources: { muc: "sgk" | "web" | "khong"; thu_vien: string[]; web: { ten: string; url: string }[]; ghi_chu: string[] } | null;
   template: { file_id: string; ten: string; tam: boolean } | null;

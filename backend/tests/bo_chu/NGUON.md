@@ -1,0 +1,1 @@
+`vie.traineddata`: bộ chữ tiếng Việt bản nhanh của Tesseract, giấy phép Apache 2.0, lấy từ https://github.com/tesseract-ocr/tessdata_fast (thẻ 4.1.0). Chỉ dùng khi kiểm thử, để không phải tải bộ chữ lúc chạy.

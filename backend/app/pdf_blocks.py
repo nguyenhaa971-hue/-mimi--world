@@ -53,16 +53,20 @@ class Seg:
         for s in self.spans:
             text = _clean(s["text"])
             if last is not None and s["bbox"][0] - last > max(1.0, s["size"] * 0.12) and out and not out[-1][0].endswith(" ") and not text.startswith(" "):
-                out.append((" ", out[-1][1]))
+                out.append((" ", tuple(k for k in out[-1][1] if k != "?")))
             last = s["bbox"][2]
             font = s["font"].lower()
-            on = tuple(k for k, yes in (("sup", s["flags"] & 1 or s["size"] < 0.75 * self.size and s["origin"][1] < base - 0.15 * self.size), ("sub", not s["flags"] & 1 and s["size"] < 0.75 * self.size and s["origin"][1] > base + 0.05 * self.size), ("b", s["flags"] & 16 or "bold" in font), ("u", s.get("u")), ("i", s["flags"] & 2 or "italic" in font or "oblique" in font)) if yes)
+            on = tuple(k for k, yes in (("sup", s["flags"] & 1 or s["size"] < 0.75 * self.size and s["origin"][1] < base - 0.15 * self.size), ("sub", not s["flags"] & 1 and s["size"] < 0.75 * self.size and s["origin"][1] > base + 0.05 * self.size), ("b", s["flags"] & 16 or "bold" in font), ("u", s.get("u")), ("i", s["flags"] & 2 or "italic" in font or "oblique" in font), ("?", s.get("nghi"))) if yes)
             if not text.strip() and out:
-                on = out[-1][1]
+                on = tuple(k for k in out[-1][1] if k != "?")
             if out and out[-1][1] == on:
                 out[-1] = (out[-1][0] + text, on)
             else:
                 out.append((text, on))
+        # hai từ chưa chắc đứng liền nhau là một chỗ cần hỏi
+        for i in range(len(out) - 2, 0, -1):
+            if not out[i][0].strip() and "?" in out[i - 1][1] and out[i - 1][1] == out[i + 1][1]:
+                out[i - 1: i + 2] = [(out[i - 1][0] + " " + out[i + 1][0], out[i - 1][1])]
         return "".join("".join(f"⟦{k}⟧" for k in on) + t + "".join(f"⟦/{k}⟧" for k in reversed(on)) if t else "" for t, on in out).strip()
 
     @property
@@ -441,52 +445,57 @@ def _margins(parsed) -> tuple[dict, dict]:
 
 def extract(content: bytes, pages: list[int]) -> tuple[dict[int, list[dict]], dict]:
     """{trang: khối} và cách trình bày chung. Trang nào không lấy đủ từng kí tự thì không có trong kết quả."""
-    out, ends, sizes, fonts, edges, wide = {}, {}, Counter(), Counter(), [], 0
     with pymupdf.open(stream=content, filetype="pdf") as pdf:
-        found, parsed, loose, framed = {}, {}, {}, set()
-        for n in pages:
-            page = pdf[n]
-            flat, tall = _strokes(page)
-            tables = _tables(page, flat, tall)
-            pictures = _pictures(page, tables)
-            # khung viền quanh cả trang (bìa) không phải bảng
-            if any(len(t.cells) == 1 and abs(t.box) > 0.5 * abs(page.rect) for t in tables):
-                framed.add(n)
-            tables = [t for t in tables if not (len(t.cells) == 1 and abs(t.box) > 0.5 * abs(page.rect))]
-            tables = [t for t in tables if not any(_within(p, *t.box) and abs(p) > 0.8 * abs(t.box) for p in pictures)]
-            found[n] = (tables, pictures)
-            try:
-                raw = _segments(page, pictures, flat, tall)
-            except Unclear:
-                continue
-            parsed[n] = (page.rect, _rows(raw))
-            loose[n] = raw
-        drop, sides = _margins(parsed)
-        for n, (rect, rows) in parsed.items():
-            gone = {id(x) for r in rows if (n, id(r)) in drop for s in r for x in s.spans}
-            segs = [s for s in loose[n] if id(s.spans[0]) not in gone]
-            tables, pictures = found[n]
-            for s in segs:
-                sizes[round(s.size * 2) / 2] += len(s.text)
-                fonts[re.sub(r"^[A-Z]{6}\+|[,-].*$|PS.*$|MT$", "", s.spans[0]["font"])] += len(s.text)
-            left = min([s.x0 for s in segs] + [t.box.x0 + 5.4 for t in tables], default=72)
-            right = max([s.x1 for s in segs] + [t.box.x1 - 5.4 for t in tables], default=rect.width - 72)
-            if segs:
-                edges.append((left, rect.width - right))
-            wide += rect.width > rect.height
-            blocks = _compose(segs, tables, pictures, left, right, pdf[n])
-            have = Counter(re.sub(r"\s", "", "".join(plain(x) for k in blocks for x in texts(k) if x != NO_PICTURE)))
-            if have != Counter(re.sub(r"\s", "", "".join(s.text for s in segs))):
-                continue  # sót hoặc thừa chữ: để trang này cho khâu đọc ảnh
-            if blocks and (before := out.get(n - 1)):
-                _continue(before[-1], blocks[0])
-                if (ends[n - 1] < 0.75 or n - 1 in framed) and not blocks[0].get("noi_tiep") and blocks[0]["kieu"] in ("doan", "hai_cot"):
-                    blocks[0]["sang_trang"] = True  # trang trước dừng giữa chừng là có ngắt trang
-            ends[n] = max([s.y1 for s in segs] + [t.box.y1 for t in tables] + [p.y1 for p in pictures], default=0) / rect.height
-            if blocks:
-                out[n] = blocks
-            elif not have:
-                out[n] = []  # trang trắng
+        return arrange(pdf, pages)
+
+
+def arrange(pdf, pages) -> tuple[dict[int, list[dict]], dict]:
+    """pdf[n] là trang PDF, hoặc trang do may_doc đọc từ ảnh."""
+    out, ends, sizes, fonts, edges, wide = {}, {}, Counter(), Counter(), [], 0
+    found, parsed, loose, framed = {}, {}, {}, set()
+    for n in pages:
+        page = pdf[n]
+        flat, tall = _strokes(page)
+        tables = _tables(page, flat, tall)
+        pictures = _pictures(page, tables)
+        # khung viền quanh cả trang (bìa) không phải bảng
+        if any(len(t.cells) == 1 and abs(t.box) > 0.5 * abs(page.rect) for t in tables):
+            framed.add(n)
+        tables = [t for t in tables if not (len(t.cells) == 1 and abs(t.box) > 0.5 * abs(page.rect))]
+        tables = [t for t in tables if not any(_within(p, *t.box) and abs(p) > 0.8 * abs(t.box) for p in pictures)]
+        found[n] = (tables, pictures)
+        try:
+            raw = _segments(page, pictures, [f for f in flat if not any(abs(f[0] - y) < 3 and f[1] < t.box.x1 and f[2] > t.box.x0 for t in tables for y in t.ys)], tall)
+        except Unclear:
+            continue
+        parsed[n] = (page.rect, _rows(raw))
+        loose[n] = raw
+    drop, sides = _margins(parsed)
+    for n, (rect, rows) in parsed.items():
+        gone = {id(x) for r in rows if (n, id(r)) in drop for s in r for x in s.spans}
+        segs = [s for s in loose[n] if id(s.spans[0]) not in gone]
+        tables, pictures = found[n]
+        for s in segs:
+            sizes[round(s.size * 2) / 2] += len(s.text)
+            fonts[re.sub(r"^[A-Z]{6}\+|[,-].*$|PS.*$|MT$", "", s.spans[0]["font"])] += len(s.text)
+        left = min([s.x0 for s in segs] + [t.box.x0 + 5.4 for t in tables], default=72)
+        right = max([s.x1 for s in segs] + [t.box.x1 - 5.4 for t in tables], default=rect.width - 72)
+        if segs:
+            edges.append((left, rect.width - right))
+        wide += rect.width > rect.height
+        blocks = _compose(segs, tables, pictures, left, right, pdf[n])
+        have = Counter(re.sub(r"\s", "", "".join(plain(x) for k in blocks for x in texts(k) if x != NO_PICTURE)))
+        if have != Counter(re.sub(r"\s", "", "".join(s.text for s in segs))):
+            continue  # sót hoặc thừa chữ: để trang này cho khâu đọc ảnh
+        if blocks and (before := out.get(n - 1)):
+            _continue(before[-1], blocks[0])
+            if (ends[n - 1] < 0.75 or n - 1 in framed) and not blocks[0].get("noi_tiep") and blocks[0]["kieu"] in ("doan", "hai_cot"):
+                blocks[0]["sang_trang"] = True  # trang trước dừng giữa chừng là có ngắt trang
+        ends[n] = max([s.y1 for s in segs] + [t.box.y1 for t in tables] + [p.y1 for p in pictures], default=0) / rect.height
+        if blocks:
+            out[n] = blocks
+        elif not have:
+            out[n] = []  # trang trắng
     for blocks in out.values():
         for k in blocks:
             k.pop("y", None)

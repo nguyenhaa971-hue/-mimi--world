@@ -60,7 +60,7 @@ export default function Chat({ jobs, settings, onSent, onClose, fresh, onFresh }
       <div className="chat-log" ref={end} tabIndex={0} aria-live="polite">
         <Fault>{history.error?.message}</Fault>
         {rows?.length === 0 && !pending && (
-          <div className="chat-start"><p>Khởi bẩm hoàng thượng, cứ nói tự nhiên, nô tài hiểu ạ. Hoàng thượng cũng có thể kẹp, dán hay kéo thả tệp Word, PDF, ảnh chụp vào đây.</p>
+          <div className="chat-start"><p>Khởi bẩm hoàng thượng, cứ nói tự nhiên, nô tài hiểu ạ. Hoàng thượng cũng có thể kẹp, dán hay kéo thả tệp Word, PDF, ảnh chụp vào đây. Ảnh và bản scan cần chuyển sang Word được đọc ngay trên máy, không gửi đi đâu ạ.</p>
             {IDEAS.map((i) => <button key={i} onClick={() => { setText(i); box.current?.focus(); }}>{i}</button>)}</div>
         )}
         {rows?.map((m, n) => <Row key={m.id} m={m} last={!rows.slice(n + 1).some((x) => x.job && x.job.id === m.job?.id)} job={m.job && (jobs.find((j) => j.id === m.job!.id) ?? m.job)} send={send} hint={hint} open={n === rows.length - 1 && !pending} busy={act.busy} />)}

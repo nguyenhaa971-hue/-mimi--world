@@ -60,7 +60,7 @@ def script(fake, read, checked=None, **others):
     fake.answers = answers
 
 
-def convert(api, *ids, text="chuyển thành word giúp mình"):
+def convert(api, *ids, text="dùng AI chuyển thành word giúp mình"):
     last = send(api, text, ids)
     assert last["job"], last["text"]
     return last["job"]["id"]
@@ -164,7 +164,7 @@ def test_pdf_scan_doc_nhu_anh(api, fake):
     doc = pymupdf.open()
     doc.new_page(width=595, height=842).insert_image(pymupdf.Rect(0, 0, 595, 842), stream=photo())
     script(fake, read_as(page(1, para("Nội dung trang scan"))))
-    job = wait(api, convert(api, put(api, "scan.pdf", doc.tobytes()), text="chuyển pdf về word"))
+    job = wait(api, convert(api, put(api, "scan.pdf", doc.tobytes()), text="nhờ AI chuyển pdf về word"))
     assert kinds(fake) == ["photo_read", "photo_check"] and "Nội dung trang scan" in words(api, job)
 
 
@@ -195,10 +195,9 @@ def test_yeu_cau_sua_ra_ban_moi(api, fake):
 
 
 def test_gui_anh_khong_loi_thi_moi_bam_nut(api, fake):
-    script(fake, read_as(page(1, para("Xin chào"))))
     first = send(api, "", [put(api, "a.jpg", photo())])
     assert first["job"] is None and first["goi_y"] == [chat.PHOTO_OFFER] and not fake.calls
-    assert wait(api, send(api, chat.PHOTO_OFFER)["job"]["id"])["status"] == "WAITING_APPROVAL"
+    assert send(api, chat.PHOTO_OFFER)["job"] and not fake.calls
 
 
 @pytest.mark.parametrize("text,yes", [

@@ -1,7 +1,8 @@
 """MIMI chuyển ảnh chụp, PDF thành Word: chép nguyên văn, soát lại với ảnh, chỗ mờ thì hỏi, rồi dựng đúng thể thức.
 
-PDF có sẵn chữ thì máy lấy chữ thẳng từ tệp (pdf_blocks), không tốn lượt AI. Ảnh và trang scan: mỗi 5 trang tốn 2 lượt AI,
-một lượt chép, một lượt đối chiếu lại. Dựng Word, sắp trang và so chữ trong tệp do máy làm.
+PDF có sẵn chữ thì máy lấy chữ thẳng từ tệp (pdf_blocks), không tốn lượt AI. Ảnh và trang scan mặc định
+cũng được đọc ngay trên máy (may_doc): việc ở chế độ này không có đường nào gọi AI, kể cả khi sửa. Chỉ khi giáo viên nói rõ là dùng AI
+thì ảnh mới được gửi đi: mỗi 5 trang tốn 2 lượt, một lượt chép, một lượt đối chiếu lại.
 """
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ import re
 import httpx
 import pymupdf
 
-from . import agents, ai, anh_docx, docx_engine, pdf_blocks, sources
+from . import agents, ai, anh_docx, docx_engine, may_doc, pdf_blocks, sources
 from .agents import I, S, arr, enum, obj
 from .anh_docx import plain
 from .db import File, Session
@@ -23,7 +24,9 @@ from .workflow import DOCX, Runner, understand
 log = logging.getLogger("mimi")
 BATCH = 5
 MAX_PAGES = 20      # số trang phải đọc bằng AI trong một việc
+MAX_LOCAL = 60      # số trang đọc tại máy trong một việc, mỗi trang mất vài giây tới vài chục giây
 MAX_ALL = 150
+TOO_BLURRY = 0.4    # quá ngần này số từ không chắc thì không coi là đọc được
 MAX_LISTING = 160_000
 MAX_ASK = 10
 SIZE = 2200         # cạnh dài của ảnh gửi AI: đủ rõ dấu thanh cỡ chữ nhỏ
@@ -294,7 +297,25 @@ def clip(text: str, n=60) -> str:
 
 # ---------- quy trình ----------
 
+class Sealed:
+    """Đứng thay cổng AI trong việc đọc tại máy: gọi tới là dừng, không gửi gì ra ngoài."""
+
+    def __getattr__(self, name):
+        raise ai.AIError("config", "Việc này ở chế độ đọc tại máy nên đội không gửi nội dung cho AI.")
+
+
+def is_local(options: dict) -> bool:
+    """Việc không ghi rõ là dùng AI thì coi như kín."""
+    return options.get("viec") == "anh_word" and options.get("noi_doc") != "ai"
+
+
 class PhotoRunner(Runner):
+    def __init__(self, job_id):
+        super().__init__(job_id)
+        self.local = is_local(self.options)
+        if self.local:
+            self.gw = Sealed()
+
     def run(self):
         self._check()
         d = self.data
@@ -341,21 +362,22 @@ class PhotoRunner(Runner):
                         if f.mime.startswith("image/"):
                             with pymupdf.open(stream=f.content, filetype=f.mime.split("/")[1]) as shot:
                                 px = shot[0].get_pixmap(matrix=pymupdf.Matrix(1, 1))
-                                info = shot[0].get_images()
-                            if max(info[0][2:4] if info else (px.width, px.height)) < SMALL:
+                                info = shot[0].get_image_info()
+                            if max((info[0]["width"], info[0]["height"]) if info else (px.width, px.height)) < SMALL:
                                 small.append(len(pages))
                     names.append(f.name)
             if not pages:
                 raise sources.SourceError("Việc này chưa có ảnh nào. Kẹp ảnh vào khung chat rồi nhắn lại.")
             seen = self._take_text(pages, seen)
-            if len(seen) > MAX_PAGES or len(pages) > MAX_ALL:
-                raise sources.SourceError(f"Mỗi lần chuyển được tối đa {MAX_PAGES} trang ảnh hoặc bản scan, {MAX_ALL} trang PDF có chữ. Lần này có {len(pages)} trang, trong đó {len(seen)} trang phải đọc bằng AI. Hãy chia làm vài lần.")
-            if seen:
+            most = MAX_LOCAL if self.local else MAX_PAGES
+            if len(seen) > most or len(pages) > MAX_ALL:
+                raise sources.SourceError(f"Mỗi lần chuyển được tối đa {most} trang ảnh hoặc bản scan, {MAX_ALL} trang PDF có chữ. Lần này có {len(pages)} trang, trong đó {len(seen)} trang là ảnh hoặc bản scan. Hãy chia làm vài lần.")
+            if seen and not self.local:
                 self._can_see()
             d["doc_anh"] = seen
             d["trang"], d["nho"], d["anh"] = pages, small, [{"id": s["id"], "name": n} for s, n in zip(self.options["sources"], names)]
             easy = len(pages) - len(seen)
-            done["summary"] = f"{len(pages)} trang" + (f", {easy} trang có sẵn chữ nên lấy thẳng từ PDF, không cần AI đọc" if easy else "") + (f". Ảnh {', '.join(map(str, small))} khá nhỏ nên có thể khó đọc, gửi ảnh gốc sẽ rõ hơn" if small else "")
+            done["summary"] = f"{len(pages)} trang" + (f", {easy} trang có sẵn chữ nên lấy thẳng từ PDF, không cần AI đọc" if easy else "") + (f", {len(seen)} trang đọc ngay trên máy, không gửi đi đâu" if seen and self.local else "") + (f". Ảnh {', '.join(map(str, small))} khá nhỏ nên có thể khó đọc, gửi ảnh gốc sẽ rõ hơn" if small else "")
             self._set()
 
     def _take_text(self, pages, seen) -> list[int]:
@@ -408,7 +430,7 @@ class PhotoRunner(Runner):
                 with pymupdf.open(stream=f.content, filetype=mime.split("/")[1]) as doc:
                     p = doc[page]
                     # ảnh có ghi số chấm mỗi inch thì khổ trang nhỏ hơn số điểm ảnh thật
-                    real = max([max(i[2], i[3]) for i in p.get_images()] or [SIZE]) if mime.startswith("image/") else SIZE
+                    real = max([max(i["width"], i["height"]) for i in p.get_image_info()] or [SIZE]) if mime.startswith("image/") else SIZE
                     zoom = min(SIZE, real) / max(p.rect.width, p.rect.height)
                     out.append(("image/jpeg", p.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), colorspace=pymupdf.csRGB, alpha=False).tobytes("jpeg", jpg_quality=88)))
         return out
@@ -417,7 +439,9 @@ class PhotoRunner(Runner):
 
     def transcribe(self):
         d = self.data
-        batches = [d["doc_anh"][a: a + BATCH] for a in range(0, len(d["doc_anh"]), BATCH)]
+        if self.local and d["doc_anh"]:
+            self._read_here()
+        batches = [] if self.local else [d["doc_anh"][a: a + BATCH] for a in range(0, len(d["doc_anh"]), BATCH)]
         parts = d.setdefault("phan", [])
         for numbers in batches[len([p for p in parts if p.get("soat") and not p.get("may")]):]:
             where = f"{self.unit.lower()} {numbers[0]}" + (f" đến {numbers[-1]}" if len(numbers) > 1 else "")
@@ -439,7 +463,7 @@ class PhotoRunner(Runner):
                 done["summary"] = f"{len(part['da_sua'])} chỗ chép lệch, đã sửa theo ảnh" if part["da_sua"] else "Bản chép khớp với ảnh"
                 self._set()
         if not any(p["khoi"] for p in parts):
-            raise ai.AIError("output", "Đội không chép được chữ nào từ ảnh. " + "; ".join(f"{self.unit} {x['anh']}: {x['ly_do']}" for p in parts for x in p["hong"])[:600])
+            raise ai.AIError("output", "Đội không đọc được chữ nào từ ảnh. " + "; ".join(f"{self.unit} {x['anh']}: {x['ly_do']}" for p in parts for x in p["hong"])[:600])
         blocks = self._ordered(sorted((k for p in parts for k in p["khoi"]), key=lambda k: k["anh"]), {int(a): b for p in parts for a, b in p["in"].items()})
         blocks = join(blocks)
         for n, k in enumerate(blocks, 1):
@@ -456,8 +480,61 @@ class PhotoRunner(Runner):
             if own or d["loai"] == "hanh_chinh":
                 k.pop("co", None)  # đã theo thể thức quy định thì không giữ cỡ chữ riêng của bản PDF
         d["khoi"] = blocks
-        self._cut(blocks)
+        if not self.local:
+            self._cut(blocks)
+        elif any(k.get("khung") and not k.get("tep") for k in walk_pictures(blocks)):
+            self._cut(blocks)
         self._set(title=f"Chuyển sang Word: {d['ten']}"[:300])
+
+    def _read_here(self):
+        """Đọc ảnh, trang scan bằng Tesseract ngay trên máy."""
+        d, parts = self.data, self.data.setdefault("phan", [])
+        if any(p.get("tai_cho") for p in parts):
+            return
+        pages, facts, bad, skipped = {}, {}, [], []
+        with self.step("write", "cao", "Đọc chữ ngay trên máy") as done:
+            for at, n in enumerate(d["doc_anh"], 1):
+                self._check()
+                self._note(f"Đọc {self.unit.lower()} {n} ngay trên máy ({at}/{len(d['doc_anh'])})")
+                file_id, mime, page = d["trang"][n - 1]
+                with Session() as db:
+                    f = db.get(File, file_id)
+                    if not f:
+                        raise sources.SourceError("Một ảnh của việc này đã bị xóa khỏi Thư viện. Hãy gửi lại ảnh.")
+                    content = f.content
+                try:
+                    seen, fact = may_doc.read(content, mime, page, self._check)
+                except may_doc.LocalError as exc:
+                    raise ai.AIError("config", str(exc)) from exc
+                if fact["tu"] < 3 and not fact["hinh"]:
+                    bad.append({"anh": n, "ly_do": "không đọc được chữ nào"})
+                elif fact["nghi"] > max(8, TOO_BLURRY * fact["tu"]):
+                    bad.append({"anh": n, "ly_do": f"quá mờ, {fact['nghi']} trong {fact['tu']} từ không chắc" + (f", bản scan chỉ {fact['net']} chấm mỗi inch (nên từ 200 trở lên)" if fact["net"] < may_doc.BLURRY else "")})
+                else:
+                    pages[n], facts[n] = seen, fact
+                if fact["dau"] or fact["ki"]:
+                    skipped.append(f"{self.unit.lower()} {n}: " + " và ".join(x for x, yes in (("con dấu đỏ", fact["dau"]), ("nét giống chữ kí tay", fact["ki"])) if yes))
+            blocks, info = may_doc.arrange(pages)
+            for n in pages:
+                if not blocks.get(n) and not any(x["anh"] == n for x in bad):
+                    bad.append({"anh": n, "ly_do": "không xếp được chữ vào đúng chỗ"})
+            with Session.begin() as db:
+                for n, rows in blocks.items():
+                    for k in walk_pictures(rows):
+                        k["anh"] = n
+                        shot = next((s for s in facts[n]["hinh"] if all(abs(a - b) < 1 for a, b in zip(s[0], k["khung"]))), None)
+                        if shot:
+                            f = File(user_id=self.user_id, kind="hinh", name="hinh.png", mime="image/png", size=len(shot[1]), content=shot[1], job_id=self.id, meta={"cm": shot[2]})
+                            db.add(f)
+                            db.flush()
+                            k["tep"] = f.id
+            khoi = [{**k, "id": f"a{n}.{i}", "anh": n} for n in sorted(blocks) for i, k in enumerate(blocks[n], 1)]
+            words, doubt = sum(f["tu"] for f in facts.values()), sum(f["nghi"] for f in facts.values())
+            parts.append({"so": d["doc_anh"], "khoi": khoi, "hong": sorted(bad, key=lambda x: x["anh"]), "in": {}, "ten": "", "loai": pdf_kind(khoi, " ".join(info.get("dau") or [])) if khoi else "khac", "ngang": info["ngang"], "bo_qua": skipped,
+                          "da_sua": [], "chua_sua": [], "nghi": [], "soat": True, "may": True, "tai_cho": True, "trinh_bay": {k: info[k] for k in ("co", "phong", "le", "dau", "chan") if info.get(k)}})
+            d["may_tu"], d["may_nghi"] = words, doubt
+            done["summary"] = f"Đọc xong {len(pages)} {self.unit.lower()} ngay trên máy: {words} từ, {doubt} từ chưa chắc" + (f". {len(bad)} {self.unit.lower()} không đọc được" if bad else "")
+            self._set()
 
     def _read(self, images, numbers, parts) -> dict:
         before = [k for p in parts for k in p["khoi"] if k["anh"] < numbers[0]]
@@ -598,6 +675,8 @@ class PhotoRunner(Runner):
 
     def revise_doc(self) -> bool:
         d, note = self.data, self.data["revision"]
+        if self.local:
+            return self._revise_here(note)
         with self.step("revise", "cao", "Sửa theo lời dặn") as done:
             problem, changes = "", []
             if len(listing(d["khoi"])) > MAX_LISTING:
@@ -617,6 +696,17 @@ class PhotoRunner(Runner):
                 d["review"] = {"nhan_xet_chung": "", "van_de": [], "may_kiem": [], "da_sua": [], "chua_soat": True}
             done["summary"] = "Đã sửa: " + "; ".join(changes) if changes else "Chưa sửa được: " + (answer["tra_loi"].strip() or "AI không đổi gì.")
         return self._revised(note, changes, answer["tra_loi"])
+
+    def _revise_here(self, note) -> bool:
+        """Sửa bằng máy, chỉ làm điều hiểu chắc chắn. Không hiểu thì nói rõ, không gửi cho AI."""
+        d = self.data
+        with self.step("revise", "cao", "Sửa theo lời dặn, ngay trên máy") as done:
+            blocks, look, loai, changes, why = local_edit(d["khoi"], d["trinh_bay"], d["loai"], note)
+            if changes:
+                d["khoi"], d["trinh_bay"], d["loai"] = blocks, look, loai
+                d["review"] = {"nhan_xet_chung": "", "van_de": [], "may_kiem": [], "da_sua": []}
+            done["summary"] = "Đã sửa: " + "; ".join(changes) if changes else "Chưa sửa được: " + why
+        return self._revised(note, changes, why)
 
     # ---- xuất tệp ----
 
@@ -638,6 +728,9 @@ class PhotoRunner(Runner):
             done["summary"] = f"Bản {version}: chữ trong tệp khớp hoàn toàn với bản chép, chờ bạn duyệt"
 
     def _how(self) -> str:
+        if self.local and self.data.get("may_tu"):
+            taken = len(self.data["trang"]) - len(self.data["doc_anh"])
+            return (f"{taken} trang lấy chữ thẳng từ PDF; " if taken else "") + f"Máy đọc {self.data['may_tu']} từ từ ảnh, {self.data['may_nghi']} từ chưa chắc. Đọc tại máy vẫn có thể sai ở cả chỗ không đánh dấu, bạn dò lại với bản gốc"
         read, taken = len(self.data["doc_anh"]), len(self.data["trang"]) - len(self.data["doc_anh"])
         a = f"{taken} trang lấy chữ thẳng từ PDF, máy đếm đủ từng kí tự" if taken else ""
         b = f"{'Chép nguyên văn' if not taken else f'{read} trang đọc từ ảnh'}, Thỏ Mây đã dò lại với từng ảnh" if read else ""
@@ -648,9 +741,10 @@ class PhotoRunner(Runner):
         yellow = sum(x.count("⟦v⟧") for k in d["khoi"] for x in anh_docx.texts(k))
         wide = "khổ ngang, " if look.get("ngang") else ""
         style = f"theo mẫu “{d['theo_mau']}”" if d.get("theo_mau") else "theo Nghị định 30/2020/NĐ-CP" if d["loai"] == "hanh_chinh" else "giữ phông, cỡ chữ, lề của bản PDF" if d.get("giu_pdf") else "thể thức chung"
+        read_here = self.local and bool(d.get("may_tu"))
         left = any(p["chua_sua"] for p in d["phan"]) and not d["review"].get("chua_soat")
-        return [
-            {"nhom": "Nội dung", "dat": not d["review"].get("chua_soat") and not left, "chi_tiet": "Bản sửa này Thỏ Mây chưa dò lại với ảnh" if d["review"].get("chua_soat") else self._how() + (", còn chỗ cần bạn xem" if left else "")},
+        return ([{"nhom": "Riêng tư", "dat": True, "chi_tiet": "Làm hết trên máy bạn, không trang nào, chữ nào được gửi cho AI hay dịch vụ ngoài"}] if self.local else []) + [
+            {"nhom": "Nội dung", "dat": not d["review"].get("chua_soat") and not left and not read_here, "chi_tiet": "Bản sửa này Thỏ Mây chưa dò lại với ảnh" if d["review"].get("chua_soat") else self._how() + (", còn chỗ cần bạn xem" if left else "")},
             {"nhom": "Chỗ nhìn không rõ", "dat": not yellow, "chi_tiet": f"{yellow} chỗ đang tô vàng trong tệp, bạn điền giúp" if yellow else f"{d['da_dap']} chỗ đã điền theo lời bạn" if d.get("da_dap") else "Không có"},
             {"nhom": "Thể thức", "dat": True, "chi_tiet": f"{LOAI[d['loai']].capitalize()}, {style}: A4, {wide}{look['phong']} cỡ {look['co']:g}, lề trên {look['le'][0]:g}, dưới {look['le'][1]:g}, trái {look['le'][2]:g}, phải {look['le'][3]:g} cm".replace(".", ",").replace("30/2020/NĐ,CP", "30/2020/NĐ-CP")},
         ]
@@ -662,6 +756,8 @@ class PhotoRunner(Runner):
             out.append(f"Tệp này THIẾU nội dung của {self.unit.lower()} {', '.join(map(str, lost))}.")
         if d.get("xep_lai"):
             out.append(f"Đã xếp lại theo số trang in: {self.unit.lower()} {', '.join(map(str, d['xep_lai']))}.")
+        if self.local and d.get("may_tu") and re.search(r"[a-z]\d\b|\bm2\b", " ".join(plain(x) for k in d["khoi"] for x in anh_docx.texts(k))):
+            out.append("Máy không nhận ra số mũ, chỉ số dưới và công thức (ví dụ m² thành m2). Bạn xem lại những chỗ đó.")
         if d["loai"] == "hanh_chinh" and (gone := anh_docx.missing_parts(d["khoi"])):
             out.append(f"Trong ảnh không thấy {', '.join(gone)}. Đội không tự thêm, bạn bổ sung nếu cần.")
         if skipped := list(dict.fromkeys(x for p in d["phan"] for x in p["bo_qua"])):
@@ -669,6 +765,84 @@ class PhotoRunner(Runner):
         if failed := sum(not k.get("tep") for k in walk_pictures(d["khoi"])):
             out.append(f"{failed} hình chưa cắt được, chỗ đó đang tô vàng trong tệp.")
         return out
+
+
+THAY = re.compile(r"""[“"'‘]?(?P<cu>[^“”"\n]+?)[”"'’]?\s*(?:(?:phải\s+)?(?:sửa|đổi|thay)?\s*(?:lại\s+)?thành|thay bằng|bằng|phải là|đúng là|->|=>|→)\s*[“"'‘]?(?P<moi>[^“”"\n]+?)[”"'’]?\s*[.;]?\s*$""", re.I)
+LEAD = re.compile(r"^\s*(?:(?:hãy|bạn|giúp|mình|nhờ|sửa|đổi|thay|chép|sai|lại|hộ|cho|tất cả|toàn bộ|mọi|các|chữ|từ|cụm từ|cụm|dòng|đoạn)\s+)+", re.I)
+HOW = "Ở chế độ đọc tại máy, đội chỉ sửa được khi bạn nhắn kiểu “sửa Lan thành Loan”, “cỡ chữ 13”, “phông Arial”, “lề trái 3”, “khổ ngang”, “bỏ số trang”. Việc khác bạn sửa trực tiếp trong Word giúp nhé."
+
+
+def local_edit(blocks, look, loai, note) -> tuple[list[dict], dict, str, list[str], str]:
+    """Hiểu các câu sửa theo khuôn, không cần AI. Trả về (khối, trình bày, loại, đã đổi, điều chưa làm được)."""
+    out, said, missed, layout = copy.deepcopy(blocks), [], [], {}
+    number = r"(\d{1,2}(?:[.,]\d+)?)"
+    for line in [x for x in re.split(r"[\n;]+", note) if x.strip()]:
+        t, before = norm(line), len(said) + len(layout)
+        flat_line = line.lower()
+        if m := re.search(rf"(?:cỡ chữ|cỡ|size)\D{{0,12}}{number}", flat_line):
+            layout["co_chu"] = float(m[1].replace(",", "."))
+        if m := re.search(r"(?:phông|font)(?: chữ)?(?: thành| sang| là)?\s+([A-Za-z][A-Za-z ]{2,30})", line, re.I):
+            layout["phong"] = m[1].strip().title() if m[1].islower() else m[1].strip()
+        for side, key in (("trên", "le_tren"), ("dưới", "le_duoi"), ("trái", "le_trai"), ("phải", "le_phai")):
+            if m := re.search(rf"lề {side}\D{{0,12}}{number}", flat_line):
+                layout[key] = float(m[1].replace(",", "."))
+        if m := re.search(rf"(?:giãn|dãn|cách) dòng\D{{0,12}}{number}", flat_line):
+            layout["gian_dong"] = float(m[1].replace(",", "."))
+        if re.search(r"\bkho (ngang|doc)\b", t):
+            layout["trang_ngang"] = "kho ngang" in t
+        if "so trang" in t:
+            layout["danh_so_trang"] = not re.search(r"\b(bo|xoa|khong)\b", t)
+        if len(said) + len(layout) > before:
+            continue
+        m = THAY.search(line)
+        if not m:
+            missed.append(f"chưa hiểu “{clip(line)}”")
+            continue
+        old, new = anh_docx.nfc(LEAD.sub("", m["cu"]).strip(" “”\"'")), anh_docx.nfc(anh_docx.MARK.sub("", m["moi"]).strip())
+        whole = re.compile(rf"(?<!\w){re.escape(old)}(?!\w)")
+        hits = [(k, len(whole.findall(plain(x)))) for k in out for x in anh_docx.texts(k)]
+        count = sum(n for _, n in hits)
+        if not old or not count:
+            missed.append(f"không thấy “{clip(old)}” trong tài liệu")
+            continue
+        if count > 1 and not re.search(r"\b(tat ca|het|toan bo|moi cho|ca \d+ cho)\b", t):
+            missed.append(f"“{clip(old)}” có ở {count} chỗ nên đội chưa dám sửa, bạn ghi thêm chữ đứng cạnh, hoặc nhắn “sửa tất cả {clip(old, 30)} thành {clip(new, 30)}”")
+            continue
+        for k in {id(k): k for k, n in hits if n}.values():
+            each(k, lambda x: _swap_plain(x, whole, new))
+        said.append(f"“{clip(old)}” thành “{clip(new)}”" + (f" ở {count} chỗ" if count > 1 else ""))
+    if layout:
+        out, look, loai, more = apply(out, look, loai, {"sua": [], "them": [], "xoa": [], "trinh_bay": layout})
+        said += more
+        if not more:
+            missed.append("trình bày đã đúng như bạn dặn sẵn rồi")
+    why = "; ".join(missed)
+    return out, look, loai, said, (why[:1].upper() + why[1:] + ". " + (HOW if not said else "") if why else "").strip()
+
+
+def _swap_plain(text: str, whole: re.Pattern, new: str) -> str:
+    """Thay chữ dù giữa chừng có dấu kiểu chữ hay dấu tô vàng. Chữ mới do giáo viên cho nên bỏ tô vàng ở đó."""
+    spots, bare = [], ""
+    at = 0
+    for m in anh_docx.MARK.finditer(text):
+        spots += range(at, m.start())
+        at = m.end()
+    spots += range(at, len(text))
+    bare = "".join(text[i] for i in spots)
+    for m in reversed(list(whole.finditer(bare))):
+        a, b = spots[m.start()], spots[m.end() - 1] + 1
+        marks = "".join(x[0] for x in anh_docx.MARK.finditer(text[a:b]) if x[2] not in ("v", "?"))
+        inner = text[a:b]
+        head, tail = text[:a], text[b:]
+        opened, closed = head.endswith("⟦v⟧"), tail.startswith("⟦/v⟧")
+        if opened and closed:
+            head, tail = head[:-3], tail[4:]
+        elif "⟦v⟧" in inner and "⟦/v⟧" not in inner or "⟦/v⟧" in inner and "⟦v⟧" not in inner:
+            # chỉ một phần nằm trong vùng tô vàng: khép lại hoặc mở lại đúng chỗ
+            marks += "⟦/v⟧" if "⟦/v⟧" in inner else ""
+            tail = ("⟦v⟧" if "⟦v⟧" in inner else "") + tail
+        text = head + new + marks + tail
+    return text
 
 
 def pdf_shot(content, page, box) -> tuple[bytes, float]:
