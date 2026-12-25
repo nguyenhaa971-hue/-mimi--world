@@ -380,3 +380,22 @@ def test_may_tinh_san_range_va_bac_loi_bao_nham():
     wrong = {"o_dau": "s5", "nd": "Phần b. Nội dung bắt đầu bằng cụm 'b. Nội dung: HS...'"}
     assert quy_tac.disproved(wrong, {"s5": "HS đọc SGK"}) and quy_tac.disproved(wrong, {"s5": "**b. Nội dung:** HS đọc"}) and not quy_tac.disproved(wrong, {"s5": "GV giảng"})
     assert not quy_tac.disproved({"o_dau": "s5", "nd": "Câu hỏi ngắn gọn"}, {"s5": "HS"})
+
+
+def test_may_tinh_lai_dap_an_range():
+    ask = "GV giao bài: biểu diễn các dãy sau bằng range():\na) 1, 2, 3,..., 50.\nb) 5, 6, 7, 8, 9, 10.\nc) 0, 1.\nd) 10."
+    out = quy_tac.right_ranges({"s1": ask, "s2": "Đáp án:\na) range(1, 51)\nb) range(5, 11)\nc) range(0, 2)\nd) range(10) hoặc range(0, 10)"})
+    assert out["s1"] == ask and out["s2"].endswith("c) range(0, 2)\nd) range(10, 11)")
+    one = quy_tac.right_ranges({"s1": "a) 0, 2, 4, …, 10: range(0, 10, 2); b) 0, 1: range(2)"})["s1"]
+    assert one == "a) 0, 2, 4, …, 10: range(0, 12, 2); b) 0, 1: range(2)" or one == "a) 0, 2, 4, …, 10: range(0, 11, 2); b) 0, 1: range(2)"
+    # hai bài khác nhau trùng chữ cái, dãy không đều, bước 0: để nguyên
+    for keep in ({"s1": "a) 3.", "s2": "a) range(5)"}, {"s1": "a) 1, 2, 4\nb) 0, 1", "s2": "a) range(5)\nb) range(2)"}, {"s1": "a) 7\nb) 0, 1", "s2": "a) range(1, 5, 0)\nb) range(2)"}):
+        assert quy_tac.right_ranges(keep) == keep
+
+
+def test_hinh_sgk_ve_dung_hoat_dong():
+    from app.workflow import matching_part
+    parts = ["Hoạt động 2: Hình thành kiến thức mới - Lệnh lặp for", "Hoạt động 3: Hình thành kiến thức mới - Lệnh range"]
+    assert matching_part("Hoạt động 1. Làm quen với lệnh lặp for", parts) == 1
+    assert matching_part("Hoạt động 2. Tìm hiểu lệnh range()", parts) == 2
+    assert matching_part("Ví dụ 1", parts) == 0 and matching_part("Bài tập", ["Khái niệm"]) == 0

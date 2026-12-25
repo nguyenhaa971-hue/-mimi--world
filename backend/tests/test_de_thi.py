@@ -255,3 +255,25 @@ def test_ma_tran_dem_sai_thi_may_chinh_cho_du():
     assert {k: exam_docx.total({"dong": rows}, k) for k in want} == want
     exam_flow.fit_counts(rows, {**want, "nlc": 15})
     assert exam_docx.total({"dong": rows}, "nlc") == 15 and min(min(c) for r in rows for c in r["cau"].values()) >= 0
+
+
+def test_ten_chu_de_trong_ma_tran_khong_do_ai_dat(api, fake):
+    named = iter(["Duyệt và lập trình", "Chủ đề 5. Giải quyết vấn đề với sự trợ giúp của máy tính"])
+
+    def answers(kind, prompt, body):
+        out = default_answers(kind, prompt, body)
+        if kind == "matrix":
+            for r in out["dong"]:
+                r["chu_de"] = next(named)
+        return out
+    fake.answers = answers
+    from app.db import Job, Session
+    upload(api, "Ma trận cuối kì 1 lớp 6.docx", exam_docx.render_matrix(matrix(), INFO))
+    j = send(api, "tạo ma trận đề giữa kì 2 tin học lớp 6")["job"]
+    wait(api, j["id"])
+    ok(api.post(f"/api/jobs/{j['id']}/reply", json={"text": "bài 10 và bài 11"}))
+    assert wait(api, j["id"])["status"] == "WAITING_APPROVAL"
+    with Session() as db:
+        d = db.get(Job, j["id"]).data
+    assert [r["chu_de"] for r in d["matran"]["dong"]] == ["", "Chủ đề F. Giải quyết vấn đề với sự trợ giúp của máy tính"]
+    assert any("Chủ đề" in x for x in d["luu_y"])

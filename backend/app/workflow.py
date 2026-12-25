@@ -103,6 +103,17 @@ def _finish(job_id, status, error):
                 job.finished_at = now()
 
 
+def matching_part(label: str, parts: list[str]) -> int:
+    """Nhãn hình trong SGK chứa trọn phần riêng của tên một hoạt động (“lệnh for”) thì hình thuộc hoạt động đó. Không chắc thì trả 0."""
+    words = [set(sources.norm(p).split()) - {"hoat", "dong", "hinh", "thanh", "kien", "thuc", "moi", "tim", "hieu", "va", "cua", "trong"} for p in parts]
+    mine, hits = set(sources.norm(label).split()), []
+    for n, w in enumerate(words):
+        own = {x for x in w - set().union(*(v for k, v in enumerate(words) if k != n)) if not x.isdigit()}
+        if own and own <= mine:
+            hits.append(n + 1)
+    return hits[0] if len(hits) == 1 else 0
+
+
 class Runner:
     def __init__(self, job_id: str):
         self.id = job_id
@@ -397,6 +408,7 @@ class Runner:
         """Cắt hình theo khung AI chỉ ra. Khung hỏng hoặc trùng thì bỏ, không làm hỏng cả bài."""
         count = max(1, sum(h["loai"] == "hinh_thanh" for h in script["hoat_dong"]))
         out, taken = [], []
+        parts = [h["ten"] for h in script["hoat_dong"] if h["loai"] == "hinh_thanh"]
         with Session.begin() as db:
             db.query(File).filter_by(job_id=self.id, kind="hinh").delete()
             for h in wanted:
@@ -415,7 +427,7 @@ class Runner:
                 if not cut:
                     continue
                 taken.append(((file_id, page), h["box_2d"]))
-                item = {"id": f"h{len(out) + 1}", "nhan": h["nhan"].strip()[:160], "loai": h["loai"], "thu": max(1, min(count, int(h["hinh_thanh_thu"])))}
+                item = {"id": f"h{len(out) + 1}", "nhan": h["nhan"].strip()[:160], "loai": h["loai"], "thu": matching_part(h["nhan"], parts) or max(1, min(count, int(h["hinh_thanh_thu"])))}
                 f = File(user_id=self.user_id, kind="hinh", name=f"{item['id']}.png", mime="image/png", size=len(cut[0]), content=cut[0], job_id=self.id, meta={"cm": cut[1]})
                 db.add(f)
                 db.flush()
@@ -597,16 +609,17 @@ class Runner:
             files = {f.id: f for f in db.query(File).filter_by(job_id=self.id, kind="hinh")}
             return {h["id"]: (files[h["file_id"]].content, files[h["file_id"]].meta["cm"]) for h in items if h["file_id"] in files}
 
-    def _place_pictures(self, values, slots):
-        """Hình nào AI quên đặt thì thêm vào cuối phần hình thành kiến thức tương ứng; hình đặt nhiều lần chỉ giữ lần đầu."""
-        seen = set()
+    def _place_pictures(self, values, slots, fresh=False):
+        """Hình nào AI quên đặt thì thêm vào cuối phần hình thành kiến thức tương ứng; hình đặt nhiều lần chỉ giữ lần đầu.
+        fresh: bài vừa viết xong, hình nằm nhầm sang hoạt động khác thì đưa về đúng chỗ."""
+        seen, part = set(), {h["id"]: h["thu"] for h in self.data.get("hinh") or []}
         for s in slots:
             if s["id"] not in values:
                 continue
             inline = s["kind"] == "line"
 
             def once(m):
-                if inline or m.group(1) in seen:
+                if inline or m.group(1) in seen or fresh and s.get("lan") and s["lan"] != part.get(m.group(1), s["lan"]):
                     return ""
                 seen.add(m.group(1))
                 return m.group(0)
@@ -639,7 +652,7 @@ class Runner:
                 raise ai.AIError("output", f"AI bỏ trống {len(missing)}/{len(ids)} mục của mẫu. Thử lại hoặc chọn model mạnh hơn.")
             _, slots, rules, _ = self._mold()
             values = quy_tac.tidy(values, rules, self._digital())
-            self._place_pictures(values, slots)
+            self._place_pictures(values, slots, fresh=True)
             self._render(values)  # thử điền ngay để lỗi lộ ra sớm
             done["summary"] = f"Đã viết {len(values)}/{len(ids)} mục của mẫu" + (f", dán {len(pictures)} hình cắt từ SGK" if pictures else "")
         if sheet:
@@ -860,7 +873,7 @@ class Runner:
         """Lần cuối đưa mọi mục về đúng thể thức trước khi xuất tệp, kể cả mục không ai sửa."""
         d = self.data
         _, slots, rules, _ = self._mold()
-        d["slots"] = quy_tac.tidy(d["slots"], rules, self._digital())
+        d["slots"] = quy_tac.right_ranges(quy_tac.tidy(d["slots"], rules, self._digital()))
         self._place_pictures(d["slots"], slots)
 
     def _named(self, v: dict) -> dict:

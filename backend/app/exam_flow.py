@@ -12,7 +12,7 @@ import re
 import zipfile
 from datetime import timedelta
 
-from . import agents, ai, docx_engine, exam_bank, exam_cover, exam_docx, exam_mix, quy_tac, sources
+from . import agents, ai, chuong_trinh, docx_engine, exam_bank, exam_cover, exam_docx, exam_mix, quy_tac, sources
 from .agents import I, S, arr, enum, obj
 from .db import File, Session, now
 from .sources import norm
@@ -385,6 +385,8 @@ class ExamRunner(Runner):
         plan = self._curriculum()
         guide = self._pick("de_cuong")
         text = docx_engine.plain_text(self._content(guide[0]))[:6000] if guide else ""
+        topics = [x.strip("[]") for x in chuong_trinh.requirements(spec["mon"], spec["lop"]).split("\n") if x.startswith("[")]
+        known = norm("\n".join([plan, text, *topics, *spec["pham_vi"], *(r["chu_de"] for r in (old or {}).get("dong", []))]))
         schema = obj(dong=arr(obj(chu_de=S, bai=S, ycd_biet=S, ycd_hieu=S, ycd_vd=S, nang_luc=S, nlc=arr(I), ds=arr(I), tln=arr(I), tl=arr(I))), ghi_chu=arr(S))
         shape = "\n".join(f"{r['chu_de']} | {r['bai']} | " + " | ".join(f"{k} {r['cau'][k]}" for k in KINDS) + f" | {r['nl']}" for r in old["dong"]) if old else "(không có)"
         prompt = f"""Lập ma trận và bản đặc tả đề kiểm tra {name_of(spec)}, môn {spec['mon']} lớp {spec['lop']}, năm học {spec['nam_hoc']}, thời gian {spec['phut']} phút.
@@ -405,7 +407,7 @@ MA TRẬN CŨ CỦA GIÁO VIÊN, chỉ để biết cách chia câu theo mức �
 
 Cách làm:
 - Phạm vi: giữa kì lấy các bài đã học từ đầu học kì đến bài kiểm tra; cuối kì lấy cả học kì, trọng tâm là phần sau giữa kì. Chỉ lấy bài dạy TRƯỚC bài kiểm tra đó trong phân phối chương trình.
-- bai: ghi đúng tên bài kèm số bài. chu_de: chủ đề chứa bài.
+- bai: ghi đúng tên bài kèm số bài. chu_de: chép nguyên tên chủ đề chứa bài từ phân phối chương trình, đề cương{' hoặc danh sách này: ' + '; '.join(topics) if topics else ''}. Không thấy thì để rỗng, không tự đặt tên.
 - nlc, ds, tln, tl: mỗi mảng đúng 3 số nguyên là số câu Biết, Hiểu, Vận dụng.
 - Tổng số câu cả ma trận PHẢI đúng: nlc {want['nlc']}, ds {want['ds']}, tln {want['tln']}, tl {want['tl']}, trừ khi giáo viên yêu cầu khác. Điểm: {', '.join(f'{k} {exam_docx.num(v)}' for k, v in score.items())}.
 - Tỉ lệ điểm khoảng 40% Biết, 30% Hiểu, 30% Vận dụng. Bài nhiều tiết thì nhiều câu hơn. Mỗi bài có ít nhất một câu.
@@ -416,13 +418,20 @@ Cách làm:
         problem = ""
         for _ in range(2):
             answer = agents_json(self.gw, "tho", prompt + problem, schema)
-            rows = []
+            rows, unnamed = [], False
             for r in answer["dong"]:
                 cau = {k: [max(0, int(x)) for x in (r[k] + [0, 0, 0])[:3]] for k in KINDS}
                 if any(map(any, cau.values())):
                     goals = [f"- {n}: {r[k].strip()}" for n, k in (("Nhận biết", "ycd_biet"), ("Thông hiểu", "ycd_hieu"), ("Vận dụng", "ycd_vd")) if r[k].strip()]
-                    rows.append({"chu_de": r["chu_de"].strip(), "bai": r["bai"].strip(), "ycd": "\n".join(goals), "nl": r["nang_luc"].strip(), "cau": cau, "ti_le": 0})
+                    topic = r["chu_de"].strip()
+                    if topic and norm(topic) not in known:
+                        name = re.sub(r"^chu de \w{1,2}\b\W*", "", norm(topic))
+                        topic = next((t for t in topics if len(name) > 5 and norm(t).endswith(name)), "")  # sai số hiệu thì lấy đúng tên trong chương trình
+                        unnamed = unnamed or not topic  # tên AI tự đặt thì bỏ
+                    rows.append({"chu_de": topic, "bai": r["bai"].strip(), "ycd": "\n".join(goals), "nl": r["nang_luc"].strip(), "cau": cau, "ti_le": 0})
             mx = {"dong": rows, "diem": dict(score)}
+            if unnamed:
+                answer["ghi_chu"].insert(0, "Cột Chủ đề của ma trận có chỗ để trống vì chưa thấy tên chủ đề trong phân phối chương trình hay đề cương. Bạn điền giúp.")
             have = {k: exam_docx.total(mx, k) for k in KINDS}
             if rows and (have == want or free and have["nlc"] + have["ds"] + have["tl"] >= 3):
                 exam_docx.settle(mx)

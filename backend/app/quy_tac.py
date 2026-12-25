@@ -404,6 +404,62 @@ def range_facts(text: str) -> list[str]:
     return out[:12]
 
 
+ITEM = re.compile(r"(?:^|(?<=[\s;]))([a-h])\)\s*")
+SEQUENCE = re.compile(r"(?:dãy(?: số)?\s*:?\s*)?(-?\d+(?:\s*[,;]\s*(?:-?\d+|…|\.{3}))*)\s*[.;,:]?\s*(?:(?:là|→|->|=>)?\s*(range\(.*))?", re.I)
+CALL = re.compile(r"\brange\(\s*-?\d+(?:\s*,\s*-?\d+){0,2}\s*\)")
+
+
+def _range_for(shown: str) -> str:
+    """Lệnh range(…) tạo ra đúng dãy viết trong đề: “1, 2, 3, …, 50” hay chỉ một số “10”. Dãy không đều thì trả rỗng."""
+    parts = [x.strip() for x in re.split(r"[,;]", shown)]
+    nums = [int(x) for x in parts if x not in ("…", "...")]
+    gap = len(nums) < len(parts)
+    if gap and (len(parts) - len(nums) > 1 or parts[-2] not in ("…", "...") or len(nums) < 3):
+        return ""
+    step = nums[1] - nums[0] if len(nums) > 1 else 1
+    want = range(nums[0], nums[-1] + (1 if step > 0 else -1), step) if step else range(0)
+    head = nums[:-1] if gap else nums
+    if not want or list(want[:len(head)]) != head or want[-1] != nums[-1] or not gap and len(want) != len(nums):
+        return ""
+    return f"range({nums[0]}, {want.stop}{'' if step == 1 else f', {step}'})"
+
+
+def right_ranges(values: dict[str, str]) -> dict[str, str]:
+    """Bài “biểu diễn dãy bằng range()”: máy tính lại đáp án từng ý a), b)… vì model và cả người soát đều hay sai ý chỉ có một số.
+    Chỉ sửa khi ít nhất một ý khác của cùng bài đã khớp, để không ghép nhầm hai bài khác nhau."""
+    asked, answers = {}, []
+    for key, value in values.items():
+        for n, line in enumerate(value.split("\n")):
+            marks = list(ITEM.finditer(line))
+            for i, m in enumerate(marks):
+                start, end = m.end(), marks[i + 1].start() if i + 1 < len(marks) else len(line)
+                text = line[start:end].strip()
+                seq = SEQUENCE.fullmatch(text)
+                if seq:
+                    asked.setdefault(m.group(1), set()).add(seq.group(1))
+                if CALL.search(text) and (seq or text.lstrip("`").startswith("range(")):
+                    answers.append((key, n, start, end, m.group(1)))
+    right = {x: _range_for(next(iter(s))) for x, s in asked.items() if len(s) == 1}
+    same = lambda call, good: list(range(*map(int, re.findall(r"-?\d+", call)))[:9999]) == list(range(*map(int, re.findall(r"-?\d+", good)))[:9999])
+    wrong, matched = [], set()
+    for key, n, start, end, letter in answers:
+        good, calls = right.get(letter), CALL.findall(values[key].split("\n")[n][start:end])
+        if good and not any(re.search(r",\s*0\s*\)", c) and c.count(",") == 2 for c in calls):
+            if all(same(c, good) for c in calls):
+                matched.add(letter)
+            else:
+                wrong.append((key, n, start, end, good))
+    if not matched:
+        return values
+    out = dict(values)
+    for key, n, start, end, good in reversed(wrong):
+        lines = out[key].split("\n")
+        fixed = re.sub(CALL.pattern + r"(?:`?\s*(?:hoặc|hay)\s*`?" + CALL.pattern + ")*", good, lines[n][start:end])
+        lines[n] = lines[n][:start] + fixed + lines[n][end:]
+        out[key] = "\n".join(lines)
+    return out
+
+
 def disproved(wrong: dict, values: dict[str, str]) -> bool:
     """AI báo một mục “không bắt đầu bằng …” trong khi mục đó có bắt đầu đúng như vậy: máy xem được nên bác bỏ."""
     said = norm(wrong.get("nd") or "")

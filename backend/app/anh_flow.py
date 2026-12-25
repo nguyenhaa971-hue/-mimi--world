@@ -56,7 +56,7 @@ def read(gw, images, numbers, more) -> dict:
 - loai: "hanh_chinh" (công văn, quyết định, kế hoạch, thông báo, tờ trình, báo cáo, biên bản của cơ quan), "de_thi" (đề kiểm tra, đáp án, đề cương câu hỏi), "giao_an" (kế hoạch bài dạy), còn lại "khac".
 - ten_tai_lieu: tên ngắn để đặt tên tệp, lấy từ tiêu đề trong ảnh; không có tiêu đề thì để rỗng.
 - trang_ngang true khi tờ giấy gốc in khổ ngang.{more}"""
-    return gw.json("cao", agents._system("cao", "Trong lượt này bạn chỉ chép lại tài liệu, không soạn và không sửa nội dung."), prompt, READ, images)
+    return gw.json("cao", agents._system("cao", "Trong lượt này bạn chỉ chép lại tài liệu, không soạn và không sửa nội dung."), prompt, READ, images, room=60000)
 
 
 def flat(k: dict) -> dict:
@@ -114,7 +114,7 @@ BẢN CHÉP (mã khối: nội dung)
 - thua: mã những khối hoàn toàn không có trong ảnh.
 - nghi_loi_goc: chỗ chính TÀI LIỆU GỐC có vẻ sai chính tả hoặc sai số liệu. Bản chép vẫn phải giữ như ảnh, chỉ liệt kê ở đây để báo giáo viên. Tối đa 8.
 Không có gì thì để mảng rỗng, không bịa lỗi."""
-    return gw.json("tho", agents._system("tho", "Trong lượt này bạn là người soát bản đánh máy, đối chiếu với ảnh gốc."), prompt, CHECK, images)
+    return gw.json("tho", agents._system("tho", "Trong lượt này bạn là người soát bản đánh máy, đối chiếu với ảnh gốc."), prompt, CHECK, images, room=60000)
 
 
 def revise(gw, images, blocks, look, loai, note, problem="") -> dict:

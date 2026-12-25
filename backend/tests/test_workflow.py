@@ -262,3 +262,20 @@ def test_canh_thanh_pho_theo_dung_buoc_that(api, fake):
     steps = ok(api.get("/api/scene"))["steps"]
     review = next(i for i, s in enumerate(steps) if s["key"] == "review")
     assert steps[review]["loi"] == {"cao": 2, "gau": 1} and steps[review + 1]["key"] == "revise"
+
+
+def test_ai_viet_lap_thi_ngat_va_hoi_lai(api, fake):
+    from app import ai
+    assert ai.looping('{"y": ["a"]},' * 900) and ai.looping("\\n" * 9000)
+    assert not ai.looping("".join(f"Câu {n}: nội dung số {n * 7} khác nhau. " for n in range(900))) and not ai.looping("aaaa" * 20)
+    wrong = []
+
+    def answers(kind, prompt, body):
+        if kind == "write" and len(wrong) < 3:  # cả ba model đều trả lời hỏng ở vòng đầu
+            wrong.append(1)
+            return {"lac": "đề"}
+        return default_answers(kind, prompt, body)
+    fake.answers = answers
+    upload_template(api)
+    job = wait(api, start(api))
+    assert job["status"] == "WAITING_APPROVAL" and len(wrong) == 3, job["error"]
