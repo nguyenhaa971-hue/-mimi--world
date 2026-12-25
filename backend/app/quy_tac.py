@@ -317,6 +317,8 @@ def tidy(values: dict[str, str], rules: dict[str, dict], codes: set[str]) -> dic
     for sid, value in values.items():
         rule = rules.get(sid) or {}
         value = fence_code(unbreak(value, bool(rule.get("mot_dong"))))
+        if not rule.get("mot_dong"):  # hai ý bị viết dồn một dòng: “- Biết … for. - Hiểu …”
+            value = re.sub(r"(?m)^\s*- .*$", lambda m: re.sub(r"(?<=[.;])\s+- (?=[^\W\d_a-z])", "\n- ", m.group(0)), value)
         lines, code, present = [], False, norm(value)
         for line in value.split("\n"):
             bare = line.strip()
@@ -326,6 +328,7 @@ def tidy(values: dict[str, str], rules: dict[str, dict], codes: set[str]) -> dic
                 lines.append(line)
                 continue
             line = re.sub(r"^\s*#{1,6}\s+(.+?)\s*$", lambda m: f"**{m.group(1).strip('* ')}**", line)
+            line = re.sub(r"^(\s*)[-•]\s+(?=[a-h]\)\s)", r"\1", line)  # “- a) …” thừa một kí hiệu đầu dòng
             if line.count("**") % 2:
                 line = line.replace("**", "")
             for wrong in {c for c in CODE.findall(line) if c not in codes}:

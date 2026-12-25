@@ -19,6 +19,7 @@ from .sources import norm
 from .workflow import SOURCE_CHOICES, Runner, missing_source, understand
 
 log = logging.getLogger("mimi")
+UNREAD = [("lai", "Soát lại với SGK", r"\b(soat|doi chieu|thu lai|tiep tuc)\b"), ("xuat", "Lấy tệp ngay, mình tự đọc lại", r"\b(xuat|lay tep|lay luon|tu doc|giao luon)\b")]
 SCENE = "canh"  # tệp nội bộ: cảnh của bộ slide để trình chiếu trên web, không hiện trong Thư viện
 MAX_SLIDES = 60
 MAX_CUTS = 14
@@ -317,7 +318,7 @@ class SlideRunner(Runner):
                 d["da_dung"] = True
                 self._set()
             if "review" not in d:
-                self.review_slides()
+                self.review_or_ask()
         self._check()
         self.publish()
         self._set(status="WAITING_APPROVAL", error=None)
@@ -500,6 +501,21 @@ class SlideRunner(Runner):
             done["summary"] = ("Đã chỉnh: " + "; ".join(said) if said else "Chưa chỉnh được") + (f". Còn {len(left)} chỗ" if left else "")
             self._set()
         return after
+
+    def review_or_ask(self):
+        """Google quá tải hay hết lượt đúng lúc soát: slide đã viết xong rồi, để giáo viên chọn chờ soát hay lấy tệp ngay, không tự ý xuất."""
+        told = self.data.setdefault("y_ban", {})
+        if "chua_soat" not in told or understand(told["chua_soat"], UNREAD) != "xuat":
+            told.pop("chua_soat", None)
+            try:
+                return self.review_slides()
+            except ai.AIError as exc:
+                if exc.kind not in ("network", "quota"):
+                    raise
+                self.ask("chua_soat", f"Bộ slide đã viết xong {len(self.data['slide'])} trang nhưng chưa đối chiếu được với SGK vì {'hôm nay đã hết lượt AI' if exc.kind == 'quota' else 'Google đang quá tải'}. Hoàng thượng muốn soát tiếp hay lấy tệp ngay ạ?", UNREAD)
+        faults = self._settle()
+        self.data["review"] = {"nhan_xet_chung": "Bộ slide này CHƯA được đối chiếu với SGK vì Google quá tải hoặc hết lượt. Bạn đọc kĩ nội dung và đáp án trước khi dạy.", "van_de": [], "da_sua": [], "chua_soat": True, "may_kiem": [_say(f) for f in faults]}
+        self._set()
 
     def review_slides(self):
         d = self.data

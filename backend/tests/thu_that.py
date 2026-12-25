@@ -81,7 +81,7 @@ def main():
         from fastapi.testclient import TestClient
 
         from app import main as web
-        from app.db import Session, Setting, UsageLog, engine
+        from app.db import Job, Session, Setting, UsageLog, engine
         from app.db import init_db as create_tables
         create_tables()
         uid = copy(source, work)
@@ -91,14 +91,14 @@ def main():
         web.app.dependency_overrides[web.user_id] = lambda: uid
         with TestClient(web.app) as api:
             for kind in jobs:
-                run(api, kind, result, Session, UsageLog)
+                run(api, kind, result, Session, UsageLog, Job)
         engine.dispose()
     finally:
         shutil.rmtree(work, ignore_errors=True)
         print("Đã xóa bản sao:", not work.exists())
 
 
-def run(api, kind, result, Session, UsageLog):
+def run(api, kind, result, Session, UsageLog, Job):
     print(f"\n===== {kind}: {ASKS[kind]}")
     began, seen = time.time(), 0
     with Session() as db:
@@ -128,6 +128,8 @@ def run(api, kind, result, Session, UsageLog):
     with Session() as db:
         for u in db.query(UsageLog).order_by(UsageLog.id).offset(first):
             print(f"  AI {u.created_at:%H:%M:%S} {u.agent} {u.model} {'ok' if u.ok else 'HỎNG'} {u.tokens_in}/{u.tokens_out} {u.note[:140]}")
+        if deck := db.get(Job, jid).data.get("slide"):  # hỏng giữa chừng vẫn còn nội dung để xem
+            (result / f"{kind} - nội dung.json").write_text(json.dumps(deck, ensure_ascii=False, indent=1), encoding="utf-8")
     print("BÁO CÁO", json.dumps(job["review"], ensure_ascii=False, indent=1)[:5000])
     print("XÁC NHẬN", job["confirm"])
     rows = (job["doi_chieu"] or {}).get("dong", [])

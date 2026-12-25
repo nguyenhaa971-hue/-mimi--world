@@ -106,7 +106,7 @@ export function JobView({ id, onChange }: { id: string; onChange: () => void }) 
                 {serious.map((v, i) => <li className="bad" key={i}><b>{v.o_dau}:</b> {v.van_de}<small>Gợi ý: {v.cach_sua}</small></li>)}
                 {job.confirm.map((c) => <li className="warn" key={c}>Cần bạn xác nhận: {c}</li>)}
                 {(job.review.da_sua?.length ?? 0) > 0 && <li className="ok">Thỏ Mây tìm ra lỗi và đã sửa ở {job.review.da_sua!.length} chỗ.<details><summary>Xem đã sửa gì</summary>{job.review.da_sua!.map((t) => <small key={t}>{t}</small>)}</details></li>}
-                {job.review.chua_soat && <li className="warn">Bản này vừa sửa theo ý bạn, Thỏ Mây chưa soát lại.</li>}
+                {job.review.chua_soat && !job.review.nhan_xet_chung && <li className="warn">Bản này vừa sửa theo ý bạn, Thỏ Mây chưa soát lại.</li>}
                 {serious.length === 0 && !job.review.da_sua?.length && !job.review.chua_soat && <li className="ok">{job.viec === "tron_de" ? "Máy đã đối chiếu từng câu của mỗi mã với đề gốc, đáp án khớp." : job.viec === "ma_tran" ? "Máy đã cộng lại số câu và điểm, khớp 10 điểm." : job.viec === "anh_word" ? job.options?.noi_doc !== "ai" ? "Chữ trong tệp Word khớp với những gì máy đọc được. Bạn dò lại số, ngày tháng, tên người với bản gốc nhé." : "Chữ trong tệp Word khớp với bản chép. AI vẫn có thể nhìn nhầm chữ mờ, bạn dò lại số, ngày tháng và tên người nhé." : job.viec === "slide" ? "Thỏ Mây không còn thấy lỗi nặng. AI vẫn có thể sót, bạn lướt lại từng slide trước khi dạy nhé." : "Thỏ Mây không còn thấy lỗi nặng về kiến thức hay đáp án. AI vẫn có thể sót, bạn đọc lại một lượt nhé."}</li>}
               </ul>
               {job.doi_chieu && <CompareList c={job.doi_chieu} />}

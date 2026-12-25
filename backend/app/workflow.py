@@ -805,8 +805,11 @@ class Runner:
         if changed:
             self._sheet(d["worksheet"], "Sửa phiếu học tập")
         solved = lambda v: _ids(v) & set(fixes) or any(sources.norm(v["o_dau"]) == f"phieu phan {a} cau {b}" for a, b in changed)
+        at = lambda v, ids: {**v, "o_dau": ", ".join(sorted(ids, key=list(d["ten_muc"]).index))} if (ids := ids & set(d["ten_muc"])) else v
         k["loi"] = [v for v in todo if not solved(v)]
-        k["da_sua"] += [f"{(w := self._named(v))['o_dau']}: {w['van_de']}" for v in todo if solved(v)]
+        # lệch cách viết ở năm mục mà mới sửa một thì bốn mục kia vẫn còn lệch, không được báo là đã sửa
+        k["loi"] += [at(v, left) for v in todo if solved(v) and _light(v) and (left := (_ids(v) & set(d["ten_muc"])) - set(fixes))]
+        k["da_sua"] += [f"{(w := self._named(at(v, _ids(v) & set(fixes))))['o_dau']}: {w['van_de']}" for v in todo if solved(v)]
         # Sửa vì lỗi nội dung thì phải đọc lại; sửa riêng thể thức thì máy tự đếm lại là đủ
         serious = {i for v in todo if not _light(v) for i in _ids(v)}
         k["xem"], k["phieu"] = [i for i in fixes if i in serious], bool(changed and todo)
@@ -881,7 +884,7 @@ class Runner:
         names = self.data["ten_muc"]
 
         def say(text):
-            text = re.sub(r"\(?\s*(?:theo |trái |vi phạm )?(?:đúng )?(?:quy tắc|quy định)(?: số)? [QY]\d+(?:\s*(?:,|và)\s*[QY]\d+)*\s*\)?", " như mẫu", text)
+            text = re.sub(r"\(?\s*(?:theo |trái |vi phạm )?(?:đúng )?(?:quy tắc|quy định)(?: số)? [QY]\d+(?:\s*(?:,|và)\s*[QY]\d+)*\s*\)?", " như mẫu ", text)
             text = re.sub(r"\[\[h(\d+)\]\]", r"hình \1", re.sub(r"\b[QY]\d+\b", "mẫu", text))
             text = re.sub(r"\bs\d+\b", lambda m: f"“{names[m.group(0)]}”" if m.group(0) in names else m.group(0), text)
             return re.sub(r" +([.,;])", r"\1", re.sub(r" {2,}", " ", text)).strip()
@@ -896,11 +899,11 @@ class Runner:
             fixed.setdefault(x.split(": ", 1)[0], x)
         picked = [f"{c} ({chuong_trinh.digital_name(c)})" for c in d.get("ma_tu_chon") or [] if c in self._digital()]
         codes = f"Mã năng lực số {', '.join(picked)} do MIMI chọn từ bảng 3456/BGDĐT-GDPT, vì Thư viện chưa có phân phối chương trình ghi mã cho bài này. Bạn xem đã hợp chưa." if picked else ""
-        d["review"] = {"nhan_xet_chung": k["nhan_xet"], "van_de": [{"muc_do": "nghiem_trong", **{x: self._named(v)[x] for x in ("o_dau", "van_de", "cach_sua")}} for v in k["loi"]] + k["nho"], "da_sua": list(fixed.values()), "may_kiem": self._facts() + [x for x in (codes, late) if x]}
+        d["review"] = {"nhan_xet_chung": k["nhan_xet"], "van_de": [{"muc_do": "nghiem_trong", **{x: self._named(v)[x] for x in ("o_dau", "van_de", "cach_sua")}} for v in k["loi"]] + [v for v in k["nho"] if v["o_dau"] not in fixed], "da_sua": list(fixed.values()), "may_kiem": self._facts() + [x for x in (codes, late) if x]}
         content, slots, rules, _ = self._mold()
         base = docx_engine.replace_fixed(content, slots, d.get("thay_chu") or {})
         rows = quy_tac.compare_file(base, slots, self._render(d["slots"])) + quy_tac.format_rows(slots, rules, self._machine(), d["ten_muc"], self._digital(), asked)
-        d["doi_chieu"] = {"mau": d["template"]["ten"], "dong": rows + quy_tac.rule_rows(self._rule_list(), [self._named(v) for v in k["loi"] + k.get("lech", [])])}
+        d["doi_chieu"] = {"mau": d["template"]["ten"], "dong": rows + quy_tac.rule_rows(self._rule_list(), [{**(w := self._named(v)), "van_de": f"{w['o_dau']}: {w['van_de']}"} for v in k["loi"] + k.get("lech", [])])}
         self._set()
 
     def revise(self) -> bool:

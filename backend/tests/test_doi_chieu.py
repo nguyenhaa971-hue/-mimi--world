@@ -399,3 +399,27 @@ def test_hinh_sgk_ve_dung_hoat_dong():
     assert matching_part("Hoạt động 1. Làm quen với lệnh lặp for", parts) == 1
     assert matching_part("Hoạt động 2. Tìm hiểu lệnh range()", parts) == 2
     assert matching_part("Ví dụ 1", parts) == 0 and matching_part("Bài tập", ["Khái niệm"]) == 0
+
+
+def test_chi_bao_da_sua_muc_that_su_da_sua(api, fake):
+    def answers(kind, prompt, body):
+        if kind == "review":
+            return {"nhan_xet_chung": "", "van_de": [], "quy_tac_sai": [{"ma": "Q1", "o_dau": "s2, s3", "ly_do": "Thiếu nhãn"}], "muc_sua": [{"id": "s2", "noi_dung": "- Lần một"}], "phieu_sua": []}
+        if kind == "recheck":
+            return {"con_loi": [{"o_dau": "s3", "van_de": "Thiếu nhãn", "cach_sua": "Viết lại", "ma": "Q1"}], "muc_sua": [], "phieu_sua": []}
+        return default_answers(kind, prompt, body)
+    fake.answers = answers
+    upload_template(api)
+    job = wait(api, start(api))
+    from app.db import Job, Session
+    with Session() as db:
+        names = db.get(Job, job["id"]).data["ten_muc"]
+    fixed = job["review"]["da_sua"]
+    assert job["status"] == "WAITING_APPROVAL" and len(fixed) == 1 and fixed[0].startswith(names["s2"]) and names["s3"] not in fixed[0]
+    bad = [r for r in job["doi_chieu"]["dong"] if not r["dat"]]
+    assert len(bad) == 1 and names["s3"] in bad[0]["ghi"], (names["s3"], bad)
+
+
+def test_hai_y_viet_don_thi_tach_dong():
+    out = quy_tac.tidy({"s1": "- Biết cú pháp for. - Hiểu đoạn code.\n- a) range(1, 51)\n- Tính 5 - 3 = 2."}, {"s1": {"dau": "-"}}, set())["s1"]
+    assert out == "- Biết cú pháp for.\n- Hiểu đoạn code.\na) range(1, 51)\n- Tính 5 - 3 = 2."
