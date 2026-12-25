@@ -15,7 +15,7 @@ from . import agents, ai, docx_engine, slide_layout, slide_pptx, sources
 from .agents import I, S, arr, enum, obj
 from .db import File, Job, Session
 from .sources import norm
-from .workflow import SOURCE_CHOICES, Runner, understand
+from .workflow import SOURCE_CHOICES, Runner, missing_source, understand
 
 log = logging.getLogger("mimi")
 SCENE = "canh"  # tệp nội bộ: cảnh của bộ slide để trình chiếu trên web, không hiện trong Thư viện
@@ -315,10 +315,11 @@ class SlideRunner(Runner):
 
     def _reading(self, spec):
         """Tài liệu giáo viên kẹp cùng SGK trong Thư viện. Kẹp giáo án Word thì vẫn mở thêm SGK để đối chiếu."""
-        texts, images, used, _, places = self._library(spec)
+        texts, images, used, self.seen, places = self._library(spec)
         if self.options.get("sources") and not images:
             picked, self.options["sources"] = self.options["sources"], []
             more = self._library(spec)
+            self.seen += more[3]
             self.options["sources"] = picked
             texts, images, places = texts + [t for t in more[0] if t["ten"] not in {x["ten"] for x in texts}], more[1], more[4]
             used += [u for u in more[2] if u not in used]
@@ -353,6 +354,9 @@ class SlideRunner(Runner):
         d, spec = self.data, self.data["spec"]
         with self.step("research", "tho", "Tìm bài trong Thư viện") as done:
             general = understand(d.get("y_ban", {}).get("nguon", ""), SOURCE_CHOICES) == "chung"
+            self.seen, searched = [], "tra web cũng không ra"
+            if not (d.get("nhap") and general):
+                self.look_again()
             texts, images, used, places = ([], [], [], []) if d.get("nhap") and general else self._reading(spec)
             plan, web, notes_ = self._plan_rows(spec), [], []
             if not texts and not images and not d.get("nhap"):
@@ -366,10 +370,12 @@ class SlideRunner(Runner):
                         if exc.kind in ("budget", "auth"):
                             raise
                         notes_.append(f"Không tra cứu được web: {exc}")
+                        searched = "phần tra web thì đang trục trặc"
                 else:
+                    searched = "phần tra web đang tắt"
                     notes_.append("Tra cứu web đang tắt hoặc chưa có key Gemini.")
             if not texts and not images and not d.get("nhap") and spec["loai"] == "bai_hoc":
-                code, told = self.ask("nguon", f"Thư viện chưa có “{spec['ten_bai']}” của {spec['mon']} lớp {spec['lop']}, {'phần tra web đang tắt' if any('đang tắt' in n for n in notes_) else 'tra web cũng không ra'}. Đội lấy nội dung bài từ đâu để làm slide ạ? Có thể gõ luôn nội dung chính của bài vào đây.", SOURCE_CHOICES)
+                code, told = self.ask("nguon", f"{missing_source(spec, self.seen, searched)} Đội lấy nội dung bài từ đâu để làm slide ạ? Có thể gõ luôn nội dung chính của bài vào đây.", SOURCE_CHOICES)
                 if not code:
                     texts.append({"ten": "Lời dặn của giáo viên", "chu": told})
                     used.append("Nội dung bạn nhắn")
@@ -378,7 +384,7 @@ class SlideRunner(Runner):
         with self.step("script", "meo", "Viết nội dung từng slide") as done:
             answer = d.get("nhap") or write(self.gw, self._told(), texts, images, plan, self._lesson(spec))
             if answer["khop_nguon"] == "khong" and (texts or images) and spec["loai"] == "bai_hoc" and not general:
-                d["nhap"] = answer
+                d["nhap"], d["nham"] = answer, sorted({p[0] for p in places})
                 d.get("y_ban", {}).pop("nguon", None)
                 self.ask("nguon", f"Đội có đọc {'; '.join(used) or 'vài trang web'} nhưng không phải “{spec['ten_bai']}”. Đội lấy nội dung bài từ đâu ạ?", SOURCE_CHOICES)
             questions = [q.strip() for q in answer.get("can_hoi") or [] if q.strip()][:3]

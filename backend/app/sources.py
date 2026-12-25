@@ -179,6 +179,30 @@ def find_plan_rows(pages: list[str], lesson: str, grade: str) -> str | None:
     return "\n".join([heading] + lines[n:end]).strip()
 
 
+def book_grade(name: str, meta: dict) -> str:
+    """Lớp của sách: theo ô Lớp giáo viên ghi, không ghi thì đọc từ tên tệp như “Tin-học-10-KNTT”, “SGK L6”."""
+    if told := re.findall(r"\d+", meta.get("lop") or ""):
+        return told[0]
+    m = re.search(r"\b(?:lop|khoi|sgk|tin hoc|tin|l) ?(1[0-2]|[1-9])\b", norm(name.rsplit(".", 1)[0]))
+    return m[1] if m else ""
+
+
+def toc_complete(toc: dict) -> bool:
+    """Mục lục đọc được đủ số bài liên tiếp từ 1, tức không sót dòng nào."""
+    numbers = {b["so"] for b in toc["bai"] if b["so"]}
+    return len(numbers) >= 5 and numbers == set(range(1, max(numbers) + 1))
+
+
+def pages_between(toc: dict, lesson: str, total: int) -> tuple[str, list[int]] | None:
+    """Mục lục sót đúng dòng của bài: bài nằm giữa bài liền trước và bài liền sau."""
+    number = int(_lesson_key(lesson)[0] or 0)
+    at = {b["so"]: b["trang"] + toc["lech"] for b in toc["bai"] if b["so"]}
+    if number in at or number - 1 not in at or number + 1 not in at:
+        return None
+    pages = [p - 1 for p in range(at[number - 1], at[number + 1]) if 1 <= p <= total]
+    return (lesson, pages) if 0 < len(pages) <= MAX_IMAGE_PAGES else None
+
+
 def lesson_pages_from_toc(toc: dict, lesson: str, total: int) -> tuple[str, list[int]] | None:
     """Mục lục đã đọc → các trang tệp (từ 0) của bài."""
     items = sorted(toc["bai"], key=lambda b: b["trang"])

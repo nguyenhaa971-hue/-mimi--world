@@ -32,7 +32,7 @@ macOS và Linux: chạy `./chay-mimi.sh`.
 
 1. **Cài đặt**: tạo key miễn phí ở [Google AI Studio](https://aistudio.google.com/apikey), dán vào ô API key, bấm **Kiểm tra và lưu**.
 2. **Thư viện, Mẫu giáo án**: tải lên một giáo án .docx bạn đã soạn. Có thể tải mỗi khối lớp một mẫu.
-3. **Thư viện, SGK và tài liệu**: tải SGK và phân phối chương trình. SGK bản scan phải ghi **Lớp** để đội tự tìm bài theo mục lục.
+3. **Thư viện, SGK và tài liệu**: tải SGK và phân phối chương trình. Nên ghi **Lớp** cho SGK bản scan; bỏ trống thì đội đoán theo tên tệp, rồi theo bìa sách.
 4. Về **Thành phố**, nhắn MIMI như nói chuyện thường ngày, ví dụ `Soạn bài 19 Tin học 10`. MIMI nhớ các câu trước, nên bạn có thể nhắn từng mẩu và kẹp tệp ngay trong khung chat.
 
 Khi SGK là PDF hoặc ảnh, đội cắt bài luyện, đoạn code, sơ đồ từ trang sách rồi dán vào phần Hình thành kiến thức.
