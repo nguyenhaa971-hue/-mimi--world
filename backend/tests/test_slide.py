@@ -698,3 +698,9 @@ def test_nho_bo_mau_rieng_cho_moi_bo_sau():
     own = [{"id": "1", "ten": "Biển", "chinh": "0B7A86", "dam": "", "luu_y": ""}]
     look = slide_style.choose("làm slide bài 5", ["Từ nay slide dùng bộ màu Biển, kiểu sổ tay", "Từ nay slide dùng màu cam phối tím"], [], own)
     assert look["rieng"]["ten"] == "Biển" and look["kieu"] == "so_tay" and "phu" not in look
+
+
+def test_bia_chi_co_so_bai_thi_khong_tach_doi_so():
+    _, scenes, _ = slide_layout.compose([], {"ten_bai": "Bài 20", "ten_ngan": "Bài 20", "chu_de": "", "hinh": {}})
+    text = json.dumps(scenes[0], ensure_ascii=False).lower()
+    assert "bài 20" in text and '"bài 2"' not in text
