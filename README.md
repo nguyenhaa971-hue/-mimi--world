@@ -78,12 +78,14 @@ Nhắn `làm slide bài 19 tin học 10`, thêm số slide nếu muốn (`làm 2
 
 - Thỏ Mây mở đúng trang SGK, Mèo Lavender chia bài thành từng slide, Gấu Nâu lo hình và bố cục, Thỏ Mây đối chiếu lại với sách, MIMI kiểm lần cuối rồi mới xuất tệp.
 - Bài tập, câu hỏi về code, nhiệm vụ và phần Hướng dẫn được cắt nguyên từ trang SGK dán vào slide, chữ chìm của sách được xóa cho dễ đọc. Muốn thêm thì nhắn `cắt thêm câu 2 phần Luyện tập trong SGK`.
+- Màu và kiểu trình bày theo lời bạn: `làm slide bài 20 tin học 10 màu cam, phong cách sổ tay`. Có 11 màu (xanh dương, cam, xanh lá, xanh ngọc, xanh da trời, tím, hồng, đỏ, vàng, nâu, xám đen), phối được hai màu (`màu hồng phối tím`), và 5 kiểu (khung góc, thẻ bo tròn, sổ tay, tối giản, cửa sổ công nghệ). Không dặn thì MIMI chọn khác các bộ gần đây. Muốn cố định, nhắn `từ nay slide dùng màu cam`.
+- Bộ đã xong mà muốn đổi màu, kiểu thì nhắn `đổi màu cam`: ra bản mới sau vài giây, nội dung giữ nguyên, không tốn lượt AI. Trước khi giao, máy đo màu thật trong tệp PowerPoint so với màu bạn dặn.
 - Đã có giáo án của bài đó thì slide đi theo đúng kịch bản của giáo án.
 - Tệp PowerPoint 16:9 sửa được: chữ, bảng, khối sơ đồ, mũi tên và hình là đối tượng riêng, phông Quicksand nhúng sẵn. Đáp án và lời dẫn nằm trong ghi chú của giáo viên.
 - Xem trước và bấm **Trình chiếu** ngay trên web: phím mũi tên để chuyển, Esc để thoát.
 - Trước khi giao, máy kiểm chữ tràn, hình đè, code sai cú pháp, câu hỏi lộ đáp án, sơ đồ thiếu nhánh Đúng/Sai. Chỗ nào còn vướng thì ghi rõ ở mục **Trước khi duyệt**.
 
-Phong cách nằm trong `backend/app/skills/slide.md` (cách dẫn dắt) và `backend/app/slide_layout.py` (màu, phông, bố cục).
+Phong cách nằm trong `backend/app/skills/slide.md` (cách dẫn dắt) và `backend/app/slide_layout.py` (phông, bố cục), `backend/app/slide_style.py` (bảng màu, đọc lời dặn về màu).
 
 ## Chuyển ảnh chụp và PDF thành Word
 

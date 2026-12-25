@@ -16,19 +16,19 @@ from pptx.opc.packuri import PackURI
 from pptx.oxml.ns import qn
 from pptx.util import Emu, Inches, Pt
 
-from . import slide_layout as L
+from . import slide_layout as L, slide_style
 
 MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 SHAPES = {"rect": MSO_SHAPE.RECTANGLE, "round": MSO_SHAPE.ROUNDED_RECTANGLE, "oval": MSO_SHAPE.OVAL, "thoi": MSO_SHAPE.FLOWCHART_DECISION, "binh_hanh": MSO_SHAPE.FLOWCHART_DATA,
-          "vien": MSO_SHAPE.FLOWCHART_TERMINATOR, "dai": MSO_SHAPE.PENTAGON, "mui": MSO_SHAPE.ISOSCELES_TRIANGLE, "mui_ten": MSO_SHAPE.RIGHT_ARROW}
+          "vien": MSO_SHAPE.FLOWCHART_TERMINATOR, "dai": MSO_SHAPE.PENTAGON, "mui": MSO_SHAPE.ISOSCELES_TRIANGLE, "mui_ten": MSO_SHAPE.RIGHT_ARROW, "gap": MSO_SHAPE.RIGHT_TRIANGLE}
 ALIGN = {"l": PP_ALIGN.LEFT, "c": PP_ALIGN.CENTER, "r": PP_ALIGN.RIGHT}
 
 
-def build(scenes: list[dict], title: str, pictures: dict[str, bytes]) -> bytes:
+def build(scenes: list[dict], title: str, pictures: dict[str, bytes], look: dict | None = None) -> bytes:
     prs = Presentation()
     prs.slide_width, prs.slide_height = Inches(L.W), Inches(L.H)
     prs.core_properties.title, prs.core_properties.author, prs.core_properties.language = title, "MIMI WORLD", "vi-VN"
-    layout = _master(prs)
+    layout = _master(prs, slide_style.palette(look), scenes[0]["nen"])
     for scene in scenes:
         _slide(prs, layout, scene, pictures)
     _embed_fonts(prs)
@@ -37,8 +37,8 @@ def build(scenes: list[dict], title: str, pictures: dict[str, bytes]) -> bytes:
     return buf.getvalue()
 
 
-def _master(prs):
-    """Nền trắng và họa tiết chấm nằm trong Slide Master nên slide gọn, đổi nền một chỗ là đổi cả bộ."""
+def _master(prs, p, backdrop):
+    """Nền và họa tiết nằm trong Slide Master nên slide gọn, đổi nền một chỗ là đổi cả bộ."""
     layout = next(l for l in prs.slide_layouts if l.name == "Title Only")
     keep = layout.part
     ids = prs.slide_master.slide_layouts
@@ -55,17 +55,14 @@ def _master(prs):
             sp.left, sp.top, sp.width, sp.height = Inches(0.8), Inches(0.9), Inches(18.4), Inches(1.4)
     theme = next(r.target_part for r in prs.slide_master.part.rels.values() if r.reltype == RT.THEME)
     xml = theme.blob.decode("utf-8")
-    colors = {"dk1": L.NAVY, "lt1": L.TRANG, "dk2": L.XANH, "lt2": L.NHAT, "accent1": L.XANH, "accent2": L.LA, "accent3": L.DO, "accent4": L.VANG, "accent5": L.NAVY, "accent6": L.MO, "hlink": L.XANH, "folHlink": L.NAVY}
+    colors = {"dk1": p["dam"], "lt1": L.TRANG, "dk2": p["chinh"], "lt2": p["nhat"], "accent1": p["chinh"], "accent2": p["dung"], "accent3": p["sai"], "accent4": p["luu_y"], "accent5": p["dam"], "accent6": p["mo"], "hlink": p["chinh"], "folHlink": p["dam"]}
     for tag, value in colors.items():
         xml = re.sub(rf"<a:{tag}>.*?</a:{tag}>", f'<a:{tag}><a:srgbClr val="{value}"/></a:{tag}>', xml, flags=re.S)
     xml = re.sub(r'(<a:(?:major|minor)Font>\s*<a:latin typeface=")[^"]*', rf"\g<1>{L.FONT}", xml)
     theme._blob = xml.encode("utf-8")
     # họa tiết vẽ tạm lên một slide rồi chuyển vào bố cục
     draft = prs.slides.add_slide(layout)
-    spots = [(0.35 + c * 0.42, 0.3 + r * 0.42) for r in range(2) for c in range(4)] + [(17.95 + c * 0.42, 9.35 + r * 0.42) for r in range(2) for c in range(4)]
-    pieces = [_shape(draft, {"dang": "oval", "x": 14.6, "y": -3.6, "w": 8.2, "h": 8.2, "nen": L.NHAT, "vien": None, "day": 0, "dut": False, "ten": "Vòng nền", "bo": 0})]
-    pieces += [_shape(draft, {"dang": "rect", "x": 0, "y": 10.98, "w": L.W, "h": 0.27, "nen": L.XANH, "vien": None, "day": 0, "dut": False, "ten": "Dải chân", "bo": 0})]
-    pieces += [_shape(draft, {"dang": "oval", "x": x, "y": y, "w": 0.09, "h": 0.09, "nen": "B9CCEB", "vien": None, "day": 0, "dut": False, "ten": "Chấm", "bo": 0}) for x, y in spots]
+    pieces = [_shape(draft, i) for i in backdrop]
     tree = layout.shapes._spTree
     for n, p in enumerate(pieces):
         tree.insert(2 + n, p._element)
@@ -127,7 +124,7 @@ def _shape(slide, item):
     if turned:  # tam giác nằm ngang: xoay 90 độ quanh tâm
         x, y, w, h = x + (w - h) / 2, y + (h - w) / 2, h, w
     shape = slide.shapes.add_shape(SHAPES[item["dang"]], Inches(x), Inches(y), Inches(w), Inches(h))
-    if turned:
+    if turned or item["dang"] == "gap":  # góc vuông của “gap” quay về phía trên bên trái
         shape.rotation = 90
     if item["dang"] == "round":
         shape.adjustments[0] = min(0.5, item["bo"] / min(w, h))
@@ -213,7 +210,7 @@ def _table(slide, item):
             cell.fill.fore_color.rgb = RGBColor.from_string(row_color(item, r))
             for tag in ("a:lnL", "a:lnR", "a:lnT", "a:lnB"):
                 line = etree.Element(qn(tag), w=str(Pt(1.5)))
-                etree.SubElement(etree.SubElement(line, qn("a:solidFill")), qn("a:srgbClr")).set("val", L.XANH)
+                etree.SubElement(etree.SubElement(line, qn("a:solidFill")), qn("a:srgbClr")).set("val", item["nen"][2])
                 props = cell._tc.get_or_add_tcPr()
                 props.insert(("a:lnL", "a:lnR", "a:lnT", "a:lnB").index(tag), line)
             para = cell.text_frame.paragraphs[0]
@@ -223,7 +220,7 @@ def _table(slide, item):
 
 
 def row_color(item, r):
-    return L.XANH if item["dau"] and r == 0 else L.TRANG if (r - item["dau"]) % 2 == 0 else L.NHAT
+    return item["nen"][0] if item["dau"] and r == 0 else L.TRANG if (r - item["dau"]) % 2 == 0 else item["nen"][1]
 
 
 def _arrow(slide, item):
@@ -305,6 +302,16 @@ def _embed_fonts(prs):
         part = Part(PackURI(f"/ppt/fonts/font{n}.fntdata"), "application/x-fontdata", prs.part.package, (L.ASSETS / f"Quicksand-{style}.fntdata").read_bytes())
         etree.SubElement(one, qn(tag)).set(qn("r:id"), prs.part.relate_to(part, RT.FONT))
     root.find(qn("p:notesSz")).addnext(fonts)
+
+
+def colors(content: bytes) -> dict[str, int]:
+    """Đếm màu thật sự nằm trong tệp PowerPoint: mỗi mã màu xuất hiện bao nhiêu lần trên các slide và bố cục chung."""
+    out: dict[str, int] = {}
+    prs = Presentation(io.BytesIO(content))
+    for part in [*prs.slides, *prs.slide_master.slide_layouts]:
+        for node in part._element.iter(qn("a:srgbClr")):
+            out[node.get("val")] = out.get(node.get("val"), 0) + 1
+    return out
 
 
 def verify(content: bytes, scenes: list[dict]) -> list[str]:

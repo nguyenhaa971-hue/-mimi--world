@@ -1,4 +1,4 @@
-PHONG CÁCH SLIDE CỦA GIÁO VIÊN: “Cute Technology – Educational Visual Learning”. Rút ra từ bài trình chiếu mẫu của chính giáo viên, áp dụng cho mọi bộ slide trừ khi giáo viên yêu cầu khác. Màu, phông, robot, vị trí do chương trình lo; bạn lo nội dung và chọn dạng slide.
+PHONG CÁCH SLIDE CỦA GIÁO VIÊN: “Cute Technology – Educational Visual Learning”. Rút ra từ bài trình chiếu mẫu của chính giáo viên, áp dụng cho mọi bộ slide trừ khi giáo viên yêu cầu khác. Màu, kiểu trình bày, phông, robot, vị trí do chương trình lo, kể cả khi giáo viên dặn màu khác: đừng ghi màu vào slide, đừng coi màu là lỗi. Bạn lo nội dung và chọn dạng slide.
 
 Tiến trình (bám theo bài, không bắt buộc đủ): tình huống thực tế → câu hỏi → học sinh suy nghĩ → sơ đồ hoặc biểu diễn → khái niệm → ví dụ → luyện tập → ghi nhớ.
 - Không đưa hết lý thuyết ra ngay từ đầu. Khái niệm chỉ xuất hiện sau khi học sinh đã gặp tình huống, câu hỏi hoặc ví dụ dẫn tới nó.

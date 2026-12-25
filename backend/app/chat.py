@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from datetime import timedelta
 
-from . import agents, ai, anh_flow, docx_engine, exam_bank, exam_flow, hieu_y, tri_nho, workflow
+from . import agents, ai, anh_flow, docx_engine, exam_bank, exam_flow, hieu_y, slide_style, tri_nho, workflow
 from .agents import I, S, arr, enum, obj
 from .db import File, Job, Message, Session, Setting, now
 from .sources import norm
@@ -198,6 +198,8 @@ def reply(user_id: str, text: str, attached: list[str], talk_id: str | None = No
     files = [f for f in files if not (f.meta or {}).get("kin") or f.id in attached]
     shown, open_ = {m.job_id for m in history}, {j.id: j for j in jobs}
     if not attached and not _waiting([j for j in jobs if j.id in shown]):  # việc chờ ở phiên khác không cản việc mới, trừ khi là cùng một bài
+        if done := _recolor(user_id, text, jobs, history, profile):
+            return done
         if (spec := quick_slide(text, profile)) and not _asked_again(spec, "slide", open_):
             return start_slides(user_id, text, spec, profile, [])
         if (spec := not is_edit(text) and workflow.quick_spec(text, profile)) and not _asked_again(spec, "giao_an", open_):
@@ -598,6 +600,25 @@ def _meant(text, what, said, raw, answer, names, history):
         if all(map(same, ("lop", "mon", "dot", "hoc_ki"))) and (what not in ("giao_an", "slide") or not raw.get("ten_bai") or number(raw["ten_bai"]) == number(spec.get("ten_bai")) and (number(raw["ten_bai"]) or same("ten_bai"))):
             return j
     return None
+
+
+def _recolor(user_id, text, jobs, history, profile) -> dict | None:
+    """“Đổi màu cam”, “mình yêu cầu màu cam mà”: nói về màu của bộ slide đang làm hoặc vừa xong. Máy tự làm, không tốn lượt AI."""
+    job = _latest(jobs, history) if jobs else None
+    if not job or job.options.get("viec") != "slide" or tri_nho.LASTING.search(norm(text)) or not slide_style.read(text, True) or _names_other(text, job):
+        return None
+    if "?" in text and not {"mau", "kieu"} & set(slide_style.read(text, True)):  # chỉ hỏi về màu thì để MIMI trả lời
+        return None
+    if _editable(job):
+        spec = quick_slide(text, profile)
+        return None if spec and norm(spec["ten_bai"]) != norm((job.data.get("spec") or {}).get("ten_bai") or "") else _revise(user_id, job, text, "")
+    if quick_slide(text, profile) or job.status not in (*BUSY, "PAUSED", "FAILED"):
+        return None
+    with Session.begin() as db:
+        row = db.get(Job, job.id)
+        row.options = {**row.options, "loi_mau": text}
+    rest = " Phần còn lại của lời dặn, xong bản này hoàng thượng nhắn lại giúp nô tài ạ." if slide_style.read(text, True)["con_lai"] else ""
+    return {"text": f"Tuân lệnh hoàng thượng! Bộ “{job.title}” khi xuất tệp sẽ theo đúng màu, kiểu hoàng thượng vừa dặn.{rest}", "job": job.id}
 
 
 def _revise(user_id, job, text, meaning, asked=None) -> dict:
