@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func
 
-from . import agents, ai, chat, config, docx_engine, exam_docx, security, slide_flow, slide_layout, sources, workflow
+from . import agents, ai, chat, config, docx_engine, exam_docx, quy_tac, security, slide_flow, slide_layout, sources, workflow
 from .db import File, Job, JobStep, Message, Session, Setting, UsageLog, User, init_db, now
 
 COOKIE = "mimi_session"
@@ -337,9 +337,26 @@ def analyze(file_id: str, uid: str = Depends(user_id)):
     with Session() as db:
         if _own_file(db, uid, file_id).kind != "template":
             raise HTTPException(400, "Chỉ phân tích được tệp mẫu.")
-    workflow.analyze_template(ai.Gateway(uid), file_id)
+    gw = ai.Gateway(uid)
+    workflow.analyze_template(gw, file_id)
+    workflow.learn_file(gw, file_id)
     with Session() as db:
         return _file(_own_file(db, uid, file_id))
+
+
+class RulesIn(BaseModel):
+    dong: list[str] = Field(max_length=quy_tac.MAX_RULES)
+
+
+@app.put("/api/files/{file_id}/rules")
+def edit_rules(file_id: str, body: RulesIn, uid: str = Depends(user_id)):
+    """Giáo viên thêm, sửa, bỏ quy tắc của mẫu."""
+    with Session.begin() as db:
+        f = _own_file(db, uid, file_id)
+        if f.kind not in ("template", "exam"):
+            raise HTTPException(400, "Chỉ mẫu giáo án, đề mẫu và đề cương mẫu mới có quy tắc.")
+        f.meta = quy_tac.edited(f.meta or {}, body.dong)
+        return _file(f)
 
 
 # ---------- công việc ----------
@@ -368,7 +385,7 @@ def _job(job: Job, full=False, steps=()):
         d = job.data
         out |= {
             "viec": job.options.get("viec") or "giao_an", "request": job.request, "options": job.options, "answers": d.get("answers", []), "spec": d.get("spec"), "sources": d.get("sources"),
-            "confirm": (d.get("brief") or {}).get("can_giao_vien_xac_nhan", []), "review": d.get("review"),
+            "confirm": (d.get("brief") or {}).get("can_giao_vien_xac_nhan", []), "review": d.get("review"), "doi_chieu": d.get("doi_chieu"),
             "template": {k: d["template"][k] for k in ("file_id", "ten", "tam")} if d.get("template") else None, "revisions": d.get("revisions", []),
             "steps": [{"id": s.id, "key": s.key, "agent": s.agent, "status": s.status, "summary": s.summary, "started_at": _iso(s.started_at), "finished_at": _iso(s.finished_at)} for s in steps],
         }

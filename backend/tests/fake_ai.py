@@ -73,6 +73,10 @@ class FakeAI:
     @staticmethod
     def kind(schema, prompt):
         keys = schema["properties"]
+        if "con_loi" in keys:
+            return "recheck"
+        if set(keys) == {"quy_tac"}:
+            return "rules"
         for name, wanted_keys in (("slide_plan", {"slide", "y_chinh"}), ("slide_revise", {"them", "hinh_moi"}), ("slide_review", {"them", "van_de"}), ("bank", {"tu_do", "chi_dinh"}), ("cover", {"bia", "con_lai"}), ("fix", {"sua", "tra_loi"}), ("matrix_fix", {"dong", "tra_loi"})):
             if wanted_keys <= set(keys):
                 return name

@@ -52,6 +52,8 @@ function route(from: string, to: string): P[] {
 const WORK: Record<string, { pose: Pose; note: string; least: number }> = {
   intake: { pose: "read", note: "Đang đọc yêu cầu", least: 1.6 },
   template: { pose: "read", note: "Đang mở mẫu", least: 2.2 },
+  rules: { pose: "read", note: "Đang rút quy tắc từ mẫu", least: 2.2 },
+  recheck: { pose: "read", note: "Đang đối chiếu lại", least: 2.4 },
   research: { pose: "read", note: "Đang đọc tài liệu", least: 3 },
   bank: { pose: "read", note: "Đang chọn câu trong đề cương", least: 3 },
   script: { pose: "write", note: "Đang viết kịch bản", least: 3.4 },
@@ -103,6 +105,7 @@ const DONE: Record<string, string[]> = {
   write: ["Giáo án viết xong rồi, bạn xem giúp!", "Mình gõ xong cả giáo án rồi đây!"],
   revise: ["Mình sửa xong rồi đây!", "Bản sửa đây, lần này kỹ lắm rồi!"],
   review: ["Thỏ Mây soát đạt rồi, nộp bài ạ!", "Bài được khen rồi, nộp anh MIMI ạ!"],
+  recheck: ["Đối chiếu lại rồi, đúng mẫu rồi đó!", "Mình dò lại từng chỗ vừa sửa, đạt!"],
   dang_do: ["Bài đây ạ, còn chỗ chưa sửa được, em có ghi lại."],
   worksheet: ["Phiếu học tập xong, có cả đáp án!", "Phiếu còn thơm mùi giấy đây!"],
 };

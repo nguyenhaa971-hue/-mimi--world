@@ -123,6 +123,8 @@ def test_cau_cua_de_cuong_khong_bi_luot_soat_viet_lai(api, fake):
             text = re.search(r"<<N1>>[^\n]*\n(.+)\nA\. (.+)\nB\. (.+)\nC\. (.+)\nD\. (.+)", prompt).groups()
             bad = lambda i: {"muc_do": "nghiem_trong", "de": 1, "id": i, "van_de": "Sai đáp án", "cach_sua": "x"}
             return {"nhan_xet_chung": "", "van_de": [bad("N1"), bad("N2")], "sua": {"nlc": [{"de": 1, "id": "N1", "hoi": text[0], "a": list(text[1:]), "dung": "D"}, {"de": 1, **question("N2", "tự ý")}]}}
+        if kind == "recheck":
+            return {"con_loi": [{"de": 1, "id": "N2", "van_de": "Sai đáp án", "cach_sua": "x"}], "sua": {"nlc": [{"de": 1, **question("N2", "tự ý")}]}}
         return bank_answer(prompt, key) if kind == "bank" else default_answers(kind, prompt, body)
     fake.answers = answers
     ok(api.post(f"/api/jobs/{job['id']}/revise", json={"text": LOI_DAN}))

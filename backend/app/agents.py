@@ -251,7 +251,7 @@ def _pictures(pictures: list[dict]) -> str:
 """
 
 
-def write(gw, spec, brief, script_, profile, template_text, wanted: list[str], worksheet: bool, pictures=(), problem="") -> tuple[dict, dict | None]:
+def write(gw, spec, brief, script_, profile, template_text, wanted: list[str], worksheet: bool, pictures=(), problem="", rules="") -> tuple[dict, dict | None]:
     prompt = f"""Viết giáo án vào mẫu của giáo viên.
 
 {spec_text(spec)}
@@ -270,6 +270,7 @@ KỊCH BẢN TIẾT HỌC (Mèo Lavender)
 MẪU GIÁO ÁN. Dòng [giữ nguyên] đã có sẵn trong mẫu. Chỗ cần viết nằm trong << >>.
 {template_text}
 
+{rules}
 {WRITING_RULES}
 {'- Bài này có phiếu học tập đi kèm, có thể nhắc tới bằng tên "Phiếu học tập".' if worksheet else '- Không nhắc tới phiếu học tập đi kèm vì bài này không có.'}
 - Ghi số phút của từng hoạt động nếu mẫu có chỗ cho việc đó hoặc ngay đầu phần tổ chức thực hiện.
@@ -292,7 +293,7 @@ def _content(slots: dict, names: dict) -> str:
 REVISED = dict(tra_loi=S, khong_lam_duoc={"type": "boolean"})
 
 
-def revise(gw, spec, brief, names: dict, current: dict, fixed: list[str], notes: str, worksheet_: dict | None, problem="") -> dict:
+def revise(gw, spec, brief, names: dict, current: dict, fixed: list[str], notes: str, worksheet_: dict | None, problem="", rules="") -> dict:
     """{"muc": {mã: nội dung}, "phieu": phiếu mới | None, "chu": [{cu, moi}], "tra_loi": đã sửa gì hoặc vì sao không sửa được}"""
     prompt = f"""Sửa giáo án theo nhận xét của giáo viên.
 
@@ -308,9 +309,10 @@ NỘI DUNG HIỆN TẠI, mỗi mục bắt đầu bằng << mã · tên mục >>
 CHỮ CÓ SẴN CỦA MẪU, nằm ngoài các mục trên
 {chr(10).join(f'- {x}' for x in fixed)}
 
-NHẬN XÉT CẦN XỬ LÝ
+NHẬN XÉT CẦN XỬ LÝ, hơn mọi quy tắc bên dưới
 {notes}
 
+{rules}
 {WRITING_RULES}
 - Mã dạng [[h1]] là hình cắt từ SGK: giữ nguyên trừ khi giáo viên muốn bỏ.
 
@@ -341,12 +343,13 @@ def _slots(answer, allowed) -> dict:
 # ---------- Thỏ Mây: kiểm định ----------
 
 REVIEW = obj(
-    nhan_xet_chung=S, van_de=arr(obj(muc_do=enum("nghiem_trong", "nen_sua"), o_dau=S, van_de=S, cach_sua=S)),
+    ["nhan_xet_chung", "van_de", "muc_sua", "phieu_sua"],
+    nhan_xet_chung=S, quy_tac_sai=arr(obj(ma=S, o_dau=S, ly_do=S)), van_de=arr(obj(muc_do=enum("nghiem_trong", "nen_sua"), o_dau=S, van_de=S, cach_sua=S)),
     muc_sua=SLOTS["properties"]["muc"], phieu_sua=arr(obj(["phan", "cau", "noi_dung", "dap_an"], phan=I, cau=I, noi_dung=S, dap_an=S, lua_chon=arr(S))),
 )
 
 
-def review(gw, spec, brief, names: dict, slots, worksheet_, facts: list[str]) -> dict:
+def review(gw, spec, brief, names: dict, slots, worksheet_, facts: list[str], rules="", checking="") -> dict:
     prompt = f"""Soát giáo án trước khi gửi giáo viên duyệt, và sửa luôn các lỗi nặng. Người viết là đồng nghiệp khác, hãy đọc với con mắt khắt khe.
 
 {spec_text(spec)}
@@ -360,13 +363,46 @@ GIÁO ÁN, mỗi mục bắt đầu bằng << mã · tên mục >>. Mã dạng [
 PHIẾU HỌC TẬP
 {_j(worksheet_) if worksheet_ else 'không có'}
 
-MÁY ĐÃ KIỂM TRA
+{rules}
+MÁY ĐÃ KIỂM TRA, chỗ nào đúng là sai thì sửa trong muc_sua
 {chr(10).join('- ' + f for f in facts) or '- Không phát hiện gì.'}
 
 Kiểm tra: kiến thức đúng hay sai; đáp án có đúng không (tự giải lại); mục tiêu có hoạt động tương ứng không; tổng thời gian; đúng yêu cầu của giáo viên không; có sót nội dung của bài khác không; có nêu số trang hay chi tiết SGK mà hồ sơ không có không.
 - muc_do "nghiem_trong": sai kiến thức, sai đáp án, lạc bài, thiếu phần bắt buộc, sai yêu cầu. Còn lại là "nen_sua".
 - o_dau: ghi mã mục (ví dụ s12) nếu lỗi nằm trong giáo án, hoặc "Phiếu phần 1 câu 2".
 - Không có lỗi thì van_de để mảng rỗng. Không bịa lỗi cho có. Góp ý "nen_sua" tối đa 5.
-- muc_sua: với mỗi lỗi nghiem_trong trong giáo án, viết lại TRỌN VẸN mục đó sau khi sửa, giữ nguyên thể thức, chữ in đậm và mã hình. phieu_sua: viết lại câu sai trong phiếu, phan và cau đếm từ 1. Mục không có lỗi nặng thì không đưa vào."""
+{checking}
+- muc_sua: với mỗi lỗi nghiem_trong, mỗi quy tắc bị vi phạm và mỗi chỗ máy báo sai trong giáo án, viết lại TRỌN VẸN mục đó sau khi sửa, giữ nguyên thể thức, chữ in đậm và mã hình. phieu_sua: viết lại câu sai trong phiếu, phan và cau đếm từ 1. Mục không có gì phải sửa thì không đưa vào."""
     answer = gw.json("tho", _system("tho"), prompt, REVIEW)
+    return {**answer, "muc_sua": _slots({"muc": answer["muc_sua"]}, list(slots))}
+
+
+RECHECK = obj(
+    con_loi=arr(obj(["o_dau", "van_de", "cach_sua"], o_dau=S, van_de=S, cach_sua=S, ma=S)),
+    muc_sua=SLOTS["properties"]["muc"], phieu_sua=REVIEW["properties"]["phieu_sua"],
+)
+
+
+def recheck(gw, spec, brief, names: dict, slots: dict, worksheet_, pending: list[str], rules="", note="", style="") -> dict:
+    """Đối chiếu lại những mục vừa sửa trước khi xuất tệp. Còn sai thì viết lại luôn trong cùng lượt này."""
+    prompt = f"""Đối chiếu lần cuối những mục vừa viết lại, trước khi xuất tệp Word cho giáo viên. Chỉ những mục dưới đây vừa đổi, các mục khác đã đạt.
+
+{spec_text(spec)}
+
+HỒ SƠ KIẾN THỨC
+{_j(brief)}
+
+CÁC MỤC CẦN ĐỐI CHIẾU, mỗi mục bắt đầu bằng << mã · tên mục >>. Mã dạng [[h1]] là hình cắt từ SGK.
+{_content(slots, names) or 'không có'}
+{f'{chr(10)}PHIẾU HỌC TẬP{chr(10)}{_j(worksheet_)}' if worksheet_ else ''}
+
+{rules}
+{style}
+{f'GIÁO VIÊN VỪA YÊU CẦU, phải làm đúng và hơn mọi quy tắc trên{chr(10)}{note}{chr(10)}' if note else ''}
+CHỖ CÒN PHẢI XEM
+{chr(10).join('- ' + x for x in pending) or '- Không có, chỉ cần đọc lại các mục trên.'}
+
+- con_loi: chỉ ghi lỗi chắc chắn: sai kiến thức, sai đáp án, lạc bài, trái quy tắc, trái lời giáo viên. o_dau là mã mục (ví dụ s12) hoặc "Phiếu phần 1 câu 2"; ma là mã quy tắc nếu trái quy tắc. Góp ý hay hơn, đẹp hơn thì không ghi. Đạt rồi thì để mảng rỗng.
+- muc_sua: viết lại TRỌN VẸN từng mục còn lỗi hoặc còn chỗ phải sửa ở trên, giữ thể thức, chữ in đậm và mã hình. phieu_sua: viết lại câu sai trong phiếu, phan và cau đếm từ 1. Không có gì phải sửa thì để mảng rỗng."""
+    answer = gw.json("tho", _system("tho"), prompt, RECHECK)
     return {**answer, "muc_sua": _slots({"muc": answer["muc_sua"]}, list(slots))}

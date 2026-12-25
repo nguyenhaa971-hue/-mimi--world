@@ -71,8 +71,8 @@ def test_yeu_cau_sua_tao_ban_moi(api, fake):
     assert new["status"] == "WAITING_APPROVAL" and new["version"] == 2
     assert "Nội dung đã sửa" in text_of(api, lesson(new)["id"]) and lesson(new)["version"] == 2
     assert text_of(api, old["id"]) == old_text, "bản cũ phải còn nguyên"
-    assert [k for k, _, _ in fake.calls] == ["revise"] and "Mục tiêu ngắn hơn" in fake.calls[0][1]
-    assert new["review"]["chua_soat"]
+    assert [k for k, _, _ in fake.calls] == ["revise", "recheck"] and all("Mục tiêu ngắn hơn" in p for _, p, _ in fake.calls)
+    assert "chua_soat" not in new["review"]
 
 
 def test_loi_nang_duoc_sua_ngay_trong_luot_soat(api, fake):
@@ -81,10 +81,15 @@ def test_loi_nang_duoc_sua_ngay_trong_luot_soat(api, fake):
             bad = lambda where: {"muc_do": "nghiem_trong", "o_dau": where, "van_de": "Sai kiến thức", "cach_sua": "Viết lại"}
             return {"nhan_xet_chung": "Sai.", "van_de": [bad("s2"), bad("Phiếu phần 1 câu 1"), bad("s4")], "muc_sua": [{"id": "s2", "noi_dung": "- Mục tiêu đúng"}, {"id": "s1", "noi_dung": "tự ý đổi"}],
                     "phieu_sua": [{"phan": 1, "cau": 1, "noi_dung": "Câu đã sửa", "dap_an": "B"}, {"phan": 9, "cau": 1, "noi_dung": "x", "dap_an": "x"}]}
+        if kind == "recheck":
+            return {"con_loi": [{"o_dau": "s4", "van_de": "Vẫn sai", "cach_sua": "Viết lại"}], "muc_sua": [], "phieu_sua": []}
         return default_answers(kind, prompt, body)
     fake.answers = answers
     upload_template(api)
     job = wait(api, start(api))
+    assert job["status"] == "WAITING_INFO" and "Vẫn sai" in job["question"] and not job["version"], "còn lỗi thì chưa được xuất tệp"
+    ok(api.post(f"/api/jobs/{job['id']}/reply", json={"text": "Cứ xuất tệp, mình tự sửa chỗ đó"}))
+    job = wait(api, job["id"])
     assert job["status"] == "WAITING_APPROVAL", job["error"]
     text = text_of(api, lesson(job)["id"])
     assert "Mục tiêu đúng" in text and "tự ý đổi" not in text
@@ -242,7 +247,7 @@ def test_canh_thanh_pho_theo_dung_buoc_that(api, fake):
     calls = len(fake.calls)
     scene = ok(api.get("/api/scene"))
     assert scene["id"] == job["id"] and scene["status"] == "WAITING_APPROVAL" and scene["phieu"]
-    assert [(s["key"], s["agent"]) for s in scene["steps"]] == [("intake", "mimi"), ("template", "cao"), ("research", "tho"), ("script", "meo"), ("write", "cao"), ("worksheet", "gau"), ("review", "tho"), ("deliver", "mimi")]
+    assert [(s["key"], s["agent"]) for s in scene["steps"]] == [("intake", "mimi"), ("template", "cao"), ("rules", "cao"), ("research", "tho"), ("script", "meo"), ("write", "cao"), ("worksheet", "gau"), ("review", "tho"), ("deliver", "mimi")]
     assert [s["loi"] for s in scene["steps"] if "loi" in s] == [{"cao": 0, "gau": 0}]
     assert len(fake.calls) == calls
 

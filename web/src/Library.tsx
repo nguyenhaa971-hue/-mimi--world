@@ -15,7 +15,7 @@ export default function Library({ ready }: { ready: boolean }) {
       <Fault>{error?.message}</Fault>
       <section>
         <h2>Mẫu giáo án</h2>
-        <p>Tải lên khung trống hoặc một giáo án .docx bạn đã soạn. Cáo Cam giữ nguyên thể thức, chỉ thay phần nội dung theo bài. Có nhiều mẫu thì đội chọn mẫu cùng khối lớp, mẫu mới nhất trước.</p>
+        <p>Tải lên khung trống hoặc một giáo án .docx bạn đã soạn. Cáo Cam giữ nguyên thể thức, rút quy tắc cách viết, và đối chiếu từng bài với mẫu trước khi xuất tệp. Có nhiều mẫu thì đội chọn mẫu cùng khối lớp, mẫu mới nhất trước.</p>
         <Upload kind="template" accept=".docx" label="Tải mẫu lên" done={reload} />
         <ul className="rows">{of("template").map((f) => <TemplateRow key={f.id} f={f} ready={ready} reload={reload} />)}</ul>
         {data && !data.files.some((f) => f.kind === "template") && <p className="empty">Chưa có mẫu riêng nên đội đang dùng mẫu tạm: {data.builtin.map((b, i) => <span key={b.id}>{i > 0 && ", "}<a href={contentUrl(b.id)} download>{b.name.replace("Mẫu tạm: ", "")}</a></span>)}.</p>}
@@ -28,7 +28,7 @@ export default function Library({ ready }: { ready: boolean }) {
       </section>
       <section>
         <h2>Đề thi và kiểm tra</h2>
-        <p>Ma trận, đề đã làm, đề cương và quy định của trường, tệp .docx. Đội lấy ma trận đúng kì để ra câu hỏi, và trình bày theo đề mẫu của bạn. Trộn đề cũng lấy đề gốc ở đây.</p>
+        <p>Ma trận, đề đã làm, đề cương và quy định của trường, tệp .docx. Đội lấy ma trận đúng kì để ra câu hỏi, và trình bày theo đề mẫu của bạn. Đề đã thi được gửi cho AI đọc để học cách ra câu; đề của kì sắp ra thì không gửi. Trộn đề cũng lấy đề gốc ở đây.</p>
         <Upload kind="exam" accept=".docx" label="Tải tệp kiểm tra lên" done={reload} />
         <ul className="rows">{of("exam").map((f) => <ExamRow key={f.id} f={f} reload={reload} />)}</ul>
       </section>
@@ -87,7 +87,31 @@ function TemplateRow({ f, ready, reload }: { f: FileItem; ready: boolean; reload
       <Fault>{act.error}</Fault>
       {map ? <details><summary>{map.nhan_xet} {map.slots.length} chỗ thay đổi theo bài{map.lop ? `, khối ${map.lop}` : ""}.</summary><ol className="slots">{map.slots.map((s) => <li key={s.id}>{s.ten}</li>)}</ol></details>
         : <p className="muted">Chưa đọc. Cáo Cam sẽ tự đọc mẫu ở lần soạn đầu tiên{ready ? "" : ", sau khi bạn kết nối AI"}.</p>}
+      {map && <RuleList f={f} reload={reload} />}
     </li>
+  );
+}
+
+/* Quy tắc đội rút ra khi đọc mẫu: mỗi dòng một điều, giáo viên sửa thẳng ở đây */
+function RuleList({ f, reload }: { f: FileItem; reload: () => void }) {
+  const act = useAction();
+  const rows = f.meta.quy_tac?.dong ?? [];
+  const [text, setText] = useState<string | null>(null);
+  const mine = rows.filter((r) => r.tu === "ban").length;
+  const save = () => act.run(async () => { await api(`/files/${f.id}/rules`, { method: "PUT", body: { dong: (text ?? "").split("\n").filter((x) => x.trim()) } }); setText(null); reload(); });
+  return (
+    <details>
+      <summary>{rows.length ? `${rows.length} quy tắc cách viết${mine ? `, ${mine} điều do bạn đặt` : ""}` : "Quy tắc cách viết: đội sẽ rút ra ở lần soạn tới, bạn cũng có thể tự ghi"}</summary>
+      {text === null ? <>
+        {rows.length > 0 && <ol className="slots">{rows.map((r) => <li key={r.nd}>{r.nd}</li>)}</ol>}
+        <button className="btn-text" onClick={() => setText(rows.map((r) => r.nd).join("\n"))}>{rows.length ? "Sửa quy tắc" : "Ghi quy tắc"}</button>
+      </> : <form className="rules" onSubmit={(e) => { e.preventDefault(); save(); }}>
+        <label htmlFor={`rules-${f.id}`}>Mỗi dòng một quy tắc</label>
+        <textarea id={`rules-${f.id}`} rows={Math.min(16, Math.max(5, rows.length + 2))} value={text} onChange={(e) => setText(e.target.value)} />
+        <div className="row"><button className="btn" disabled={act.busy}>Lưu quy tắc</button><button type="button" className="btn-text" onClick={() => setText(null)}>Thôi</button></div>
+      </form>}
+      <Fault>{act.error}</Fault>
+    </details>
   );
 }
 
@@ -109,6 +133,7 @@ function ExamRow({ f, reload }: { f: FileItem; reload: () => void }) {
             <option value="giua-1">Giữa kì 1</option><option value="cuoi-1">Cuối kì 1</option><option value="giua-2">Giữa kì 2</option><option value="cuoi-2">Cuối kì 2</option></select></>}
         <ConfirmButton label="Xóa" ask="Xóa tệp này?" onYes={() => act.run(async () => { await api(`/files/${f.id}`, { method: "DELETE" }); reload(); })} /></div>
       <Fault>{act.error}</Fault>
+      {(m.loai === "de" || m.loai === "de_cuong") && <RuleList f={f} reload={reload} />}
     </li>
   );
 }

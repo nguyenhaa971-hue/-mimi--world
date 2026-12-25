@@ -45,6 +45,14 @@ Trong lúc làm, các bot diễn lại đúng tiến trình thật: MIMI nhận 
 
 Chưa có mẫu riêng thì web dùng một mẫu tạm và ghi rõ là mẫu tạm.
 
+## Đối chiếu với mẫu trước khi xuất tệp
+
+- Lần đầu gặp một mẫu, đội đọc trọn mẫu và rút ra bộ quy tắc cách viết. Bộ quy tắc nằm ở **Thư viện**, dưới tên mẫu: bạn đọc, sửa, thêm hoặc bớt được. Nhắn "từ nay…" khi yêu cầu sửa thì câu đó được ghi vào bộ quy tắc.
+- Máy tự đo phần đo được: đề mục, bảng, phông, lề, tên bốn bước, kí hiệu đầu dòng, dấu "?" đầu câu hỏi, mã năng lực số. Phần này không tốn lượt AI.
+- Thỏ Mây soát kiến thức và từng quy tắc cách viết. Có lỗi thì đội sửa rồi đối chiếu lại, tối đa 3 vòng. Vẫn còn lỗi thì MIMI hỏi bạn, không lặng lẽ xuất tệp.
+- Trang công việc ghi từng điều đã đối chiếu và kết quả. Với đề thi, câu vừa sửa được giải lại trước khi xuất.
+- Đề của kì đang ra, hoặc đề mẫu chưa rõ kì, không gửi cho AI để học cách ra câu: máy chỉ đọc thể thức.
+
 ## Ra đề và trộn đề
 
 1. **Thư viện, Đề thi và kiểm tra**: tải lên ma trận, đề đã làm, đề cương, quy định của trường (tệp .docx; tệp .doc thì mở bằng Word rồi lưu lại). Máy tự nhận loại, lớp và kì; nhận nhầm thì bạn chọn lại ngay ở dòng đó.
@@ -76,7 +84,7 @@ Phong cách nằm trong `backend/app/skills/slide.md` (cách dẫn dắt) và `b
 - Phần mềm không tốn phí. AI dùng bậc miễn phí của Gemini hoặc OpenRouter, hoặc [Ollama](https://ollama.com) chạy ngay trên máy.
 - Một bộ đề tốn khoảng 2 lượt khi có sẵn ma trận, 3 lượt khi đội phải tự lập. Một tin nhắn trò chuyện tốn 1 lượt ngắn; câu giao việc rõ ràng thì không tốn.
 - Một bộ slide thường tốn 2 lượt AI, thêm 1 lượt nếu máy còn thấy lỗi phải sửa. Mỗi lần yêu cầu sửa slide tốn 1 đến 2 lượt.
-- Một giáo án thường tốn 3 lượt AI. Lần đầu dùng một mẫu mới hoặc một cuốn SGK bản scan mới tốn thêm mỗi thứ 1 lượt để đọc. Bạn đặt giới hạn lượt mỗi ngày trong Cài đặt. Hết lượt thì việc tạm dừng, bấm **Tiếp tục** để chạy tiếp từ bước dở.
+- Một giáo án thường tốn 3 lượt AI. Lần đầu dùng một mẫu mới hoặc một cuốn SGK bản scan mới tốn thêm để đọc: 2 lượt cho mẫu, 1 lượt cho sách. Mỗi vòng sửa lỗi hoặc mỗi lần bạn yêu cầu sửa tốn thêm 1 lượt đối chiếu lại. Bạn đặt giới hạn lượt mỗi ngày trong Cài đặt. Hết lượt thì việc tạm dừng, bấm **Tiếp tục** để chạy tiếp từ bước dở.
 - AI có thể sai. Hãy đọc lại trước khi duyệt.
 
 ## Riêng tư
