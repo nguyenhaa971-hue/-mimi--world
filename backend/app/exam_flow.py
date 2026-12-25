@@ -83,6 +83,17 @@ def told_counts(text: str) -> dict:
     return {k: found.get(k, 0) for k in KINDS} if len(found) > 1 else found
 
 
+def fit_counts(rows: list[dict], want: dict) -> None:
+    """Thêm bớt câu cho đúng tổng từng dạng: bớt ở bài đang nhiều nhất, thêm ở bài đang ít nhất."""
+    for kind, need in want.items():
+        while (have := sum(sum(r["cau"][kind]) for r in rows)) != need:
+            if have > need:
+                cells = max(rows, key=lambda r: (sum(r["cau"][kind]), sum(map(sum, r["cau"].values()))))["cau"][kind]
+                cells[max(range(3), key=lambda n: cells[n])] -= 1
+            else:
+                min(rows, key=lambda r: (sum(r["cau"][kind]), sum(map(sum, r["cau"].values()))))["cau"][kind][0 if kind != "tl" else 2] += 1
+
+
 def how_many(spec: dict) -> str:
     return f"Trộn {spec['so_ma']} mã đề này từ mấy đề gốc ạ?" if spec["so_ma"] else "Hoàng thượng cần mấy đề gốc, và trộn thành tất cả mấy mã đề ạ?"
 
@@ -401,7 +412,7 @@ Cách làm:
 - ycd_biet, ycd_hieu, ycd_vd: yêu cầu cần đạt của bài ở từng mức, theo phân phối chương trình; mức không có câu thì để rỗng.
 - nang_luc: thành phần năng lực môn học theo cách ghi của ma trận cũ (ví dụ "NLa,c"), không rõ thì để rỗng.
 - ghi_chu: điều giáo viên cần xem lại, không có thì để mảng rỗng."""
-        free = bool(re.search(r"\d+ cau\b", norm(spec["yeu_cau_them"])))
+        free = bool(re.search(r"\d+ cau\b", norm(spec["yeu_cau_them"]))) and not told_counts(spec["yeu_cau_them"])
         problem = ""
         for _ in range(2):
             answer = agents_json(self.gw, "tho", prompt + problem, schema)
@@ -418,6 +429,11 @@ Cách làm:
                 notes += answer["ghi_chu"][:5]
                 return mx
             problem = f"\n\nLẦN TRƯỚC SAI: tổng số câu là {have}, phải là {want}. Đếm lại từng cột trước khi trả lời."
+        if rows:  # AI đếm sai hai lần: máy tự thêm bớt cho đúng số câu, khỏi bắt giáo viên chạy lại
+            fit_counts(rows, want)
+            exam_docx.settle(mx)
+            notes += [*answer["ghi_chu"][:4], "Máy đã chỉnh số câu của ma trận cho đúng tổng, bạn xem lại cách chia câu theo bài."]
+            return mx
         raise ai.AIError("output", "AI lập ma trận chưa đúng tổng số câu. Bấm Tiếp tục để thử lại, hoặc tải ma trận của bạn lên Thư viện.")
 
     def check_matrix(self):
@@ -839,7 +855,7 @@ Môn {spec['mon']} lớp {spec['lop']}, {name_of(spec)}. Yêu cầu của giáo 
 {quy_tac.for_prompt(listed)}
 {(chr(10) * 2).join(f'===== de {n} ====={chr(10)}{as_text(de, plan)}' for n, (_, de, _) in enumerate(sets, 1))}
 
-Tự giải từng câu rồi so với đáp án. Kiểm tra: đáp án sai; có hai phương án cùng đúng; ý đúng sai còn tranh cãi; câu lạc bài hoặc lệch mức độ; hai đề trùng câu; câu này lộ đáp án câu kia; kiến thức vượt lớp.
+Tự giải từng câu rồi so với đáp án. Câu nhiều lựa chọn phải xét RIÊNG từng phương án A, B, C, D xem đúng hay sai, vì phương án nhiễu cũng có thể đúng. Kiểm tra: đáp án sai; có hai phương án cùng đúng; ý đúng sai còn tranh cãi; câu lạc bài hoặc lệch mức độ; hai đề trùng câu; câu này lộ đáp án câu kia; kiến thức vượt lớp.
 {('MÁY THẤY CÂU LẶP LẠI, phải viết câu khác: ' + '; '.join(f'de {n + 1} {i}' for n, i in twins)) if twins else ''}
 - "nghiem_trong": sai kiến thức, sai đáp án, hai đáp án đúng, lạc bài. Còn lại "nen_sua", tối đa 5.
 - id: mã câu, ví dụ N3. Không có lỗi thì van_de để mảng rỗng, không bịa lỗi.
@@ -848,7 +864,7 @@ Tự giải từng câu rồi so với đáp án. Kiểm tra: đáp án sai; có
 {self._copied_note()}
 
 {FORM}"""
-            result = agents_json(self.gw, "tho", prompt, schema)
+            result = agents_json(self.gw, "tho", prompt, schema, think="high")
             serious = [v for v in result["van_de"] if v["muc_do"] == "nghiem_trong"]
             minor = [v for v in result["van_de"] if v["muc_do"] != "nghiem_trong"]
             wrong = [{**x, "van_de": x["ly_do"], "cach_sua": f"Theo quy tắc: {x['nd']}"} for x in quy_tac.broken(result, listed)]
@@ -917,13 +933,13 @@ CÂU KHÁC ĐANG DÙNG, chỉ để không lặp lại
 CHỖ CÒN PHẢI SỬA
 {chr(10).join(f"- de {v['n'] + 1} {v['i']}: {v['van_de']} Gợi ý: {v['cach_sua']}" if v['i'] else f"- {v['van_de']} Gợi ý: {v['cach_sua']}" for v in k['loi']) or '- Không có, chỉ cần giải lại các câu trên.'}
 
-- Tự giải từng câu từ đầu, chưa nhìn đáp án, rồi mới so.
+- Tự giải từng câu từ đầu, chưa nhìn đáp án, rồi mới so. Câu nhiều lựa chọn phải xét riêng từng phương án: đúng một phương án đúng, ba phương án kia phải sai hẳn.
 - con_loi: chỉ ghi lỗi chắc chắn: sai đáp án, hai phương án cùng đúng, sai kiến thức, lạc bài, trùng câu, trái quy tắc (ma là mã quy tắc), trái lời giáo viên. Góp ý cho hay hơn thì không ghi. Đạt rồi thì để mảng rỗng.
 - sua: viết lại trọn vẹn từng câu còn lỗi, giữ mã, bài và mức độ. Không còn lỗi thì để trống.
 {self._copied_note()}
 
 {FORM}"""
-                answer = agents_json(self.gw, "tho", prompt, schema)
+                answer = agents_json(self.gw, "tho", prompt, schema, think="high")
                 wrong = [self._find(v) for v in answer["con_loi"]]
                 done["summary"] = f"Còn {len(wrong)} chỗ chưa đạt: " + "; ".join(map(self._where, wrong)) if wrong else f"Giải lại {len(keys)} câu, đáp án đều đúng"
             k["vong"] += 1
@@ -1450,8 +1466,8 @@ tra_loi: một câu nói với giáo viên đã đổi gì. Không sửa đượ
 
 # ---------- hàm phụ ----------
 
-def agents_json(gw, agent, prompt, schema, images=()) -> dict:
-    return gw.json(agent, agents._system(agent), prompt, schema, images)
+def agents_json(gw, agent, prompt, schema, images=(), think="low") -> dict:
+    return gw.json(agent, agents._system(agent), prompt, schema, images, think=think)
 
 
 def agents_json_step(runner, doing, prompt, schema) -> dict:

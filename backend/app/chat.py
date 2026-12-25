@@ -460,7 +460,7 @@ def _do(user_id, text, attached, profile, answer, what, said, quick, raw, picked
         slides = what == "slide" or bool(raw.get("kem_slide"))
         if slides:
             spec |= {"so_slide": raw.get("so_slide") or 0, "kem_giao_an": what == "giao_an"}
-        sheet = raw.get("phieu_hoc_tap") is not False
+        sheet = raw.get("phieu_hoc_tap") is not False or "phieu" not in norm(text)  # chỉ bỏ phiếu khi giáo viên nói tới, không theo ý AI
         if not grade:  # lớp chỉ là AI đoán thì hỏi, và nhớ phiếu để trả lời ngắn “lớp 10” là đủ
             asks = said if not guess and "?" in said and re.search(r"\b(lop|khoi)\b", norm(said)) else ""
             return {"text": _ask(asks, f"Nô tài nhận {'làm slide' if what == 'slide' else 'soạn'} “{spec['ten_bai']}”. Bài này là của lớp mấy ạ?", history), "job": None, "goi_y": [f"Lớp {g}" for g in maybe], "cho": {"viec": "slide" if slides else "giao_an", "phieu": spec, "tep": picked, "phieu_hoc_tap": sheet, "loi": text}}

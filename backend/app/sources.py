@@ -101,6 +101,28 @@ def _snap(edge, step, limit, has_ink, reach):
     return at
 
 
+def _whole_frame(px, x0, x1, y0, y1) -> tuple[int, int]:
+    """Khung của AI cắt ngang một ô có viền (ô Hoạt động, Câu hỏi của sách): đi theo nét viền dọc để lấy trọn ô."""
+    w, h, data, stride = px.width, px.height, px.samples_mv, px.stride
+    ink = lambda x, y: min(data[y * stride + x * 3: y * stride + x * 3 + 3]) < 150
+    for side in (x0, x1):
+        for x in range(max(0, side - w // 14), min(w, side + w // 14)):
+            for edge in (y0, y1, (y0 + y1) // 2):
+                # viền đang chạy ngang qua cạnh cắt: có mực liền cả hai phía của cạnh
+                if not all(0 <= edge + k < h and ink(x, edge + k) for k in range(-(h // 60), h // 60 + 1)):
+                    continue
+                top = bottom = edge
+                while top > 0 and ink(x, top - 1):
+                    top -= 1
+                while bottom < h - 1 and ink(x, bottom + 1):
+                    bottom += 1
+                if 0 < top and bottom < h - 1 and bottom - top < h * 0.6:
+                    # cạnh kia chỉ lệch chút ít so với ô thì lấy đúng mép ô, khỏi dính chữ của đoạn bên cạnh
+                    near = h // 25
+                    return top if y0 > top - near else y0, bottom if y1 < bottom + near else y1
+    return y0, y1
+
+
 def crop(content: bytes, mime: str, page_no: int, box: list, size=1700) -> tuple[bytes, float] | None:
     """Cắt một vùng của trang sách. box là [trên, trái, dưới, phải] theo thang 0 đến 1000. Trả về (ảnh PNG, bề ngang thật tính bằng cm)."""
     if len(box) != 4:
@@ -115,6 +137,7 @@ def crop(content: bytes, mime: str, page_no: int, box: list, size=1700) -> tuple
         w, h = px.width, px.height
         x0, x1, y0, y1 = int(left * w / 1000), min(w - 1, int(right * w / 1000)), int(top * h / 1000), min(h - 1, int(bottom * h / 1000))
         reach_x, reach_y = w // 25, h // 45
+        y0, y1 = _whole_frame(px, x0, x1, y0, y1)
         for _ in range(2):  # hai lượt vì cạnh ngang và cạnh dọc ảnh hưởng nhau
             y0 = _snap(y0, -1, h, lambda y: _ink_row(px, x0, x1, y), reach_y)
             y1 = _snap(y1, 1, h, lambda y: _ink_row(px, x0, x1, y), reach_y)

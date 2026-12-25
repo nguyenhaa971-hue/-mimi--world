@@ -331,6 +331,7 @@ def tidy(values: dict[str, str], rules: dict[str, dict], codes: set[str]) -> dic
             for wrong in {c for c in CODE.findall(line) if c not in codes}:
                 line = re.sub(rf"(?:[,;]\s*)?{re.escape(wrong)}(?:\s*[,;](?=\s*\d\.\d\.))?", "", line)
                 line = re.sub(r"\s*\(\s*\)", "", line).rstrip()
+            line = re.sub(r"(?<=[^\s(])(?=\(\d\.\d\.[A-Z]{2}\d)", " ", line)
             if rule.get("buoc"):
                 line = _step_line(line, rule, present)
             bare = line.strip()
@@ -388,6 +389,30 @@ def faults(values: dict[str, str], slots, rules, codes: set[str], names: dict[st
         home = next((s["id"] for s in slots if (rules.get(s["id"]) or {}).get("ma_so")), None)
         add(home, f"Mẫu có ghi mã năng lực số nhưng bài này chưa ghi mã nào. Mã của bài: {', '.join(sorted(codes))}.")
     return out
+
+
+def range_facts(text: str) -> list[str]:
+    """Tính sẵn các vùng giá trị range(…) có trong bài: model hay nhầm giá trị cuối."""
+    out = []
+    for call in dict.fromkeys(re.findall(r"\brange\(\s*-?\d+(?:\s*,\s*-?\d+){0,2}\s*\)", text)):
+        nums = [int(x) for x in re.findall(r"-?\d+", call)]
+        if len(nums) == 3 and not nums[2]:
+            continue
+        got = range(*nums)
+        shown = ", ".join(map(str, got)) if len(got) <= 12 else f"{got[0]}, {got[1]}, …, {got[-1]}"
+        out.append(f"Máy tính sẵn để đối chiếu, không phải lỗi: {call} gồm {f'{len(got)} giá trị: {shown}' if len(got) else 'không có giá trị nào (vùng rỗng)'}.")
+    return out[:12]
+
+
+def disproved(wrong: dict, values: dict[str, str]) -> bool:
+    """AI báo một mục “không bắt đầu bằng …” trong khi mục đó có bắt đầu đúng như vậy: máy xem được nên bác bỏ."""
+    said = norm(wrong.get("nd") or "")
+    ids = re.findall(r"\bs\d+\b", wrong.get("o_dau") or "")
+    if not ids or not re.search(r"\b(bat dau|mo dau) bang\b", said):
+        return False
+    starts = [x for q in re.findall(r"[“\"'‘]([^”\"'’]{2,60})[”\"'’]", wrong["nd"]) for x in (norm(q), norm(q.split(":")[-1])) if x]
+    texts = [norm(values.get(i, "")) for i in ids]
+    return bool(starts) and all(any(t.startswith(x) for x in starts) for t in texts)
 
 
 def hints(values, slots, rules, old: tuple[str, str], title: str) -> list[str]:

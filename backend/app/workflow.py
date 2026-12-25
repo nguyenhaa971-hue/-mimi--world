@@ -762,12 +762,13 @@ class Runner:
         _, slots, rules, old = self._mold()
         hard = self._machine()
         with self.step("review", "tho", "Soát kiến thức, đáp án và đối chiếu với mẫu") as done:
-            facts = self._facts() + [f"{f['o']}: {f['loi']}" for f in hard] + quy_tac.hints(d["slots"], slots, rules, old, d["spec"]["ten_bai"])
+            facts = self._facts() + [f"{f['o']}: {f['loi']}" for f in hard] + quy_tac.hints(d["slots"], slots, rules, old, d["spec"]["ten_bai"]) + quy_tac.range_facts("\n".join(d["slots"].values()) + json.dumps(d["worksheet"] or {}, ensure_ascii=False))
             listed = self._checked_rules()
             result = agents.review(self.gw, d["spec"], d["brief"], names, d["slots"], d["worksheet"], facts, quy_tac.for_prompt(listed), quy_tac.CHECKING if listed else "")
+            result["nhan_xet_chung"] = self._named({"o_dau": "", "van_de": result["nhan_xet_chung"]})["van_de"]
             serious = [v for v in result["van_de"] if v["muc_do"] == "nghiem_trong"]
             minor = [v for v in result["van_de"] if v["muc_do"] != "nghiem_trong"]
-            wrong = [{"o_dau": x["o_dau"], "van_de": x["ly_do"], "cach_sua": f"Theo quy tắc: {x['nd']}", "ma": x["ma"]} for x in quy_tac.broken(result, listed)]
+            wrong = [{"o_dau": x["o_dau"], "van_de": x["ly_do"], "cach_sua": f"Theo quy tắc: {x['nd']}", "ma": x["ma"]} for x in quy_tac.broken(result, listed) if not quy_tac.disproved(x, d["slots"])]
             done["summary"] = f"{len(serious)} lỗi nặng, {len(wrong) + len(hard)} chỗ lệch mẫu, {len(minor)} góp ý nhỏ. {result['nhan_xet_chung']}"
             # Lưu trước khi bước này báo xong, để thành phố diễn đúng kết quả soát thật
             sheet_errors = sum("phieu" in sources.norm(v["o_dau"]) for v in serious)
@@ -831,9 +832,10 @@ class Runner:
             sheet = d["worksheet"] if k["phieu"] or any("phieu" in sources.norm(v["o_dau"]) for v in k["loi"]) else None
             pending = [f"{f['o']}: {f['loi']}" for f in hard] + [f"{v['o_dau']}: {v['van_de']} Gợi ý: {v['cach_sua']}" for v in k["loi"]]
             pending += [f"{f['o']}: máy thấy khác mẫu: {f['loi']} Nếu đúng ý giáo viên thì để vậy." for f in odd if note and f not in before]
+            told = {r["ma"]: r["nd"] for r in self._checked_rules()}
             with self.step("recheck", "tho", "Đối chiếu lại chỗ vừa sửa") as done:
                 answer = agents.recheck(self.gw, d["spec"], d["brief"], d["ten_muc"], part, sheet, pending, quy_tac.for_prompt(self._checked_rules()), note, self._sample_of(part))
-                wrong = [v for v in answer["con_loi"] if not quy_tac.about_codes(v["van_de"])]
+                wrong = [v for v in answer["con_loi"] if not quy_tac.about_codes(v["van_de"]) and not quy_tac.disproved({**v, "nd": told.get(v.get("ma"), "")}, d["slots"])]
                 done["summary"] = f"Còn {len(wrong)} chỗ chưa đạt: " + "; ".join(self._named(v)["o_dau"] for v in wrong) if wrong else "Đã đối chiếu lại, không còn chỗ sai"
             k["vong"] += 1
             self._repair_round(wrong, answer["muc_sua"], answer["phieu_sua"], "Sửa nốt chỗ chưa đạt", not note)

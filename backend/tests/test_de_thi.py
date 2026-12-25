@@ -246,3 +246,12 @@ def test_da_neu_bai_va_so_cau_thi_khong_hoi_lai():
     assert exam_flow.told_counts("thêm 2 câu tự luận") == {"tl": 2}
     assert exam_flow.told_scope("đề tin 6 bài 3 đến bài 5") == ["bài 3 đến bài 5"] and exam_flow.told_scope("bài 1, 2 và 3, 10 câu") == ["Bài 1", "Bài 2", "Bài 3"]
     assert exam_flow.told_scope("làm đề cuối kì 1 lớp 6") == []
+
+
+def test_ma_tran_dem_sai_thi_may_chinh_cho_du():
+    rows = [row("C", "Bài 1", (7, 2, 0), (2, 0, 0), (0, 0, 1)), row("C", "Bài 2", (3, 2, 0), (1, 1, 0), (0, 0, 1))]
+    want = {"nlc": 12, "ds": 2, "tln": 0, "tl": 1}
+    exam_flow.fit_counts(rows, want)
+    assert {k: exam_docx.total({"dong": rows}, k) for k in want} == want
+    exam_flow.fit_counts(rows, {**want, "nlc": 15})
+    assert exam_docx.total({"dong": rows}, "nlc") == 15 and min(min(c) for r in rows for c in r["cau"].values()) >= 0

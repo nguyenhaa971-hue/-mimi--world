@@ -229,3 +229,19 @@ def test_viec_dang_cho_voi_mau_lop_khac_thi_doi_mau_khi_lam_tiep(web_off):
     ok(api.put("/api/settings", json={"web_search": True}))
     ok(api.post(f"/api/jobs/{job['id']}/reply", json={"text": AGAIN}))
     assert wait(api, job["id"])["template"]["ten"] == "KHBD Bài 18.docx"
+
+
+def test_cat_hinh_lay_tron_o_co_vien():
+    """Khung AI chỉ ra bị hụt giữa ô “Hoạt động” có viền thì máy lấy trọn ô."""
+    import pymupdf
+    pdf = pymupdf.open()
+    page = pdf.new_page(width=595, height=842)
+    page.draw_rect(pymupdf.Rect(80, 200, 520, 400), color=(1, .6, 0), width=2)
+    for k in range(8):
+        page.insert_text((100, 230 + 20 * k), f"Dong {k} cua hoat dong", fontsize=12)
+    page.insert_text((80, 180), "Tieu de muc ben tren", fontsize=14)
+    data = pdf.tobytes()
+    whole = sources.crop(data, "application/pdf", 0, [230, 120, 490, 890])
+    cut = sources.crop(data, "application/pdf", 0, [260, 125, 330, 880])
+    size = lambda c: (int.from_bytes(c[0][16:20], "big"), int.from_bytes(c[0][20:24], "big"))
+    assert abs(size(whole)[1] - size(cut)[1]) < 12 and size(cut)[1] > 380

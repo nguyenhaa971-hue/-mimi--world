@@ -238,3 +238,12 @@ def test_xoa_chu_chim_giu_chu_that():
     page.save(raw, "PNG")
     out = Image.open(io.BytesIO(slide_layout.whiten(raw.getvalue())))
     assert [out.getpixel((n, 0)) for n in range(3)] == [(20, 20, 20), (0, 150, 80), (255, 255, 255)]
+
+
+def test_khong_de_hop_trong_va_nhan_sai_chinh_ta():
+    only_code = s("khai_niem", "Cú pháp for", code="for i in range(n):\n    <khối lệnh>")
+    _, scenes, _ = slide_layout.compose([only_code], {"hinh": {}, "bai": "Bài 20", "chu_de": "", "mon": "Tin học", "lop": "10"})
+    assert "Hộp kiến thức" not in json.dumps(scenes, ensure_ascii=False)
+    assert slide_flow.clean(s("cau_hoi", "x", nhan="CÂU HOỎI 1"))["nhan"] == "CÂU HỎI 1" and slide_flow.clean(s("cau_hoi", "x", nhan="Hoạt động 2. Đọc"))["nhan"] == "Hoạt động 2. Đọc"
+    assert any("chỉ có tiêu đề" in f["loi"] for f in slide_flow.check([s("khai_niem", "Vòng lặp")], [], {})) and not any("chỉ có tiêu đề" in f["loi"] for f in slide_flow.check([only_code], [], {}))
+    assert "`" not in slide_layout.plain("Lệnh **`for`** và `range(n)`")

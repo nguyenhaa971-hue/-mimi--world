@@ -63,7 +63,7 @@ def runs(text: str) -> list[dict]:
         if m.start() > at:
             out.append({"t": text[at:m.start()]})
         n = next(i for i in range(1, 5) if m.group(i) is not None)
-        out.append({"t": m.group(n), "k": ("key", "dung", "sai", "code")[n - 1]})
+        out.append({"t": m.group(n) if n == 4 else m.group(n).replace("`", ""), "k": ("key", "dung", "sai", "code")[n - 1]})
         at = m.end()
     if at < len(text):
         out.append({"t": text[at:]})
@@ -305,8 +305,13 @@ class Page:
         bottom = 10.0
         if code:
             high = min(3.6, 0.95 + 0.7 * len(code.split("\n")))
-            self.code(code, 0.8, bottom - high, wide, high, 38)
+            at = bottom - high if rows else top + (bottom - top - high) / 3
+            self.code(code, 0.8, at, wide, high, 38)
             bottom -= high + 0.35
+        if code and not rows:  # chỉ có khung cú pháp: không vẽ hộp kiến thức trống
+            if right:
+                self.robot(14.5, 2.2, 4.9, 7.6)
+            return
         need = 1.0 + sum(1.35 + 0.75 * (len(plain(r)) // (42 if right else 62)) for r in rows)
         high = min(bottom - top, max(2.9, need))
         top += (bottom - top - high) * (0.5 if chip_fill else 0.3)

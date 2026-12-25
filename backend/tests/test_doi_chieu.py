@@ -372,3 +372,11 @@ def test_nhan_in_dam_cua_mau_van_dam():
     rules = quy_tac.slot_rules(blocks, slots)
     out = quy_tac.tidy({"s1": "b. Nội dung: HS xem hình 20.1.\nNội dung khác"}, rules, set())
     assert out["s1"] == "**b. Nội dung:** HS xem hình 20.1.\nNội dung khác" and quy_tac.tidy(out, rules, set()) == out
+
+
+def test_may_tinh_san_range_va_bac_loi_bao_nham():
+    facts = quy_tac.range_facts("d) range(0, 10) hoặc range(10), range(10, 11), range(100,1), range(n)")
+    assert [("10 giá trị" in f, "1 giá trị: 10" in f, "rỗng" in f) for f in facts] == [(True, False, False), (True, False, False), (False, True, False), (False, False, True)]
+    wrong = {"o_dau": "s5", "nd": "Phần b. Nội dung bắt đầu bằng cụm 'b. Nội dung: HS...'"}
+    assert quy_tac.disproved(wrong, {"s5": "HS đọc SGK"}) and quy_tac.disproved(wrong, {"s5": "**b. Nội dung:** HS đọc"}) and not quy_tac.disproved(wrong, {"s5": "GV giảng"})
+    assert not quy_tac.disproved({"o_dau": "s5", "nd": "Câu hỏi ngắn gọn"}, {"s5": "HS"})
