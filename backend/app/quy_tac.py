@@ -180,6 +180,8 @@ def slot_rules(blocks, slots) -> dict[str, dict]:
             if not steps and plain and sum(t.startswith(mark) for t in plain) >= 0.8 * len(plain):
                 rule["dau"] = mark
         rule["hoi"] = any(re.match(r"\?\s*\w", t) for t, _ in lines)
+        # nhãn in đậm đứng đầu dòng, sau nó là chữ thường: “b. Nội dung: HS đọc SGK…”
+        rule["nhan"] = list(dict.fromkeys(b for t, b in lines if b.endswith(":") and 4 < len(b) < 60 and len(t) > len(b) + 3 and not STEP.match(b)))
         out[s["id"]] = rule
     return out
 
@@ -332,6 +334,9 @@ def tidy(values: dict[str, str], rules: dict[str, dict], codes: set[str]) -> dic
             if rule.get("buoc"):
                 line = _step_line(line, rule, present)
             bare = line.strip()
+            for label in rule.get("nhan") or []:
+                if "**" not in bare and bare.lower().startswith(label.lower()):
+                    line = bare = f"**{bare[:len(label)]}**{bare[len(label):]}"
             if rule.get("hoi") and bare.endswith("?") and "**" not in bare and not re.match(r"(?:[-+•*]\s*)?(?:GV|HS|\?)", bare):
                 line = "? " + re.sub(r"^[-+•*]\s+", "", bare)
             elif rule.get("dau") and "**" not in bare[:2] and not re.match(r"\d+[.)]|[a-zđ][.)]\s|\+", bare):

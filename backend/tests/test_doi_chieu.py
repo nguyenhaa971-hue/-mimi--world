@@ -357,3 +357,18 @@ def test_code_python_giu_thut_dau_dong():
     wrong = quy_tac.faults({"s1": "BÀI 5. MẠNG", "s2": good.replace("    ", ""), "s3": GOOD}, slots, rules, set(), {})
     assert [f["o"] for f in wrong] == ["s2"] and "thụt đầu dòng" in wrong[0]["loi"]
     assert quy_tac.by_machine("Phần tổ chức thực hiện trình bày trong bảng hai cột") and not quy_tac.by_machine("Câu hỏi mở đầu bằng dấu hỏi")
+
+
+def test_nhan_in_dam_cua_mau_van_dam():
+    doc = Document()
+    p = doc.add_paragraph()
+    p.add_run("b. Nội dung:").bold = True
+    p.add_run(" HS đọc sách để tìm hiểu.")
+    doc.add_paragraph("Dòng thường")
+    out = io.BytesIO()
+    doc.save(out)
+    blocks = docx_engine.list_blocks(docx_engine.open_docx(out.getvalue()))
+    slots = [{"id": "s1", "kind": "block", "start": "b0", "end": "b1", "ten": "Nội dung"}]
+    rules = quy_tac.slot_rules(blocks, slots)
+    out = quy_tac.tidy({"s1": "b. Nội dung: HS xem hình 20.1.\nNội dung khác"}, rules, set())
+    assert out["s1"] == "**b. Nội dung:** HS xem hình 20.1.\nNội dung khác" and quy_tac.tidy(out, rules, set()) == out
