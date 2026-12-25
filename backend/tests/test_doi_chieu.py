@@ -1,5 +1,6 @@
 """Rút quy tắc từ mẫu, đối chiếu và sửa cho hết sai rồi mới xuất tệp."""
 import io
+import time
 
 from conftest import default_answers, make_template, ok, question, wait
 from docx import Document
@@ -330,3 +331,16 @@ def test_dau_cham_cuoi_phuong_an_theo_de_mau():
     assert quy_tac.tidy_question({**q, "a": ["RAM", "ROM", "CPU", "USB"]}, "nlc", {"nlc": True})["a"][0] == "RAM"
     exam = exam_mix.parse(exam_file(), "x")
     assert quy_tac.exam_habits(exam).get("ds") is True
+
+
+def test_model_hong_lien_tiep_thi_nghi_lau_dan(api, fake):
+    from app import ai
+    gw = ai.Gateway("ai-do")
+    left = lambda: ai._resting[("ai-do", "m")][0] - time.monotonic()
+    waits = []
+    for _ in range(4):
+        gw._tired("m")
+        waits.append(round(left() / 60))
+    ai._failures.clear()
+    ai._resting.clear()
+    assert waits == [10, 30, 60, 60]
