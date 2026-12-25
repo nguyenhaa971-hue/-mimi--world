@@ -75,6 +75,8 @@ class FakeAI:
         keys = schema["properties"]
         if "con_loi" in keys:
             return "recheck"
+        if set(keys) == {"them"}:
+            return "slide_enrich"
         if set(keys) == {"quy_tac"}:
             return "rules"
         for name, wanted_keys in (("photo_read", {"trang", "bo_qua"}), ("photo_check", {"nghi_loi_goc", "thieu"}), ("photo_revise", {"trinh_bay", "sua"}), ("slide_plan", {"dan_y", "y_chinh"}), ("slide_write", {"viet"}), ("slide_revise", {"them", "hinh_moi"}), ("slide_review", {"them", "van_de"}), ("bank", {"tu_do", "chi_dinh"}), ("cover", {"bia", "con_lai"}), ("fix", {"sua", "tra_loi"}), ("matrix_fix", {"dong", "tra_loi"})):

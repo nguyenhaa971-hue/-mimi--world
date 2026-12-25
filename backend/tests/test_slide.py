@@ -351,26 +351,58 @@ def test_ket_qua_code_theo_may():
     assert slides[0]["ket_qua"] == "0\n1\n2" and slides[1]["dap_an"] == "a bằng 11 Máy tính thử đoạn code: a = 11." and slides[2]["dap_an"] == "9"
 
 
-def test_dan_y_so_sai_thi_boc_tach_lai(api, fake, monkeypatch):
+def test_dan_y_chep_sach_thi_nghi_them_cau_hoi(api, fake, monkeypatch):
     monkeypatch.setattr(slide_flow, "LEAST", 12)
-    monkeypatch.setattr(slide_flow, "thin", lambda rows, spec, real=slide_flow.thin: real([{**r, "nguon": "tu_them"} for r in rows], spec))
-    longer = [*deck()[:3], s("cau_hoi", "Tên nào an toàn hơn?", lua_chon=["123", "Me0-2026!"], dap_an="B"), s("tinh_huong", "Bạn Bình cho mượn mật khẩu", cau_hoi="Nên không?"), *deck()[3:]]
-    short, full, plans = slide_answers(), slide_answers(longer), []
+    longer = [s("cau_hoi", "Nhà em khóa cửa bằng gì?", dap_an="Chìa khóa"), *deck()[:3], s("cau_hoi", "Tên nào an toàn hơn?", lua_chon=["123", "Me0-2026!"], dap_an="B"), *deck()[3:]]
+    base = slide_answers(longer)
 
     def answers(kind, prompt, body):
         if kind == "slide_plan":
-            plans.append(prompt)
-            out = (short if len(plans) == 1 else full)(kind, prompt, body)
-            if len(plans) > 1:
-                out["dan_y"][3]["nguon"] = "tu_them"
-            return out
-        return full(kind, prompt, body)
+            return slide_answers()(kind, prompt, body)
+        if kind == "slide_enrich":
+            new = lambda sau, title: {"sau": sau, "kieu": "cau_hoi", "tieu_de": title, "noi_dung": "Hỏi nhanh"}
+            return {"them": [new(3, "Tên nào an toàn hơn?"), new(0, "Nhà em khóa cửa bằng gì?"), new(2, "Lam the nao de hoc sinh co the giu mat khau cua em"), new(2, "An toàn thông tin")]}
+        return base(kind, prompt, body)
     fake.answers = answers
     job = slide_job(api)
     assert job["status"] == "WAITING_APPROVAL", job["error"]
-    assert len(plans) == 2 and "mới có 10 slide, cần ít nhất 12" in plans[1]
-    prs = output(api, job)[0]
-    assert len(prs.slides) == 13 and "MIMI tự thêm" in list(prs.slides)[3].notes_slide.notes_text_frame.text and "MIMI tự thêm" not in words(list(prs.slides)[3])
+    assert kinds(fake).count("slide_plan") == 1 and "mới có 10 slide, cần ít nhất 12" in next(p for k, p, _ in fake.calls if k == "slide_enrich")
+    slides = list(output(api, job)[0].slides)
+    assert len(slides) == 13 and "Nhà em khóa cửa" in words(slides[0]).replace("\xa0", " ")
+    assert "MIMI tự thêm" in slides[0].notes_slide.notes_text_frame.text and "MIMI tự thêm" in slides[4].notes_slide.notes_text_frame.text and "MIMI tự thêm" not in words(slides[4])
+
+
+def test_ban_soat_mat_dau_thi_giu_ban_cu(api, fake):
+    """Lỗi thật của Gemini nhỏ: người soát viết không dấu, ghi đè slide đang đúng, và làm rơi hình SGK."""
+    assert slide_flow.unmarked("Lam the nao de lap lai cong viec mot cach ngan gon?") and not slide_flow.unmarked("Làm thế nào để lặp lại công việc?")
+    assert not slide_flow.unmarked("for i in range(n): print(i)") and not slide_flow.unmarked("Python Turtle Graphics Library Example Demo One")
+    seen = []
+
+    def look(prompt):
+        seen.append(prompt)
+        bad = s("tinh_huong", "Ban An nhan duoc thu bao trung thuong, em se lam gi khi do", ghi_chu="") | {"ghi_chu": ""}
+        no_picture = {k: v for k, v in deck()[7].items() if k != "hinh"} | {"y": ["Xem địa chỉ gửi"]}
+        return {"nhan_xet_chung": "Bo slide da bam sat noi dung cua bai hoc trong sach" if len(seen) == 1 else "Đúng SGK.", "van_de": [], "sua": [{"so": 2, "slide": bad}, {"so": 8, "slide": no_picture}], "them": [], "xoa": []}
+    fake.answers = slide_answers(slide_review=look)
+    job = slide_job(api)
+    slides = list(output(api, job)[0].slides)
+    assert len(seen) == 2 and "KHÔNG DẤU" in seen[1]
+    assert "trúng thưởng" in words(slides[1]).replace("\xa0", " ") and "Khung h2" in [x.name for x in slides[7].shapes]
+
+
+def test_so_do_lap_sai_thi_dung_so_do_chuan():
+    node = lambda i, k, c: {"id": i, "kieu": k, "chu": c}
+    line = lambda a, b, n="": {"tu": a, "den": b, "nhan": n}
+    # sơ đồ thật AI đã vẽ: khối lệnh chỉ chạy một lần
+    wrong = s("so_do", "Sơ đồ khối lệnh lặp for", nut=[node("a", "dieu_kien", "i < n"), node("b", "xu_li", "Khối lệnh"), node("c", "xu_li", "i = i + 1"), node("e", "ket_thuc", "Hết")], noi=[line("a", "c", "Đúng"), line("c", "a"), line("a", "b", "Sai"), line("b", "e")])
+    assert slide_flow.flow_faults(wrong)
+    fixed = slide_flow.tried([wrong])[0]
+    assert not slide_flow.flow_faults(fixed) and [k["kieu"] for k in fixed["nut"]].count("dieu_kien") == 1
+    _, _, faults = slide_layout.compose([fixed, s("so_do", "Lệnh lặp while", **slide_flow.LOOPS["while"])], {"ten_bai": "Bài 20", "ten_ngan": "Bài 20", "chu_de": "", "hinh": {}})
+    assert not faults
+    q = slide_flow.tried([s("cau_hoi", "Biểu diễn các dãy bằng lệnh range()", y=["1, 2, 3, ..., 50", "0, 1", "10"], dap_an="a) range(1, 51); b) range(2); c) range(10)")])[0]
+    assert q["dap_an"].endswith("c) range(10, 11)")
+    assert slide_flow.tried([s("cau_hoi", "S là gì?", code="S = 0\nfor i in range(n):\n    S = S + i", dap_an="Tổng")])[0]["dap_an"] == "Tổng"
 
 
 def test_viet_lap_thi_nhat_lai_slide_da_tron(api, fake):
