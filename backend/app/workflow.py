@@ -182,8 +182,13 @@ class Runner:
             told.pop(key)
             question = f"Đội vừa tìm lại trong Thư viện mà vẫn chưa thấy phần còn thiếu. {question}"
         self.data["dang_hoi"] = {"khoa": key, "chon": [c[1] for c in choices]}
-        self._set(status="WAITING_INFO", question=question)
+        self.data = self._parked()
+        self._set(status="WAITING_INFO", question=question)  # từ đây câu trả lời có thể tới bất cứ lúc nào: không được ghi data nữa
         raise NeedInfo
+
+    def _parked(self) -> dict:
+        """Dữ liệu để lại trong lúc chờ giáo viên trả lời."""
+        return self.data
 
     # ---- quy trình ----
 

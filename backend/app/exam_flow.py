@@ -16,7 +16,7 @@ from . import agents, ai, docx_engine, exam_bank, exam_cover, exam_docx, exam_mi
 from .agents import I, S, arr, enum, obj
 from .db import File, Session, now
 from .sources import norm
-from .workflow import AGAIN, DOCX, LEFT_CHOICES, ROUNDS, NeedInfo, Runner, _fits
+from .workflow import AGAIN, DOCX, LEFT_CHOICES, ROUNDS, Runner, _fits
 
 VIEC = {"de_thi": "Đề kiểm tra", "ma_tran": "Ma trận", "de_cuong": "Đề cương", "tron_de": "Trộn đề", "bia": "Bìa"}
 ZIP = "application/zip"
@@ -173,6 +173,8 @@ def _table(plan, mx) -> str:
 
 class ExamRunner(Runner):
     """Dùng chung hạ tầng của giáo án: lưu từng bước, tạm dừng, tiếp tục, phiên bản."""
+
+    before = None  # dữ liệu trước lượt sửa đang làm
 
     def run(self):
         self._check()
@@ -1090,14 +1092,21 @@ Yêu cầu của giáo viên: {spec['yeu_cau_them'] or 'không có gì thêm'}
     # ---- sửa theo ý giáo viên ----
 
     def revise_exam(self) -> bool:
-        before = copy.deepcopy(self.data)
+        self.before = copy.deepcopy(self.data)
         try:
             return self._apply()
-        except (NeedInfo, ai.AIError):
-            # Trả lời xong hoặc có lại lượt AI thì làm lại lượt sửa này từ đầu, nên bỏ phần sửa dở để không kể thiếu và không sửa hai lần
-            self.data = {**before, **{k: self.data[k] for k in ("y_ban", "dang_hoi", "xep_cau") if k in self.data}}
+        except ai.AIError:
+            self.data = self._parked()
             self._set()
             raise
+        finally:
+            self.before = None
+
+    def _parked(self) -> dict:
+        """Trả lời xong hoặc có lại lượt AI thì làm lại lượt sửa này từ đầu, nên bỏ phần sửa dở để không kể thiếu và không sửa hai lần."""
+        if self.before is None:
+            return self.data
+        return {**self.before, **{k: self.data[k] for k in ("y_ban", "dang_hoi", "xep_cau") if k in self.data}}
 
     def _apply(self) -> bool:
         d, spec, viec = self.data, self.data["spec"], self.options["viec"]

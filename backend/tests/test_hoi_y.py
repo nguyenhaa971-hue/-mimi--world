@@ -1,4 +1,6 @@
 """Thiếu dữ liệu thì hỏi giáo viên, không tự nghĩ ra; thưởng cá, quất roi rồi hỏi cần sửa gì."""
+import time
+
 import pytest
 from conftest import default_answers, ok, question, wait
 from test_de_thi import INFO, content, matrix, outputs, send, upload
@@ -54,6 +56,30 @@ def test_de_cuong_thieu_cau_thi_hoi_roi_lam_dung_y(api, fake, reply, share, wrot
     twice = [s for s in key if text.count(s) > 1]
     assert len(twice) * 2 == share
     assert not any(s["status"] == "running" for s in job["steps"])
+
+
+def test_tra_loi_ngay_khi_vua_hoi_thi_khong_mat_loi(api, fake, monkeypatch):
+    """Câu hỏi vừa hiện là giáo viên trả lời liền: đội không được ghi đè lên câu trả lời đó."""
+    raw, key = outline_file()
+    upload(api, "Đề cương cuối kì 1 lớp 6.docx", raw)
+    job = exam_job(api)
+    fake.answers = lambda kind, prompt, body: bank_answer(prompt, key, trung=0, thieu_thi="hoi") if kind == "bank" else default_answers(kind, prompt, body)
+    asked, save = set(), workflow.Runner._set
+
+    def slow(self, **fields):
+        if id(self) in asked:
+            time.sleep(1)  # nới khe hở giữa lúc câu hỏi hiện ra và lần ghi sau đó
+        save(self, **fields)
+        if fields.get("status") == "WAITING_INFO":
+            asked.add(id(self))
+            runners.append(self)  # giữ lại để id không bị dùng lại
+    runners = []
+    monkeypatch.setattr(workflow.Runner, "_set", slow)
+    ok(api.post(f"/api/jobs/{job['id']}/revise", json={"text": "lấy hết câu trong đề cương"}))
+    job = wait(api, job["id"], dong_y=False)
+    assert "thiếu 4 câu" in job["question"]
+    job = answer(api, job, "Giữ câu đang có ở chỗ thiếu")
+    assert job["status"] == "WAITING_APPROVAL" and job["version"] == 2, job["question"] or job["error"]
 
 
 def test_da_dan_truoc_thi_khong_hoi_nua(api, fake):
