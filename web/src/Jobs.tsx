@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { api, contentUrl, isActive, type FileItem, type Job, type JobSummary, type Settings, type Viec, when } from "./api";
+import { api, type Compared, contentUrl, isActive, type FileItem, type Job, type JobSummary, type Settings, type Viec, when } from "./api";
 import Composer from "./Composer";
 import { ConfirmButton, Face, Fault, go, StatusChip, useAction, useData, Who } from "./ui";
 import { Picks } from "./Chat";
+import Slides from "./Slides";
 
 export function JobList({ jobs, error, settings, reload }: { jobs: JobSummary[] | null; error?: string; settings: Settings | null; reload: () => void }) {
   return (
@@ -20,9 +21,9 @@ export function JobList({ jobs, error, settings, reload }: { jobs: JobSummary[] 
   );
 }
 
-const ROLE: Record<string, string> = { giao_an: "Giáo án", phieu: "Phiếu học tập", bia: "Bìa", ma_tran: "Ma trận, đặc tả", de_goc: "Đề gốc", ma_de: "Mã", dap_an: "Hướng dẫn chấm", de_cuong: "Đề cương", tron_bo: "Tất cả (.zip)" };
-const MAKING: Record<Viec, string> = { giao_an: "Giáo án sẽ hiện ở đây khi Cáo Cam viết xong.", de_thi: "Ma trận, đề gốc và các mã đề sẽ hiện ở đây khi Thỏ Mây soát xong.", ma_tran: "Ma trận và bản đặc tả sẽ hiện ở đây.", de_cuong: "Đề cương sẽ hiện ở đây khi Thỏ Mây soát xong.", tron_de: "Các mã đề và đáp án sẽ hiện ở đây.", bia: "Bìa sẽ hiện ở đây." };
-const HINT: Record<Viec, string> = { giao_an: "phần khởi động đổi thành trò chơi", de_thi: "lấy câu hỏi trong đề cương của mình, hoặc đổi câu 3 đề 2 dễ hơn", ma_tran: "bớt 1 câu ở Bài 5, thêm vào Bài 7", de_cuong: "thêm 5 câu về Bài 7", tron_de: "trộn thành 6 mã, đừng đảo phương án", bia: "đổi tên khoa trên bìa" };
+const ROLE: Record<string, string> = { giao_an: "Giáo án", phieu: "Phiếu học tập", bia: "Bìa", ma_tran: "Ma trận, đặc tả", de_goc: "Đề gốc", ma_de: "Mã", dap_an: "Hướng dẫn chấm", de_cuong: "Đề cương", tron_bo: "Tất cả (.zip)", slide: "Slide PowerPoint" };
+const MAKING: Record<Viec, string> = { giao_an: "Giáo án sẽ hiện ở đây khi Cáo Cam viết xong.", de_thi: "Ma trận, đề gốc và các mã đề sẽ hiện ở đây khi Thỏ Mây soát xong.", ma_tran: "Ma trận và bản đặc tả sẽ hiện ở đây.", de_cuong: "Đề cương sẽ hiện ở đây khi Thỏ Mây soát xong.", tron_de: "Các mã đề và đáp án sẽ hiện ở đây.", bia: "Bìa sẽ hiện ở đây.", slide: "Slide sẽ hiện ở đây khi Thỏ Mây soát xong và MIMI xuất tệp." };
+const HINT: Record<Viec, string> = { giao_an: "phần khởi động đổi thành trò chơi", de_thi: "lấy câu hỏi trong đề cương của mình, hoặc đổi câu 3 đề 2 dễ hơn", ma_tran: "bớt 1 câu ở Bài 5, thêm vào Bài 7", de_cuong: "thêm 5 câu về Bài 7", tron_de: "trộn thành 6 mã, đừng đảo phương án", bia: "đổi tên khoa trên bìa", slide: "slide 5 viết ngắn lại, hoặc cắt thêm câu 2 Luyện tập trong SGK" };
 /* Tên ngắn của một tệp: “Mã 101”, “Đề gốc 02” */
 function label(f: FileItem, viec: Viec) {
   const role = f.meta.vai_tro ?? "", code = f.name.match(/ - (\d{2,4}) - /)?.[1], no = f.name.match(/Đề gốc (\d+)/)?.[1] ?? f.name.match(/ - Đề (\d+)/)?.[1];
@@ -98,13 +99,15 @@ export function JobView({ id, onChange }: { id: string; onChange: () => void }) 
                   {job.sources.web.length > 0 && <small>{job.sources.web.map((w) => <a key={w.url} href={w.url} target="_blank" rel="noreferrer noopener">{w.ten}</a>)}</small>}
                   {job.sources.ghi_chu.map((g) => <small key={g}>{g}</small>)}</li>}
                 {job.template && <li className={job.template.tam ? "warn" : "ok"}>{job.template.tam ? `Đang dùng ${job.template.ten.replace("Mẫu tạm", "mẫu tạm")}. Tải mẫu của bạn lên Thư viện để đúng thể thức trường.` : `Viết trên mẫu “${job.template.ten}”.`}</li>}
+                {job.review.kiem_dinh?.map((k) => <li className={k.dat ? "ok" : "warn"} key={k.nhom}><b>{k.nhom}:</b> {k.chi_tiet}.</li>)}
                 {job.review.may_kiem.map((m) => <li className="warn" key={m}>{m}</li>)}
                 {serious.map((v, i) => <li className="bad" key={i}><b>{v.o_dau}:</b> {v.van_de}<small>Gợi ý: {v.cach_sua}</small></li>)}
                 {job.confirm.map((c) => <li className="warn" key={c}>Cần bạn xác nhận: {c}</li>)}
                 {(job.review.da_sua?.length ?? 0) > 0 && <li className="warn">Thỏ Mây tìm ra và đã sửa {job.review.da_sua!.length} lỗi nặng. Bạn xem lại những chỗ này:{job.review.da_sua!.map((t) => <small key={t}>{t}</small>)}</li>}
                 {job.review.chua_soat && <li className="warn">Bản này vừa sửa theo ý bạn, Thỏ Mây chưa soát lại.</li>}
-                {serious.length === 0 && !job.review.da_sua?.length && !job.review.chua_soat && <li className="ok">{job.viec === "tron_de" ? "Máy đã đối chiếu từng câu của mỗi mã với đề gốc, đáp án khớp." : job.viec === "ma_tran" ? "Máy đã cộng lại số câu và điểm, khớp 10 điểm." : "Thỏ Mây không còn thấy lỗi nặng về kiến thức hay đáp án. AI vẫn có thể sót, bạn đọc lại một lượt nhé."}</li>}
+                {serious.length === 0 && !job.review.da_sua?.length && !job.review.chua_soat && <li className="ok">{job.viec === "tron_de" ? "Máy đã đối chiếu từng câu của mỗi mã với đề gốc, đáp án khớp." : job.viec === "ma_tran" ? "Máy đã cộng lại số câu và điểm, khớp 10 điểm." : job.viec === "slide" ? "Thỏ Mây không còn thấy lỗi nặng. AI vẫn có thể sót, bạn lướt lại từng slide trước khi dạy nhé." : "Thỏ Mây không còn thấy lỗi nặng về kiến thức hay đáp án. AI vẫn có thể sót, bạn đọc lại một lượt nhé."}</li>}
               </ul>
+              {job.doi_chieu && <CompareList c={job.doi_chieu} />}
               {minor.length > 0 && <details><summary>{minor.length} góp ý nhỏ của Thỏ Mây</summary><ul>{minor.map((v, i) => <li key={i}><b>{v.o_dau}:</b> {v.van_de} {v.cach_sua}</li>)}</ul></details>}
             </div>
           )}
@@ -120,7 +123,8 @@ export function JobView({ id, onChange }: { id: string; onChange: () => void }) 
             </div>
           )}
           <Fault>{act.error}</Fault>
-          {docs.length > 0 && <Preview files={docs} first={lesson?.id} viec={job.viec} />}
+          {job.viec === "slide" && docs.length > 0 && <Slides key={shown} job={job.id} version={shown!} />}
+          {job.viec !== "slide" && docs.length > 0 && <Preview files={docs} first={lesson?.id} viec={job.viec} />}
           {latest.length === 0 && isActive(job.status) && <p className="empty">{MAKING[job.viec]}</p>}
         </section>
 
@@ -135,6 +139,18 @@ export function JobView({ id, onChange }: { id: string; onChange: () => void }) 
         </section>
       </div>
     </>
+  );
+}
+
+/* Từng điều đã đối chiếu với mẫu. Có điều chưa đạt thì mở sẵn */
+function CompareList({ c }: { c: Compared }) {
+  const bad = c.dong.filter((r) => !r.dat).length;
+  const groups = ([["Máy đo từ tệp Word", c.dong.filter((r) => !r.tu)], ["Cách viết rút từ mẫu", c.dong.filter((r) => r.tu === "mau" || r.tu === "ban")], ["Lời dặn của bạn", c.dong.filter((r) => r.tu === "yeu_cau")]] as const).filter(([, rows]) => rows.length);
+  return (
+    <details className="compare" open={bad > 0}>
+      <summary>{bad ? `${bad} trong ${c.dong.length} điều đối chiếu chưa đạt` : `Đã đối chiếu ${c.dong.length} điều${c.mau ? ` với mẫu “${c.mau}”` : ""}, đều đạt`}</summary>
+      {groups.map(([name, rows]) => <div key={name}><b>{name}</b><ul className="checks">{rows.map((r) => <li key={r.ten} className={r.dat ? "ok" : "bad"}>{r.ten}{r.ghi && <small>{r.ghi}</small>}</li>)}</ul></div>)}
+    </details>
   );
 }
 

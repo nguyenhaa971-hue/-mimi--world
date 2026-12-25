@@ -77,6 +77,10 @@ def default_answers(kind, prompt, body):
         return out
     if kind in ("questions", "outline", "matrix", "review_exam", "fix"):
         return exam_answers(kind, prompt)
+    if kind == "rules":
+        return {"quy_tac": ["Mục tiêu mở đầu bằng gạch đầu dòng.", "Mỗi hoạt động có tên riêng.", "ngắn"]}
+    if kind == "recheck":
+        return {"con_loi": [], "muc_sua": [], "phieu_sua": [], "sua": {}}
     if kind == "chat":
         return {"tra_loi": "Dạ, nô tài nghe.", "hanh_dong": "khong"}
     if kind == "review":

@@ -3,12 +3,15 @@ export type JobStatus = "PLANNING" | "RUNNING" | "REVISING" | "WAITING_INFO" | "
 export interface JobSummary { id: string; title: string; status: JobStatus; question: string | null; chon?: string[]; error: string | null; created_at: string; finished_at: string | null; agent?: AgentId | null; version?: number; ban?: Version[]; phan_hoi?: { yeu_cau: string; ly_do: string } | null }
 /* Một bản đã xuất: ra đời từ yêu cầu nào và đã đổi những gì */
 export interface Version { so: number; yeu_cau: string; da_doi: string[]; loi_nhan: string }
-export type Viec = "giao_an" | "de_thi" | "ma_tran" | "de_cuong" | "tron_de" | "bia";
+export type Viec = "giao_an" | "de_thi" | "ma_tran" | "de_cuong" | "tron_de" | "bia" | "slide";
 export interface ChatMessage { id: number; role: "user" | "mimi"; text: string; files: { id: string; name: string }[]; goi_y?: string[]; mau?: string[]; job: { id: string; title: string; status: JobStatus } | null; created_at: string }
 export interface Step { id: number; key: string; agent: AgentId; status: "running" | "done" | "failed"; summary: string; started_at: string; finished_at: string | null }
 export interface Slot { id: string; ten: string; kind: string }
+/* Quy tắc rút từ mẫu; "ban" là điều giáo viên tự thêm hoặc sửa */
+export interface Rules { da_doc?: boolean; dong: { nd: string; tu: "mau" | "ban" }[] }
+export interface Compared { mau: string; dong: { ten: string; dat: boolean; ghi: string; tu?: "mau" | "ban" | "yeu_cau" }[] }
 export interface TemplateMap { slots: Slot[]; nhan_xet: string; dung_cho: string; lop?: string; nhom?: unknown[]; ghi_chu?: string[] }
-export interface FileItem { id: string; kind: "template" | "source" | "exam" | "output"; name: string; size: number; mime: string; version: number; job_id: string | null; created_at: string; meta: { map?: TemplateMap; mon?: string; lop?: string; so_trang?: number; scan?: boolean; vai_tro?: string; nhom?: string; thu_tu?: number; loai?: string; dot?: string; hoc_ki?: number; so_de?: number; muc_luc?: { bai: { so: number; ten: string; trang: number }[] } } }
+export interface FileItem { id: string; kind: "template" | "source" | "exam" | "output"; name: string; size: number; mime: string; version: number; job_id: string | null; created_at: string; meta: { map?: TemplateMap; quy_tac?: Rules; mon?: string; lop?: string; so_trang?: number; scan?: boolean; vai_tro?: string; nhom?: string; thu_tu?: number; loai?: string; dot?: string; hoc_ki?: number; so_de?: number; so_slide?: number; muc_luc?: { bai: { so: number; ten: string; trang: number }[] } } }
 export interface Builtin { id: string; name: string; meta: { map: TemplateMap } }
 export interface Issue { muc_do: "nghiem_trong" | "nen_sua"; o_dau: string; van_de: string; cach_sua: string }
 export interface Job extends JobSummary {
@@ -16,7 +19,8 @@ export interface Job extends JobSummary {
   answers: { hoi: string; dap: string }[];
   sources: { muc: "sgk" | "web" | "khong"; thu_vien: string[]; web: { ten: string; url: string }[]; ghi_chu: string[] } | null;
   template: { file_id: string; ten: string; tam: boolean } | null;
-  review: { nhan_xet_chung: string; van_de: Issue[]; da_sua?: string[]; chua_soat?: boolean; may_kiem: string[] } | null;
+  doi_chieu: Compared | null;
+  review: { nhan_xet_chung: string; van_de: Issue[]; da_sua?: string[]; chua_soat?: boolean; may_kiem: string[]; kiem_dinh?: { nhom: string; dat: boolean; chi_tiet: string }[] } | null;
 }
 export interface Settings {
   profile: Record<string, string>; ready: boolean; used_today: number; has_key: { gemini: boolean; openrouter: boolean }; gemini_auto: string[];

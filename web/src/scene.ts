@@ -52,6 +52,8 @@ function route(from: string, to: string): P[] {
 const WORK: Record<string, { pose: Pose; note: string; least: number }> = {
   intake: { pose: "read", note: "Đang đọc yêu cầu", least: 1.6 },
   template: { pose: "read", note: "Đang mở mẫu", least: 2.2 },
+  rules: { pose: "read", note: "Đang rút quy tắc từ mẫu", least: 2.2 },
+  recheck: { pose: "read", note: "Đang đối chiếu lại", least: 2.4 },
   research: { pose: "read", note: "Đang đọc tài liệu", least: 3 },
   bank: { pose: "read", note: "Đang chọn câu trong đề cương", least: 3 },
   script: { pose: "write", note: "Đang viết kịch bản", least: 3.4 },
@@ -59,6 +61,7 @@ const WORK: Record<string, { pose: Pose; note: string; least: number }> = {
   revise: { pose: "type", note: "Đang sửa giáo án", least: 3.4 },
   worksheet: { pose: "craft", note: "Đang cắt dán phiếu", least: 3.4 },
   review: { pose: "read", note: "Đang soát bài", least: 3 },
+  fix: { pose: "craft", note: "Đang chỉnh lại", least: 3 },
   deliver: { pose: "type", note: "Đang xuất tệp Word", least: 1.8 },
 };
 const ORDER: Partial<Record<AgentId, string[]>> = {
@@ -87,6 +90,11 @@ const WORDS: Record<Viec, Words> = {
     order: { tho: "Thỏ Mây, đọc đề gốc giúp hoàng thượng!", gau: "Gấu Nâu, chuẩn bị giấy kéo trộn đề!" },
     done: { research: "Đề gốc đây, mình đọc đủ câu và đáp án rồi!", worksheet: "Trộn xong hết mã đề, có cả bảng đáp án!" },
   },
+  slide: {
+    ten: "bộ slide", note: { research: "Đang đọc trang SGK", script: "Đang viết từng slide", worksheet: "Đang cắt dán hình, xếp slide", revise: "Đang sửa slide", fix: "Đang chỉnh cho vừa khung", review: "Đang đối chiếu với SGK", deliver: "Đang xuất PowerPoint" },
+    order: { tho: "Thỏ Mây, mở đúng trang SGK của bài này!", meo: "Mèo Lavender, chia nội dung thành từng slide!", gau: "Gấu Nâu, lo hình, robot và bố cục cho đẹp!" },
+    done: { research: "Trang sách đây, ý chính mình ghi đủ rồi!", script: "Nội dung từng slide xong rồi, nhờ bạn dàn trang!", worksheet: "Slide dàn xong, bài tập trong sách cũng dán vào rồi!", revise: "Slide sửa xong rồi đây!", fix: "Chỉnh xong, chữ nằm gọn trong khung rồi!" },
+  },
   bia: { ten: "bìa", note: { review: "Đang xem mẫu bìa" }, order: { tho: "Thỏ Mây, tìm mẫu bìa trong phụ lục của trường!" } },
 };
 const YES = ["Tuân lệnh!", "Dạ, làm ngay!", "Có mặt!"];
@@ -97,6 +105,7 @@ const DONE: Record<string, string[]> = {
   write: ["Giáo án viết xong rồi, bạn xem giúp!", "Mình gõ xong cả giáo án rồi đây!"],
   revise: ["Mình sửa xong rồi đây!", "Bản sửa đây, lần này kỹ lắm rồi!"],
   review: ["Thỏ Mây soát đạt rồi, nộp bài ạ!", "Bài được khen rồi, nộp anh MIMI ạ!"],
+  recheck: ["Đối chiếu lại rồi, đúng mẫu rồi đó!", "Mình dò lại từng chỗ vừa sửa, đạt!"],
   dang_do: ["Bài đây ạ, còn chỗ chưa sửa được, em có ghi lại."],
   worksheet: ["Phiếu học tập xong, có cả đáp án!", "Phiếu còn thơm mùi giấy đây!"],
 };
@@ -219,6 +228,8 @@ export class Director {
 
   /* Cảnh của công việc cũ chờ mãi ở đây và được bỏ đi, nên không chen vào công việc mới */
   private get words() { return WORDS[this.data?.viec ?? "giao_an"] ?? WORDS.giao_an; }
+  /* Bot cầm bài đi nộp: giáo án và đề là Cáo Cam, slide là Gấu Nâu */
+  private get lead(): AgentId { return this.data?.viec === "slide" ? "gau" : "cao"; }
   private real(seconds: number) { const life = this.life; return new Promise<void>((go) => this.timers.push({ left: seconds, go: () => { if (life === this.life) go(); } })); }
   private wait(seconds: number) { return this.fast ? Promise.resolve() : this.real(seconds); }
   private set(id: AgentId, change: Partial<Actor>) { Object.assign(this.actors[id], change); this.changed(); }
@@ -346,7 +357,7 @@ export class Director {
   /* Nộp bài cho Thỏ Mây rồi đứng chờ kết quả */
   private async gather(from: AgentId) {
     await this.reached.tho;
-    const others: AgentId[] = from === "cao" ? [] : ["cao"];
+    const others: AgentId[] = from === "cao" || this.lead !== "cao" ? [] : ["cao"];
     if (from !== "tho") {
       this.set(from, { doc: true, note: "" });
       const second = others.map((x) => this.walkHome(x).then(() => this.walk(x, "tho2")));
@@ -368,11 +379,11 @@ export class Director {
       for (const x of there) this.set(x, { pose: "cheer", look: "happy" });
       if (there[0]) this.face("tho", there[0]);
       await this.say("tho", this.pick(PRAISE), { pose: "cheer", look: "happy" });
-      if (there.includes("cao")) await this.say("cao", "Yeah! Được khen rồi, chạy đi nộp thôi!");
+      if (there.includes(this.lead)) await this.say(this.lead, "Yeah! Được khen rồi, chạy đi nộp thôi!");
       this.set("tho", { pose: "idle", look: "normal" });
       this.actors.tho.aim = HOME.tho.yaw;
-      for (const x of there) if (x !== "cao") void this.walk(x, null, "happy");
-      this.holder = "cao";
+      for (const x of there) if (x !== this.lead) void this.walk(x, null, "happy");
+      this.holder = this.lead;
       return;
     }
     for (const x of bad) {

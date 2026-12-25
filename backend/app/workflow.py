@@ -9,7 +9,7 @@ from contextlib import contextmanager
 
 from sqlalchemy.orm.attributes import flag_modified
 
-from . import agents, ai, config, docx_engine, sources, worksheet
+from . import agents, ai, config, docx_engine, quy_tac, sources, worksheet
 from .db import File, Job, JobStep, Session, Setting, now
 
 log = logging.getLogger("mimi")
@@ -18,6 +18,7 @@ ACTIVE = ("PLANNING", "RUNNING", "REVISING")
 OPEN = ACTIVE + ("WAITING_INFO", "WAITING_APPROVAL", "PAUSED", "FAILED")
 MAX_SOURCE_CHARS = 45_000
 MAX_PICTURES = 8
+ROUNDS = 3  # số lượt đối chiếu lại tối đa trước khi phải hỏi giáo viên
 _pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mimi")
 
 
@@ -31,6 +32,9 @@ class NeedInfo(Exception):
 
 AGAIN = r"\b(tai (len )?(roi|xong)|da (tai|them|bo sung|gui)|tim lai|xep lai|vua (tai|them))\b|^(xong|roi|ok|duoc roi)( roi| nhe)?$"
 SOURCE_CHOICES = [("tai_lai", "Mình đã tải SGK lên, tìm lại", AGAIN), ("chung", "Soạn theo kiến thức chung, mình sẽ đọc lại kĩ", r"\bkien thuc chung\b|\b(tu|cu) (soan|viet|lam)\b|\btuy (doi|ban|y|mimi)\b")]
+
+
+LEFT_CHOICES = [("sua", "Sửa thêm một lượt nữa", r"^(sua|lam|thu)( them| lai| tiep| di| nhe| mot luot| nua)*$"), ("xuat", "Cứ xuất tệp, mình tự sửa chỗ đó", r"\b(cu xuat|xuat (di|luon|tep|file)|(minh|toi|em) tu sua|de (vay|nguyen)|giu nguyen|bo qua)\b|^(xuat|ok|duoc( roi)?)$")]
 
 
 def understand(told: str, choices: list[tuple]) -> str:
@@ -75,8 +79,11 @@ def _run(job_id: str) -> None:
 def make_runner(job_id: str) -> "Runner":
     with Session() as db:
         job = db.get(Job, job_id)
-        exam = bool(job and job.options.get("viec", "giao_an") != "giao_an")
-    if exam:
+        viec = (job.options.get("viec") or "giao_an") if job else "giao_an"
+    if viec == "slide":
+        from .slide_flow import SlideRunner
+        return SlideRunner(job_id)
+    if viec != "giao_an":
         from .exam_flow import ExamRunner
         return ExamRunner(job_id)
     return Runner(job_id)
@@ -189,7 +196,7 @@ class Runner:
             self._set(status="RUNNING", error=None)
             if "slots" in d and "worksheet" not in d:
                 d.pop("slots")  # việc dở từ bản trước: phiếu học tập nay được viết cùng lượt với giáo án
-            for key, action in (("template", self.template), ("script", self.research), ("slots", self.write), ("review", self.review)):
+            for key, action in (("template", self.template), ("quy_tac", self.learn_template), ("script", self.research), ("slots", self.write), ("review", self.review)):
                 if key not in d:
                     if key == "slots":
                         self.clarify()
@@ -518,14 +525,16 @@ class Runner:
             args = (self.gw, d["spec"], d["brief"], d["script"], self.profile, text)
             want_sheet = bool(self.options.get("worksheet"))
             pictures = d.get("hinh") or []
-            values, sheet = agents.write(*args, ids, want_sheet, pictures)
+            values, sheet = agents.write(*args, ids, want_sheet, pictures, rules=self._guide())
             missing = [i for i in ids if i not in values]
             if missing:
                 self._note(f"Còn thiếu {len(missing)} mục, đang viết bù")
-                values |= agents.write(*args, missing, False, pictures, "Các mục khác đã viết xong, lần này chỉ viết những mục trên.")[0]
+                values |= agents.write(*args, missing, False, pictures, "Các mục khác đã viết xong, lần này chỉ viết những mục trên.", self._guide())[0]
                 missing = [i for i in ids if i not in values]
             if len(missing) > len(ids) / 3:
                 raise ai.AIError("output", f"AI bỏ trống {len(missing)}/{len(ids)} mục của mẫu. Thử lại hoặc chọn model mạnh hơn.")
+            _, slots, rules, _ = self._mold()
+            values = quy_tac.tidy(values, rules, self._digital())
             self._place_pictures(values, slots)
             self._render(values)  # thử điền ngay để lỗi lộ ra sớm
             done["summary"] = f"Đã viết {len(values)}/{len(ids)} mục của mẫu" + (f", dán {len(pictures)} hình cắt từ SGK" if pictures else "")
@@ -550,41 +559,185 @@ class Runner:
             out.append(f"Kịch bản dài {total} phút trong khi thời lượng là {want} phút.")
         return out
 
+    # ---- quy tắc của mẫu và đối chiếu ----
+
+    def learn_template(self):
+        t = self.data["template"]
+        if t["tam"]:
+            self.data["quy_tac"] = []
+            return
+        self._learn(t["file_id"], "giao_an", lambda: template_sample(template_bytes(self.user_id, t["file_id"]), t["slots"], t.get("nhom", []), self.profile.get("ho_ten", "")))
+
+    def _learn(self, file_id: str, kind: str, sample, extra=""):
+        """Mẫu chưa đọc kĩ thì đọc một lần rồi nhớ luôn; lần sau dùng lại, không tốn lượt AI."""
+        with Session() as db:
+            f = db.get(File, file_id)
+            meta, name = (f.meta or {}, f.name) if f else ({}, "")
+        rows = quy_tac.saved(meta) or []
+        if f and not quy_tac.known(meta):
+            with self.step("rules", "cao", f"Đọc kĩ “{name}” để rút quy tắc, chỉ cần làm một lần") as done:
+                try:
+                    rows = quy_tac.store(file_id, quy_tac.learn(self.gw, kind, sample(), extra))
+                    done["summary"] = f"Rút {len(rows)} quy tắc cách viết từ mẫu, bạn xem và sửa được trong Thư viện"
+                except ai.AIError as exc:
+                    if exc.kind != "output":
+                        raise
+                    done["summary"] = "Lần này chưa rút được quy tắc cách viết, vẫn đối chiếu thể thức với mẫu"
+        self.data["quy_tac"], self.data["quy_tac_tep"] = rows, file_id
+        self._set()
+
+    def _rule_list(self) -> list[dict]:
+        return quy_tac.numbered(self.data.get("quy_tac"), self.profile.get("so_thich") or "", self.data["spec"]["yeu_cau_them"])
+
+    def _guide(self) -> str:
+        return quy_tac.for_prompt(self._rule_list())
+
+    def _mold(self):
+        """(mẫu đã nhân đủ hoạt động, các chỗ điền, quy tắc máy đọc từ mẫu, bài cũ trong mẫu)"""
+        content, slots = self._prepare()
+        blocks = docx_engine.list_blocks(docx_engine.open_docx(content))
+        tam = self.data["template"]["tam"]  # mẫu tạm chỉ có lời hướng dẫn, không phải lời văn để noi theo
+        return content, slots, {} if tam else quy_tac.slot_rules(blocks, slots), ("", "") if tam else quy_tac.old_lesson(blocks, slots)
+
+    def _digital(self) -> set[str]:
+        d = self.data
+        return set(quy_tac.CODE.findall(" ".join([*d["brief"]["nang_luc_so"], d["spec"]["yeu_cau_them"], *(d.get("revisions") or []), d.get("revision") or ""])))
+
+    def _machine(self, values=None) -> list[dict]:
+        _, slots, rules, _ = self._mold()
+        return quy_tac.faults(self.data["slots"] if values is None else values, slots, rules, self._digital(), self.data["ten_muc"])
+
+    def _merge(self, fixes: dict, tidy=True):
+        d = self.data
+        _, slots, rules, _ = self._mold()
+        merged = {**d["slots"], **(quy_tac.tidy(fixes, rules, self._digital()) if tidy else fixes)}
+        self._place_pictures(merged, slots)
+        self._render(merged)
+        d["slots"] = merged
+
     def review(self):
-        """Một lượt vừa soát vừa sửa lỗi nặng. Chỗ đã sửa được liệt kê để giáo viên nhìn lại, không gọi AI soát thêm lần nữa."""
+        """Soát, sửa, đối chiếu lại; hết chỗ sai mới tới bước xuất tệp. Bài đạt ngay thì chỉ tốn một lượt AI."""
+        d = self.data
+        if "kiem" not in d:
+            self._first_look()
+        self._settle()
+        self._reviewed(d["kiem"])
+        d.pop("kiem")
+        self._set()
+
+    def _first_look(self):
+        """Một lượt vừa soát kiến thức, vừa đối chiếu từng quy tắc, vừa sửa."""
         d, names = self.data, self.data["ten_muc"]
-        with self.step("review", "tho", "Soát kiến thức, đáp án và thời lượng") as done:
-            result = agents.review(self.gw, d["spec"], d["brief"], names, d["slots"], d["worksheet"], self._facts())
-            fixes, sheet_fixes = result.pop("muc_sua"), result.pop("phieu_sua")
+        _, slots, rules, old = self._mold()
+        hard = self._machine()
+        with self.step("review", "tho", "Soát kiến thức, đáp án và đối chiếu với mẫu") as done:
+            facts = self._facts() + [f"{f['o']}: {f['loi']}" for f in hard] + quy_tac.hints(d["slots"], slots, rules, old, d["spec"]["ten_bai"])
+            listed = self._rule_list()
+            result = agents.review(self.gw, d["spec"], d["brief"], names, d["slots"], d["worksheet"], facts, quy_tac.for_prompt(listed), quy_tac.CHECKING if listed else "")
             serious = [v for v in result["van_de"] if v["muc_do"] == "nghiem_trong"]
-            fixes = {k: v for k, v in fixes.items() if any(k in re.findall(r"\bs\d+\b", v["o_dau"]) for v in serious)}
-            done["summary"] = f"{len(serious)} lỗi nặng, {len(result['van_de']) - len(serious)} góp ý nhỏ. {result['nhan_xet_chung']}"
+            minor = [v for v in result["van_de"] if v["muc_do"] != "nghiem_trong"]
+            wrong = [{"o_dau": x["o_dau"], "van_de": x["ly_do"], "cach_sua": f"Theo quy tắc: {x['nd']}", "ma": x["ma"]} for x in quy_tac.broken(result, listed)]
+            done["summary"] = f"{len(serious)} lỗi nặng, {len(wrong) + len(hard)} chỗ lệch mẫu, {len(minor)} góp ý nhỏ. {result['nhan_xet_chung']}"
             # Lưu trước khi bước này báo xong, để thành phố diễn đúng kết quả soát thật
             sheet_errors = sum("phieu" in sources.norm(v["o_dau"]) for v in serious)
-            d["cham"] = {"buoc": self.step_id, "cao": len(serious) - sheet_errors, "gau": sheet_errors}
+            d["cham"] = {"buoc": self.step_id, "cao": len(serious) - sheet_errors + len(wrong), "gau": sheet_errors}
             self._set()
-        fixed = [v for v in serious if set(re.findall(r"\bs\d+\b", v["o_dau"])) & set(fixes)]
+        todo = serious + wrong
+        touched = {i for v in todo for i in _ids(v)} | {f["o"] for f in hard}
+        fixes = {k: v for k, v in result["muc_sua"].items() if k in touched}
+        d["kiem"] = {"nhan_xet": result["nhan_xet_chung"], "nho": [self._named(v) for v in minor], "loi": [], "xem": [], "phieu": False, "da_sua": [], "vong": 0, "lan": 0}
+        self._repair_round(todo, fixes, result["phieu_sua"], "Sửa các lỗi Thỏ Mây tìm ra")
+
+    def _repair_round(self, todo, fixes, sheet_fixes, doing, tidy=True):
+        """Áp phần sửa của một lượt soát, ghi lại lỗi nào đã sửa và mục nào phải đối chiếu lại."""
+        d, k = self.data, self.data["kiem"]
+        fixes = {i: v for i, v in fixes.items() if _plain(v) != _plain(d["slots"].get(i, ""))}
         if fixes:
-            with self.step("revise", "cao", "Sửa các lỗi Thỏ Mây tìm ra") as done:
-                merged = {**d["slots"], **fixes}
-                self._place_pictures(merged, self._prepare()[1])
-                self._render(merged)
-                d["slots"] = merged
-                done["summary"] = "Đã sửa: " + "; ".join(names.get(k, k) for k in fixes)
-        if d["worksheet"] and (changed := _fix_sheet(d["worksheet"], sheet_fixes)):
+            with self.step("revise", "cao", doing) as done:
+                self._merge(fixes, tidy)
+                done["summary"] = "Đã sửa: " + "; ".join(d["ten_muc"].get(i, i) for i in fixes)
+        changed = _fix_sheet(d["worksheet"], sheet_fixes) if d["worksheet"] else []
+        if changed:
             self._sheet(d["worksheet"], "Sửa phiếu học tập")
-            fixed += [v for v in serious if v not in fixed and any(sources.norm(v["o_dau"]) == f"phieu phan {a} cau {b}" for a, b in changed)]
-        for v in result["van_de"]:
-            v["o_dau"] = re.sub(r"\bs\d+\b", lambda m: names.get(m.group(0), m.group(0)), v["o_dau"])
-        result["da_sua"] = [f"{v['o_dau']}: {v['van_de']}" for v in fixed]
-        result["van_de"] = [v for v in result["van_de"] if v not in fixed]
-        d["review"] = {**result, "may_kiem": self._facts()}
+        solved = lambda v: _ids(v) & set(fixes) or any(sources.norm(v["o_dau"]) == f"phieu phan {a} cau {b}" for a, b in changed)
+        k["loi"] = [v for v in todo if not solved(v)]
+        k["da_sua"] += [f"{self._named(v)['o_dau']}: {v['van_de']}" for v in todo if solved(v)]
+        # Sửa vì lỗi nội dung thì phải đọc lại; sửa riêng thể thức thì máy tự đếm lại là đủ
+        k["xem"], k["phieu"] = list(fixes) if todo else [], bool(changed and todo)
+        k["moi"] = [d["ten_muc"].get(i, i) for i in fixes] + (["Phiếu học tập"] if changed else [])
+        self._set()
+
+    def _settle(self, note="", before=()):
+        """Đối chiếu lại những chỗ vừa sửa cho tới khi hết sai. Sửa mãi không xong thì hỏi giáo viên, không lẳng lặng xuất tệp.
+
+        note: đang sửa theo lời giáo viên. Khi đó lời ấy hơn mẫu, nên chỗ lệch mẫu chỉ nhắc Thỏ Mây xem chứ không tự ép về mẫu."""
+        d, k = self.data, self.data["kiem"]
+        while True:
+            odd = self._machine()
+            hard = [] if note else odd
+            if not (hard or k["loi"] or k["xem"] or k["phieu"]):
+                return
+            if k["vong"] >= (2 if note else ROUNDS):
+                if note or not (hard or k["loi"]):
+                    return
+                left = [f"{d['ten_muc'].get(f['o'], f['o'])}: {f['loi']}" for f in hard] + [f"{self._named(v)['o_dau']}: {v['van_de']}" for v in k["loi"]]
+                code, told = self.ask(f"con_loi/{k['lan']}", f"Đội đã sửa {k['vong']} lượt mà còn {len(left)} chỗ chưa đạt nên chưa dám xuất tệp:\n" + "\n".join(f"- {x}" for x in left[:6]) + "\nLàm thế nào ạ? Có thể gõ luôn cách sửa.", LEFT_CHOICES)
+                if code == "xuat":
+                    return
+                k["lan"], k["vong"] = k["lan"] + 1, ROUNDS - 1
+                if not code:
+                    d["spec"]["yeu_cau_them"] = f"{d['spec']['yeu_cau_them']}\n{told}".strip()
+                    k["loi"].append({"o_dau": "", "van_de": f"Giáo viên dặn: {told}", "cach_sua": "Làm đúng lời giáo viên"})
+            wide = any(not _ids(v) and "phieu" not in sources.norm(v["o_dau"]) for v in k["loi"])
+            ids = set(d["ten_muc"]) if wide else set(k["xem"]) | {f["o"] for f in hard} | {i for v in k["loi"] for i in _ids(v)}
+            _, slots, _, _ = self._mold()
+            part = {s["id"]: d["slots"].get(s["id"], "") for s in slots if s["id"] in ids and not s.get("tu_dien")}
+            sheet = d["worksheet"] if k["phieu"] or any("phieu" in sources.norm(v["o_dau"]) for v in k["loi"]) else None
+            pending = [f"{f['o']}: {f['loi']}" for f in hard] + [f"{v['o_dau']}: {v['van_de']} Gợi ý: {v['cach_sua']}" for v in k["loi"]]
+            pending += [f"{f['o']}: máy thấy khác mẫu: {f['loi']} Nếu đúng ý giáo viên thì để vậy." for f in odd if note and f not in before]
+            with self.step("recheck", "tho", "Đối chiếu lại chỗ vừa sửa") as done:
+                answer = agents.recheck(self.gw, d["spec"], d["brief"], d["ten_muc"], part, sheet, pending, self._guide(), note, self._sample_of(part))
+                wrong = answer["con_loi"]
+                done["summary"] = f"Còn {len(wrong)} chỗ chưa đạt: " + "; ".join(self._named(v)["o_dau"] for v in wrong) if wrong else "Đã đối chiếu lại, không còn chỗ sai"
+            k["vong"] += 1
+            self._repair_round(wrong, answer["muc_sua"], answer["phieu_sua"], "Sửa nốt chỗ chưa đạt", not note)
+
+    def _sample_of(self, part) -> str:
+        """Lời văn của mẫu ở đúng những mục đang đối chiếu."""
+        content, slots, rules, _ = self._mold()
+        if not rules:
+            return ""
+        blocks = docx_engine.list_blocks(docx_engine.open_docx(content))
+        texts, ids = docx_engine.private_texts(blocks, self.profile.get("ho_ten", "")), [b.id for b in blocks]
+        rows, room = [], 7000
+        for s in slots:
+            if s["id"] in part and s["kind"] != "insert":
+                old = "\n".join(t for i in ids[ids.index(s["start"]): ids.index(s["end"]) + 1] if (t := texts[i].strip()))[:min(900, room)]
+                room -= len(old)
+                if old:
+                    rows.append(f"[{s['id']}] {old}")
+        return "MẪU Ở ĐÚNG NHỮNG MỤC NÀY, là bài khác nên chỉ để so thể thức và cách viết\n<nguon ten=\"mẫu\">\n" + "\n".join(rows) + "\n</nguon>" if rows else ""
+
+    def _named(self, v: dict) -> dict:
+        names = self.data["ten_muc"]
+        return {**v, "o_dau": re.sub(r"\bs\d+\b", lambda m: names.get(m.group(0), m.group(0)), v["o_dau"])}
+
+    def _reviewed(self, k: dict, asked=False):
+        d = self.data
+        late = f"Vừa sửa ở lượt cuối, chưa kịp đối chiếu lại: {'; '.join(k['moi'])}." if k["xem"] or k["phieu"] else ""
+        d["review"] = {"nhan_xet_chung": k["nhan_xet"], "van_de": [{"muc_do": "nghiem_trong", **{x: self._named(v)[x] for x in ("o_dau", "van_de", "cach_sua")}} for v in k["loi"]] + k["nho"], "da_sua": k["da_sua"], "may_kiem": self._facts() + ([late] if late else [])}
+        content, slots, rules, _ = self._mold()
+        base = docx_engine.replace_fixed(content, slots, d.get("thay_chu") or {})
+        rows = quy_tac.compare_file(base, slots, self._render(d["slots"])) + quy_tac.format_rows(slots, rules, self._machine(), d["ten_muc"], self._digital(), asked)
+        d["doi_chieu"] = {"mau": d["template"]["ten"], "dong": rows + quy_tac.rule_rows(self._rule_list(), k["loi"])}
         self._set()
 
     def revise(self) -> bool:
         """Giáo viên yêu cầu sửa: thường một lượt AI, chỉ sửa phần liên quan. AI không đổi gì thì nhắc lại một lần.
         Trả về False khi không có gì đổi; lúc đó không xuất bản mới giống hệt bản cũ."""
         d, note = self.data, self.data["revision"]
+        if "kiem" in d:  # đã sửa xong, lần trước bị gián đoạn lúc đối chiếu lại
+            return self._recheck_revision(note)
         own = self.profile.get("ho_ten", "")
         content, slots = self._prepare()
         fixed = docx_engine.fixed_lines(content, slots, own)
@@ -593,7 +746,7 @@ class Runner:
         with self.step("revise", "cao", "Sửa theo nhận xét của bạn") as done:
             problem = ""
             for _ in range(2):
-                answer = agents.revise(self.gw, d["spec"], d["brief"], d["ten_muc"], d["slots"], [x[:200] for x in shown][:150], note, d.get("worksheet"), problem)
+                answer = agents.revise(self.gw, d["spec"], d["brief"], d["ten_muc"], d["slots"], [x[:200] for x in shown][:150], note, d.get("worksheet"), problem, self._guide())
                 changed = {k: v for k, v in answer["muc"].items() if _plain(v) != _plain(d["slots"].get(k, ""))}
                 by = {x[:200]: x for x in shown}
                 lines = {shown[by[c["cu"].strip("- ")]]: c["moi"].strip() for c in answer["chu"] if c["cu"].strip("- ") in by and c["moi"].strip() != by[c["cu"].strip("- ")]}
@@ -611,15 +764,27 @@ class Runner:
         if sheet:
             self._sheet(sheet, "Sửa phiếu học tập")
             d["worksheet"] = sheet
+        before = self._machine()
         d["slots"] = merged
         if changes:
-            d["review"] = {"nhan_xet_chung": "", "van_de": [], "da_sua": [], "chua_soat": True, "may_kiem": self._facts()}
+            d["kiem"] = {"nhan_xet": "", "nho": [], "loi": [], "xem": list(changed), "phieu": bool(sheet), "da_sua": [], "vong": 0, "lan": 0, "moi": [], "doi": changes, "noi": answer["tra_loi"], "truoc": before}
+            self._set()
+            return self._recheck_revision(note)
         return self._revised(note, changes, answer["tra_loi"])
+
+    def _recheck_revision(self, note) -> bool:
+        k = self.data["kiem"]
+        self._settle(note, k["truoc"])
+        self._reviewed(k, True)
+        self.data.pop("kiem")
+        return self._revised(note, k["doi"], k["noi"])
 
     def _revised(self, note, changes: list[str], said="") -> bool:
         d = self.data
         for key in ("revision", "applied", "sheet_done", "phan_hoi"):
             d.pop(key, None)
+        if changes and quy_tac.remember(self.user_id, d.get("quy_tac_tep"), note):
+            said = f"{said.strip()} Lời dặn này đã ghi vào quy tắc của mẫu, các bài sau đội tự làm theo.".strip()
         if changes:
             d["dang_sua"] = {"yeu_cau": note, "da_doi": changes, "loi_nhan": said.strip()}
         else:
@@ -657,6 +822,10 @@ def versions(data: dict, upto: int | None = None) -> list[dict]:
     count = data.get("version") or 0 if upto is None else upto
     known, asked = {b["so"]: b for b in data.get("ban") or []}, data.get("revisions") or []
     return [known.get(n) or {"so": n, "yeu_cau": asked[n - 2] if 2 <= n < len(asked) + 2 else "", "da_doi": [], "loi_nhan": ""} for n in range(1, count + 1)]
+
+
+def _ids(v: dict) -> set[str]:
+    return set(re.findall(r"\bs\d+\b", v["o_dau"]))
 
 
 def _plain(text: str) -> str:
@@ -770,3 +939,19 @@ def analyze_template(gw: ai.Gateway, file_id: str) -> dict:
         if f := db.get(File, file_id):
             f.meta = {**(f.meta or {}), "map": map_}
     return map_
+
+
+def learn_file(gw: ai.Gateway, file_id: str) -> None:
+    """Đọc lại mẫu giáo án để rút quy tắc, theo ý giáo viên bấm trong Thư viện."""
+    with Session() as db:
+        f = db.get(File, file_id)
+        content, map_ = f.content, f.meta["map"]
+        row = db.get(Setting, gw.user_id)
+        own_name = (row.profile if row else {}).get("ho_ten", "")
+    quy_tac.store(file_id, quy_tac.learn(gw, "giao_an", template_sample(content, map_["slots"], map_.get("nhom", []), own_name)))
+
+
+def template_sample(content: bytes, slots, groups, own_name) -> str:
+    """Trọn nội dung của mẫu cho AI đọc, đã che tên người. Các hoạt động cùng khuôn chỉ cần một."""
+    content, slots = docx_engine.expand(content, slots, groups, 1)
+    return docx_engine.slots_for_prompt(docx_engine.list_blocks(docx_engine.open_docx(content)), slots, own_name, 5000)[:45000]

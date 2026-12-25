@@ -101,7 +101,7 @@ def _snap(edge, step, limit, has_ink, reach):
     return at
 
 
-def crop(content: bytes, mime: str, page_no: int, box: list) -> tuple[bytes, float] | None:
+def crop(content: bytes, mime: str, page_no: int, box: list, size=1700) -> tuple[bytes, float] | None:
     """Cắt một vùng của trang sách. box là [trên, trái, dưới, phải] theo thang 0 đến 1000. Trả về (ảnh PNG, bề ngang thật tính bằng cm)."""
     if len(box) != 4:
         return None
@@ -110,7 +110,7 @@ def crop(content: bytes, mime: str, page_no: int, box: list) -> tuple[bytes, flo
         return None  # quá nhỏ, hoặc gần như cả trang
     with pymupdf.open(stream=content, filetype=mime.split("/")[1]) as pdf:
         page = pdf[page_no]
-        zoom = 1700 / max(page.rect.width, page.rect.height)
+        zoom = size / max(page.rect.width, page.rect.height)
         px = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), colorspace=pymupdf.csRGB, alpha=False)
         w, h = px.width, px.height
         x0, x1, y0, y1 = int(left * w / 1000), min(w - 1, int(right * w / 1000)), int(top * h / 1000), min(h - 1, int(bottom * h / 1000))

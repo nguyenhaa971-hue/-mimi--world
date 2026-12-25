@@ -13,9 +13,9 @@ from .db import File, Job, Message, Session, Setting, now
 from .sources import norm
 
 MEMORY = 14
-ACTIONS = ("khong", "giao_an", "de_thi", "ma_tran", "de_cuong", "tron_de", "bia", "tra_loi", "sua", "duyet", "tiep_tuc")
+ACTIONS = ("khong", "giao_an", "de_thi", "ma_tran", "de_cuong", "tron_de", "bia", "slide", "tra_loi", "sua", "duyet", "tiep_tuc")
 SPEC = obj(
-    [], loai=enum("bai_hoc", "hoat_dong"), ten_bai=S, mon=S, lop=S, bo_sach=S, so_tiet=I, phut_moi_tiet=I, phieu_hoc_tap={"type": "boolean"},
+    [], loai=enum("bai_hoc", "hoat_dong"), ten_bai=S, mon=S, lop=S, bo_sach=S, so_tiet=I, phut_moi_tiet=I, phieu_hoc_tap={"type": "boolean"}, kem_slide={"type": "boolean"}, so_slide=I,
     dot=enum("giua", "cuoi", "khac"), hoc_ki=I, ten_ki=S, pham_vi=arr(S), phut=I, so_de_goc=I, so_ma=I, ma_dau=I, dao_phuong_an={"type": "boolean"}, tron_chung={"type": "boolean"}, yeu_cau_them=S,
 )
 ANSWER = obj(["tra_loi", "hanh_dong"], tra_loi=S, goi_y=arr(S), hanh_dong=enum(*ACTIONS), viec=S, tep=arr(S), noi_dung=S, phieu=SPEC)
@@ -46,6 +46,27 @@ def is_edit(text: str) -> bool:
     """Lời nhắn góp ý, đòi sửa một thứ đã có, khác với giao việc mới."""
     t = norm(text)
     return bool(EDIT.search(t)) and not FRESH.search(t)
+
+
+SLIDES = r"(?:bo |bai )?(?:slides?|pptx?|power ?point|(?:bai )?(?:trinh chieu|giang dien tu))(?: (?:bai giang|trinh chieu|power ?point|day hoc))?(?: (?:cho|cua|ve))?"
+
+
+def quick_slide(text: str, profile: dict) -> dict | None:
+    """“Làm slide bài 19 Tin học 10”: đủ thông tin thì khỏi hỏi AI. kem_giao_an khi nhờ làm cả hai."""
+    t = re.sub(r"\btin (?=\d|lop)", "tin hoc ", norm(text))
+    if "?" in text or is_edit(text) or not re.search(rf"\b{SLIDES}\b", t) or re.search(r"\b(khong|dung|chua) (can |phai |muon |lam )*(slide|trinh chieu|power ?point)", t):
+        return None
+    both = bool(re.search(rf"\b(giao an|khbd)( bai \d+)?( tin hoc| tin)?( lop)?( \d+)? (va|kem|kem theo|cung|voi|cong)( ca)?( lam| soan| tao)? {SLIDES}\b|\b{SLIDES} (va|kem|kem theo|cung|voi) (ca )?(giao an|khbd)\b", t))
+    count = re.search(r"\b(\d{1,2}) (?:slides?|trang slide)\b", t)
+    if count and count.start() and re.search(r"\bbai $", t[:count.start()]):
+        count = None  # “bài 19 slide” là số bài
+    if count:
+        t = t.replace(count[0], "slide", 1)
+    rest = re.sub(rf"\b{SLIDES}\b", " ", t)
+    rest = re.sub(r"\b(dua |bam |dua tren |dua vao |theo )*(giao an|khbd|sgk|sach giao khoa)( va| kem| voi| cung| da soan)?\b", " ", rest)
+    rest = re.sub(r"^\s*((mimi|oi|a|hay|giup|minh|em|cho|muon|can|nho|lam|tao|soan|thiet ke|dung|viet|ra|voi) +)+", "", " ".join(rest.split()) + " ")
+    spec = workflow.quick_spec(f"soan {rest}", profile)
+    return spec and {**spec, "yeu_cau_them": text.strip(), "so_slide": int(count[1]) if count else 0, "kem_giao_an": both}
 
 
 def quick_exam(text: str, profile: dict) -> dict | None:
@@ -109,6 +130,8 @@ def reply(user_id: str, text: str, attached: list[str]) -> dict:
     if not attached and (done := _answered(user_id, text, asked, jobs, profile)):
         return done
     if not any((attached, _waiting(jobs))):
+        if spec := quick_slide(text, profile):
+            return start_slides(user_id, text, spec, profile, [])
         if spec := not is_edit(text) and workflow.quick_spec(text, profile):
             return start_lesson(user_id, text, spec, profile, True, [])
         if raw := quick_exam(text, profile):
@@ -138,7 +161,7 @@ def _answered(user_id, text, asked, jobs, profile) -> dict | None:
     job = next((j for j in jobs if j.id == asked.job_id and _editable(j)), None)
     if job and DISMISS.match(norm(text)):
         return {"text": "Đội ơn hoàng thượng tha cho! Bản này giữ nguyên, khi nào muốn sửa hoàng thượng cứ nhắn ạ.", "job": None}
-    if not job or "?" in text or FRESH.search(norm(text)) or workflow.quick_spec(text, profile) or quick_exam(text, profile) or _names_other(text, job):
+    if not job or "?" in text or FRESH.search(norm(text)) or workflow.quick_spec(text, profile) or quick_slide(text, profile) or quick_exam(text, profile) or _names_other(text, job):
         return None
     return _revise(user_id, job, text, "", asked)
 
@@ -146,6 +169,8 @@ def _answered(user_id, text, asked, jobs, profile) -> dict | None:
 def _names_other(text, job) -> bool:
     """Lời dặn nhắc tới loại việc khác với việc vừa bị phạt thì để AI đọc cho chắc."""
     t, viec = norm(text), job.options.get("viec") or "giao_an"
+    if re.search(rf"\b{SLIDES}\b", t) and viec != "slide":
+        return True
     return "giao an" in t and viec != "giao_an" or viec == "giao_an" and bool(re.search(r"\b(ma tran|ma de|de goc|de thi)\b", t))
 
 
@@ -208,15 +233,17 @@ def act(user_id, text, attached, profile, answer, codes, names, history) -> dict
         return _revise(user_id, target, text, (answer.get("noi_dung") or "").strip(), next((m for m in reversed(history) if m.role == "mimi"), None))
     wish = (raw.get("yeu_cau_them") or "").strip()
     raw["yeu_cau_them"] = wish
-    if what == "giao_an":
+    if what in ("giao_an", "slide"):
         raw = {"loai": "bai_hoc", "ten_bai": "", "mon": "", "lop": "", "bo_sach": "", "so_tiet": 0, **raw}
         raw["mon"] = raw["mon"].strip() or (profile.get("mon") or "").strip()
         grades = re.findall(r"\d+", raw["lop"]) or ([g] if len(set(gs := re.findall(r"\d+", profile.get("lop") or ""))) == 1 and (g := gs[0]) else [])
         if not raw["ten_bai"].strip() or not grades:
-            return {"text": _ask(said, "Hoàng thượng muốn soạn bài nào ạ?" if not raw["ten_bai"].strip() else f"“{raw['ten_bai']}” là của lớp mấy ạ?", history), "job": None, "goi_y": quick}
+            return {"text": _ask(said, f"Hoàng thượng muốn {'làm slide' if what == 'slide' else 'soạn'} bài nào ạ?" if not raw["ten_bai"].strip() else f"“{raw['ten_bai']}” là của lớp mấy ạ?", history), "job": None, "goi_y": quick}
         grade = int(grades[0])
         spec = {"loai": raw["loai"], "ten_bai": raw["ten_bai"].strip(), "mon": raw["mon"], "lop": str(grade), "cap": "tieu_hoc" if grade < 6 else "thcs" if grade < 10 else "thpt", "bo_sach": raw["bo_sach"].strip() or (profile.get("bo_sach") or "").strip(),
                 "so_tiet": raw["so_tiet"], "phut_moi_tiet": raw.get("phut_moi_tiet") or (35 if grade < 6 else 45), "yeu_cau_them": wish, "cau_hoi": ""}
+        if what == "slide" or raw.get("kem_slide"):
+            return start_slides(user_id, text, {**spec, "so_slide": raw.get("so_slide") or 0, "kem_giao_an": what == "giao_an"}, profile, picked, said, raw.get("phieu_hoc_tap") is not False)
         return start_lesson(user_id, text, spec, profile, raw.get("phieu_hoc_tap") is not False, picked, said)
     if what in exam_flow.VIEC:
         raw |= {"viec": what, "tep": picked}
@@ -249,7 +276,7 @@ def act(user_id, text, attached, profile, answer, codes, names, history) -> dict
         except HTTPException:
             return {"text": f"Việc “{job.title}” hiện {STATUS[job.status]} nên nô tài chưa làm được điều này. Hoàng thượng mở việc đó ra xem giúp ạ.", "job": job.id}
         return {"text": said or "Tuân lệnh hoàng thượng!", "job": job.id}
-    return {"text": said or "Nô tài nghe đây ạ. Hoàng thượng muốn soạn giáo án, làm đề cương, ma trận, đề kiểm tra hay trộn đề?", "job": None, "goi_y": quick if "?" in said else []}
+    return {"text": said or "Nô tài nghe đây ạ. Hoàng thượng muốn soạn giáo án, làm slide, đề cương, ma trận, đề kiểm tra hay trộn đề?", "job": None, "goi_y": quick if "?" in said else []}
 
 
 def _likely(what, names):
@@ -293,7 +320,7 @@ def _meant(text, what, said, raw, answer, names, history):
             continue
         same = lambda k: not raw.get(k) or not spec.get(k) or norm(str(raw[k])) == norm(str(spec[k])) or k == "lop" and re.findall(r"\d+", str(raw[k])) == re.findall(r"\d+", str(spec[k]))
         number = lambda name: re.findall(r"\bbai (\d+)", norm(name or ""))
-        if all(map(same, ("lop", "mon", "dot", "hoc_ki"))) and (what != "giao_an" or not raw.get("ten_bai") or number(raw["ten_bai"]) == number(spec.get("ten_bai")) and (number(raw["ten_bai"]) or same("ten_bai"))):
+        if all(map(same, ("lop", "mon", "dot", "hoc_ki"))) and (what not in ("giao_an", "slide") or not raw.get("ten_bai") or number(raw["ten_bai"]) == number(spec.get("ten_bai")) and (number(raw["ten_bai"]) or same("ten_bai"))):
             return j
     return None
 
@@ -327,8 +354,8 @@ def _ask(said, question, history) -> str:
 
 # ---------- thưởng cá, quất roi ----------
 
-DUTY = {"mimi": "MIMI (điều phối)", "tho": "Thỏ Mây (kiến thức, soát bài)", "meo": "Mèo Lavender (kịch bản, câu hỏi)", "cao": "Cáo Cam (lời văn, thể thức)", "gau": "Gấu Nâu (phiếu học tập, trộn đề)"}
-HINTS = {"giao_an": ["Sai kiến thức ở mục ", "Hoạt động cần đổi là ", "Viết ngắn lại phần ", "Thêm vào giáo án "], "de_thi": ["Sai đáp án ở câu ", "Đổi câu khác cho câu ", "Quá khó ở câu ", "Lấy từ đề cương các câu "], "ma_tran": ["Đổi số câu của bài ", "Thêm bài "], "de_cuong": ["Sai đáp án ở câu ", "Thêm câu hỏi cho bài "], "tron_de": ["Đổi số mã đề thành ", "Mã đề bắt đầu từ "], "bia": ["Sửa trên bìa dòng "]}
+DUTY = {"mimi": "MIMI (điều phối)", "tho": "Thỏ Mây (kiến thức, soát bài)", "meo": "Mèo Lavender (kịch bản, câu hỏi)", "cao": "Cáo Cam (lời văn, thể thức)", "gau": "Gấu Nâu (phiếu học tập, trộn đề, hình và bố cục slide)"}
+HINTS = {"giao_an": ["Sai kiến thức ở mục ", "Hoạt động cần đổi là ", "Viết ngắn lại phần ", "Thêm vào giáo án "], "de_thi": ["Sai đáp án ở câu ", "Đổi câu khác cho câu ", "Quá khó ở câu ", "Lấy từ đề cương các câu "], "ma_tran": ["Đổi số câu của bài ", "Thêm bài "], "de_cuong": ["Sai đáp án ở câu ", "Thêm câu hỏi cho bài "], "tron_de": ["Đổi số mã đề thành ", "Mã đề bắt đầu từ "], "bia": ["Sửa trên bìa dòng "], "slide": ["Sửa slide số ", "Cắt thêm từ SGK bài ", "Thêm slide về ", "Viết ngắn lại slide "]}
 
 
 def question_for(job, lead) -> dict:
@@ -379,6 +406,21 @@ def start_lesson(user_id, text, spec, profile, sheet, picked, said="") -> dict:
     place = " ".join(x for x in (spec["mon"], f"lớp {spec['lop']}") if x)
     job = _create(user_id, f"{spec['ten_bai']} ({place})", text or spec["ten_bai"], {"viec": "giao_an", "template_id": template, "sources": books, "worksheet": sheet}, {"phieu": spec})
     return {"text": said or f"{ACCEPTED}Nô tài giao cả đội soạn {spec['ten_bai']}, {place}, theo mẫu của hoàng thượng.", "job": job}
+
+
+def start_slides(user_id, text, spec, profile, picked, said="", sheet=True) -> dict:
+    """Nhờ làm cả giáo án và slide thì giao giáo án trước; slide xếp hàng ngay sau nên dùng được kịch bản vừa soạn."""
+    spec, both = dict(spec), spec.get("kem_giao_an")
+    spec.pop("kem_giao_an", None)
+    if not ai.is_ready(user_id):
+        return {"text": "Khởi bẩm hoàng thượng, đội chưa được kết nối AI. Mời hoàng thượng vào Cài đặt dán API key miễn phí rồi nhắn lại.", "job": None}
+    with Session() as db:
+        books = [{"id": f.id, "pages": ""} for f in db.query(File).filter(File.user_id == user_id, File.id.in_(picked)) if f.kind == "source"][:5] if picked else []
+    place = " ".join(x for x in (spec["mon"], f"lớp {spec['lop']}") if x)
+    first = start_lesson(user_id, text, {k: v for k, v in spec.items() if k != "so_slide"}, profile, sheet, picked) if both else None
+    job = _create(user_id, f"Slide {spec['ten_bai']} ({place})", text or spec["ten_bai"], {"viec": "slide", "sources": books, "worksheet": True}, {"phieu": spec})
+    what = f"soạn giáo án {spec['ten_bai']}, {place}, rồi làm slide PowerPoint theo đúng kịch bản đó" if both else f"làm slide PowerPoint {spec['ten_bai']}, {place}, theo phong cách của hoàng thượng"
+    return {"text": said or f"{ACCEPTED}Nô tài cho đội {what}.", "job": first["job"] if both else job}
 
 
 def start_exam(user_id, text, raw, profile, said="") -> dict:

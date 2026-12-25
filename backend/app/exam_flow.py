@@ -12,11 +12,11 @@ import re
 import zipfile
 from datetime import timedelta
 
-from . import agents, ai, docx_engine, exam_bank, exam_cover, exam_docx, exam_mix, sources
+from . import agents, ai, docx_engine, exam_bank, exam_cover, exam_docx, exam_mix, quy_tac, sources
 from .agents import I, S, arr, enum, obj
 from .db import File, Session, now
 from .sources import norm
-from .workflow import AGAIN, DOCX, NeedInfo, Runner, _fits
+from .workflow import AGAIN, DOCX, LEFT_CHOICES, ROUNDS, NeedInfo, Runner, _fits
 
 VIEC = {"de_thi": "Đề kiểm tra", "ma_tran": "Ma trận", "de_cuong": "Đề cương", "tron_de": "Trộn đề", "bia": "Bìa"}
 ZIP = "application/zip"
@@ -190,9 +190,9 @@ class ExamRunner(Runner):
             flow = {
                 "tron_de": [("goc", self.read_originals), ("tron", self.shuffle), ("review", self.check_mix)],
                 "ma_tran": [("matran", self.matrix), ("review", self.check_matrix)],
-                "de_cuong": [("nguon", self.outline_sources), ("de_cuong", self.write_outline), ("review", self.review_questions)],
+                "de_cuong": [("nguon", self.outline_sources), ("quy_tac", lambda: self.learn_sample("de_cuong")), ("de_cuong", self.write_outline), ("review", self.review_questions)],
                 "bia": [("review", self.check_cover)],
-                "de_thi": [("matran", self.matrix), ("de", self.write_questions), ("the_thuc", self.lay_out), ("review", self.review_questions)],
+                "de_thi": [("matran", self.matrix), ("quy_tac", lambda: self.learn_sample("de")), ("de", self.write_questions), ("the_thuc", self.lay_out), ("review", self.review_questions)],
             }[viec]
             for key, action in flow:
                 if key not in d:
@@ -609,6 +609,7 @@ YÊU CẦU CỦA GIÁO VIÊN
 {agents._plan(self._curriculum())}
 {self._rules()}
 
+{self._guide()}
 YÊU CẦU CỦA GIÁO VIÊN: {spec['yeu_cau_them'] or 'không có gì thêm'}
 {agents.profile_text(self.profile)}
 
@@ -689,7 +690,7 @@ Trường sua: mỗi câu một phần tử, de là số thứ tự đề ở tr
         sample = self._pick("de", exact=False)
         if sample:
             try:
-                return {**exam_docx.exam_style(self._content(sample[0]), sample[1]), "mau": sample[1]}
+                return {**exam_docx.exam_style(content := self._content(sample[0]), sample[1]), "mau": sample[1], "cham": quy_tac.exam_habits(exam_mix.parse(exam_mix.split(sample[1], content)[0][1], sample[1]))}
             except (docx_engine.TemplateError, IndexError):
                 pass
         return {**exam_docx.DEFAULT_STYLE, "mau": ""}
@@ -710,6 +711,10 @@ Trường sua: mỗi câu một phần tử, de là số thứ tự đề ở tr
         d, spec = self.data, self.data["spec"]
         with self.step("write", "cao", "Dựng đề gốc theo mẫu đề của bạn") as done:
             d["the_thuc"] = self._style()
+            for n, de in enumerate(d["de"]):
+                for x in d["ke_hoach"]:
+                    if not self._own_words(n, x["id"]):
+                        de[x["id"]] = quy_tac.tidy_question(de[x["id"]], x["loai"], d_habits(d))
             files = self._originals()
             verify_originals(d, files)
             done["summary"] = f"Dựng xong {len(files)} đề gốc kèm hướng dẫn chấm" + (f", trình bày theo “{d['the_thuc']['mau']}”" if d["the_thuc"]["mau"] else "")
@@ -736,50 +741,187 @@ Trường sua: mỗi câu một phần tử, de là số thứ tự đề ở tr
             return [("Đề cương", d["de_cuong"]["cau_theo_ma"], d["ke_hoach"])]
         return [(f"Đề {n}", de, d["ke_hoach"]) for n, de in enumerate(d["de"], 1)]
 
-    def review_questions(self):
+    def learn_sample(self, loai):
+        """Quy tắc viết câu hỏi: rút từ đề (đề cương) giáo viên đã làm và quy định của trường."""
         d, spec = self.data, self.data["spec"]
+        # Đề của kì đang ra (khối nào cũng vậy) hoặc chưa rõ kì có thể là đề sắp thi: không gửi cho AI, chỉ máy đọc thể thức
+        used = lambda m: m.get("dot") and m.get("hoc_ki") and (m["dot"], m["hoc_ki"], m.get("nam_hoc", spec["nam_hoc"])) != (spec["dot"], spec["hoc_ki"], spec["nam_hoc"])
+        mon = norm(spec["mon"])
+        fit = [f for f in self._exam_files(loai) if (loai == "de_cuong" or used(f[2])) and not (f[2].get("mon") and mon and norm(f[2]["mon"]) != mon)]
+        fit.sort(key=lambda f: (f[2].get("lop") != spec["lop"], not quy_tac.known(f[2])))
+        if not fit:
+            d["quy_tac"] = []
+            return
+        sample = lambda: docx_engine.mask_names(docx_engine.plain_text(self._content(fit[0][0])), self.profile.get("ho_ten", ""))[:16000]
+        self._learn(fit[0][0], "de_thi" if loai == "de" else "de_cuong", sample, self._rules() if loai == "de" else "")
+
+    def review_questions(self):
+        """Giải lại từng câu, đối chiếu quy tắc, sửa, rồi giải lại câu vừa sửa. Hết chỗ sai mới tới bước xuất tệp."""
+        d = self.data
+        if "kiem" not in d:
+            self._first_questions()
+        self._settle_questions()
+        self._questions_done()
+
+    def _find(self, raw: dict) -> dict:
+        """Lỗi AI nêu, kèm chỗ của nó trong đề: n là thứ tự đề từ 0, i là mã câu."""
+        n, i = int(raw["de"]) - 1, agents.clean_id(raw["id"], {x["id"] for x in self.data["ke_hoach"]})
         sets = self._question_sets()
-        plan = d["ke_hoach"]
-        by = {x["id"]: x for x in plan}
-        serious = []
-        with self.step("review", "tho", "Giải lại từng câu để kiểm đáp án") as done:
-            schema = obj(nhan_xet_chung=S, van_de=arr(obj(muc_do=enum("nghiem_trong", "nen_sua"), de=I, id=S, van_de=S, cach_sua=S)), sua=obj([], **fix_shape(plan)))
+        ok = 0 <= n < len(sets) and i in sets[n][1]
+        return {"n": n if ok else -1, "i": i if ok else "", "van_de": raw["van_de"], "cach_sua": raw["cach_sua"], "ma": raw.get("ma", "")}
+
+    def _where(self, v) -> str:
+        return f"{self._question_sets()[v['n']][0]} {self._label(v['i'])}" if v["i"] else "Cả bộ câu hỏi"
+
+    def _own_words(self, n, i) -> bool:
+        """Câu chép nguyên văn từ đề cương của giáo viên."""
+        copied = self.data.get("lay") or []
+        return self.options["viec"] == "de_thi" and n < len(copied) and i in copied[n]
+
+    def _usable(self, answer) -> list[tuple]:
+        """Câu AI viết lại: đúng dạng, đủ phương án. Câu của đề cương thì chỉ nhận sửa đáp án."""
+        by, sets, out = {x["id"]: x for x in self.data["ke_hoach"]}, self._question_sets(), []
+        same = lambda q, old: q["hoi"] == old["hoi"] and q.get("a") == old.get("a") and [y["noi_dung"] for y in q.get("y", [])] == [y["noi_dung"] for y in old.get("y", [])]
+        for kind, n, q in fixes(answer, by):
+            i = q["id"]
+            if not (0 <= n < len(sets) and i in by and by[i]["loai"] == kind and i in sets[n][1]):
+                continue
+            q = tidy(q, kind)
+            if not self._own_words(n, i):
+                q = quy_tac.tidy_question(q, kind, d_habits(self.data))
+            if fault(q, kind, by[i].get("diem") if kind == "tl" else None) or q == sets[n][1][i] or self._own_words(n, i) and not same(q, sets[n][1][i]):
+                continue
+            out.append((n, i, q))
+        return out
+
+    def _first_questions(self):
+        d, spec = self.data, self.data["spec"]
+        sets, plan = self._question_sets(), d["ke_hoach"]
+        listed = self._rule_list()
+        exam = self.options["viec"] == "de_thi"
+        with self.step("review", "tho", "Giải lại từng câu, đối chiếu với quy tắc của mẫu") as done:
+            schema = obj(["nhan_xet_chung", "van_de", "sua"], nhan_xet_chung=S, van_de=arr(obj(muc_do=enum("nghiem_trong", "nen_sua"), de=I, id=S, van_de=S, cach_sua=S)), quy_tac_sai=arr(obj(["ma", "de", "id", "ly_do"], ma=S, de=I, id=S, ly_do=S)), sua=obj([], **fix_shape(plan)))
             goals = {r["bai"]: r["ycd"] for r in (d.get("matran") or {"dong": []})["dong"]}
+            twins = quy_tac.repeated(d) if exam else []
             prompt = f"""Soát câu hỏi trước khi gửi giáo viên duyệt. Người viết là đồng nghiệp khác, hãy đọc với con mắt khắt khe.
 Môn {spec['mon']} lớp {spec['lop']}, {name_of(spec)}. Yêu cầu của giáo viên: {spec['yeu_cau_them'] or 'không có gì thêm'}
 
 {agents.skill('ra_de')}
 {('YÊU CẦU CẦN ĐẠT' + chr(10) + chr(10).join(f'- {b}: ' + ' '.join(y.split()) for b, y in goals.items())) if goals else ''}
 
+{quy_tac.for_prompt(listed)}
 {(chr(10) * 2).join(f'===== de {n} ====={chr(10)}{as_text(de, plan)}' for n, (_, de, _) in enumerate(sets, 1))}
 
 Tự giải từng câu rồi so với đáp án. Kiểm tra: đáp án sai; có hai phương án cùng đúng; ý đúng sai còn tranh cãi; câu lạc bài hoặc lệch mức độ; hai đề trùng câu; câu này lộ đáp án câu kia; kiến thức vượt lớp.
+{('MÁY THẤY CÂU LẶP LẠI, phải viết câu khác: ' + '; '.join(f'de {n + 1} {i}' for n, i in twins)) if twins else ''}
 - "nghiem_trong": sai kiến thức, sai đáp án, hai đáp án đúng, lạc bài. Còn lại "nen_sua", tối đa 5.
 - id: mã câu, ví dụ N3. Không có lỗi thì van_de để mảng rỗng, không bịa lỗi.
-- sua: với mỗi lỗi nghiem_trong, viết lại trọn vẹn câu đó, giữ mã, bài và mức độ. Câu không có lỗi nặng thì không đưa vào.
+{quy_tac.CHECKING + " de và id là câu vi phạm rõ nhất; mỗi quy tắc có thể nêu nhiều câu." if listed else ''}
+- sua: với mỗi lỗi nghiem_trong và mỗi câu vi phạm quy tắc, viết lại trọn vẹn câu đó, giữ mã, bài và mức độ. Câu không có gì phải sửa thì không đưa vào.
 {self._copied_note()}
 
 {FORM}"""
             result = agents_json(self.gw, "tho", prompt, schema)
             serious = [v for v in result["van_de"] if v["muc_do"] == "nghiem_trong"]
-            minor = len(result["van_de"]) - len(serious)
-            done["summary"] = f"{len(serious)} lỗi nặng, {minor} góp ý nhỏ. {result['nhan_xet_chung']}"
-            d["cham"] = {"buoc": self.step_id, "cao": len(serious), "gau": 0}
+            minor = [v for v in result["van_de"] if v["muc_do"] != "nghiem_trong"]
+            wrong = [{**x, "van_de": x["ly_do"], "cach_sua": f"Theo quy tắc: {x['nd']}"} for x in quy_tac.broken(result, listed)]
+            done["summary"] = f"{len(serious)} lỗi nặng, {len(wrong)} chỗ lệch quy tắc, {len(minor)} góp ý nhỏ. {result['nhan_xet_chung']}"
+            d["cham"] = {"buoc": self.step_id, "cao": len(serious) + len(wrong), "gau": 0}
             self._set()
-        wanted = {(v["de"], v["id"].strip("<> ")) for v in serious}
-        good = [(n, q["id"], tidy(q, kind)) for kind, n, q in fixes(result["sua"], by) if (n + 1, q["id"]) in wanted and 0 <= n < len(sets) and q["id"] in by and by[q["id"]]["loai"] == kind]
-        good = [(n, i, q) for n, i, q in good if not fault(q, by[i]["loai"], by[i].get("diem") if by[i]["loai"] == "tl" else None)]
-        # Câu của đề cương thì giữ nguyên chữ, chỉ nhận sửa đáp án; lỗi khác để giáo viên quyết định
-        copied = d.get("lay") or []
-        same = lambda q, old: q["hoi"] == old["hoi"] and q.get("a") == old.get("a") and [y["noi_dung"] for y in q.get("y", [])] == [y["noi_dung"] for y in old.get("y", [])]
-        good = [(n, i, q) for n, i, q in good if n >= len(copied) or i not in copied[n] or same(q, sets[n][1][i])]
+        todo = [self._find(v) for v in serious + wrong]
+        # Câu chép từ đề cương vốn là lời văn của giáo viên: không soi quy tắc cách viết
+        todo = [v for v in todo if not (v["ma"].startswith("Q") and self._own_words(v["n"], v["i"]))]
+        todo += [{"n": n, "i": i, "van_de": "Trùng với một câu đã có", "cach_sua": "Viết câu khác", "ma": ""} for n, i in twins]
+        at = {(v["n"], v["i"]) for v in todo}
+        d["kiem"] = {"nhan_xet": result["nhan_xet_chung"], "nho": [{"muc_do": "nen_sua", "o_dau": self._where(x), "van_de": x["van_de"], "cach_sua": x["cach_sua"]} for x in map(self._find, minor)], "loi": [], "xem": [], "da_sua": [], "vong": 0, "lan": 0, "doi": False}
+        self._apply_fixes(todo, [g for g in self._usable(result["sua"]) if g[:2] in at], "Sửa các câu Thỏ Mây tìm ra")
+
+    def _apply_fixes(self, todo, good, doing):
+        d, k = self.data, self.data["kiem"]
         if good:
-            self._replace(good, "Sửa các câu Thỏ Mây tìm ra")
-        fixed = {(n + 1, i) for n, i, _ in good}
-        where = lambda v: f"{sets[v['de'] - 1][0] if 1 <= v['de'] <= len(sets) else ''} {self._label(v['id'].strip('<> '))}".strip()
-        rows = [{"muc_do": v["muc_do"], "o_dau": where(v), "van_de": v["van_de"], "cach_sua": v["cach_sua"]} for v in result["van_de"] if (v["de"], v["id"].strip("<> ")) not in fixed or v["muc_do"] != "nghiem_trong"]
-        d["review"] = {"nhan_xet_chung": result["nhan_xet_chung"], "van_de": rows, "da_sua": [f"{where(v)}: {v['van_de']}" for v in serious if (v["de"], v["id"].strip("<> ")) in fixed], "may_kiem": []}
+            self._replace(good, doing, mix=False)
+            k["doi"] = True
+        fixed = {(n, i) for n, i, _ in good}
+        k["loi"] = [v for v in todo if (v["n"], v["i"]) not in fixed]
+        k["da_sua"] += [f"{self._where(v)}: {v['van_de']}" for v in todo if (v["n"], v["i"]) in fixed]
+        k["xem"] = [list(x) for x in sorted(fixed)]
         self._set()
+
+    def _settle_questions(self, note=""):
+        """Câu nào vừa sửa thì giải lại. Còn sai mãi, hoặc lỗi nằm trong chính đề cương của giáo viên, thì hỏi chứ không tự đổi."""
+        d, k, viec = self.data, self.data["kiem"], self.options["viec"]
+        by = {x["id"]: x for x in d["ke_hoach"]}
+        quiet = bool(d.get("revision"))  # giáo viên đang chờ bản sửa: báo rõ chỗ còn sai trên bản đó thay vì hỏi thêm
+        while k["loi"] or k["xem"]:
+            mine = [v for v in k["loi"] if not self._own_words(v["n"], v["i"])]
+            if k["vong"] >= (2 if quiet else ROUNDS) or not mine and not k["xem"]:
+                if quiet or not k["loi"]:
+                    return
+                rows = "\n".join(f"- {self._where(v)}{' (câu của đề cương)' if self._own_words(v['n'], v['i']) else ''}: {v['van_de']}" for v in k["loi"][:6])
+                code, told = self.ask(f"con_loi/{k['lan']}", f"Còn {len(k['loi'])} chỗ chưa đạt nên chưa dám xuất tệp:\n{rows}\nLàm thế nào ạ? Có thể gõ luôn cách sửa.", [("sua", "Cho đội viết lại những câu này", LEFT_CHOICES[0][2]), ("xuat", "Giữ nguyên, cứ xuất tệp", LEFT_CHOICES[1][2])])
+                if code == "xuat":
+                    return
+                k["lan"], k["vong"] = k["lan"] + 1, ROUNDS - 1
+                for v in k["loi"]:
+                    if self._own_words(v["n"], v["i"]):
+                        d["lay"][v["n"]].pop(v["i"])
+                    if not code:
+                        v["cach_sua"] = f"Giáo viên dặn: {told}"
+            sets, listed = self._question_sets(), self._rule_list()
+            keys = {(n, i) for n, i in map(tuple, k["xem"])} | {(v["n"], v["i"]) for v in k["loi"] if v["i"]}
+            if any(not v["i"] for v in k["loi"]):
+                keys = {(n, i) for n, (_, de, _) in enumerate(sets) for i in de}
+            part = [(n, [x for x in d["ke_hoach"] if (n, x["id"]) in keys]) for n in sorted({n for n, _ in keys})]
+            others = "\n".join(f"- {q['hoi'][:110]}" for n, (_, de, _) in enumerate(sets) for i, q in de.items() if (n, i) not in keys)
+            schema = obj(con_loi=arr(obj(["de", "id", "van_de", "cach_sua"], de=I, id=S, van_de=S, cach_sua=S, ma=S)), sua=obj([], **fix_shape([by[i] for _, i in sorted(keys)])))
+            with self.step("recheck", "tho", "Giải lại những câu vừa sửa") as done:
+                prompt = f"""Giải lại lần cuối những câu vừa viết lại, trước khi xuất tệp Word cho giáo viên. Môn {self.data['spec']['mon']} lớp {self.data['spec']['lop']}, {name_of(self.data['spec'])}.
+
+{agents.skill('ra_de')}
+
+{quy_tac.for_prompt(listed)}
+{f'GIÁO VIÊN VỪA YÊU CẦU, hơn mọi quy tắc trên{chr(10)}{note}{chr(10)}' if note else ''}
+CÂU CẦN GIẢI LẠI
+{(chr(10) * 2).join(f'===== de {n + 1} ====={chr(10)}{as_text(sets[n][1], plan)}' for n, plan in part)}
+
+CÂU KHÁC ĐANG DÙNG, chỉ để không lặp lại
+{others}
+
+CHỖ CÒN PHẢI SỬA
+{chr(10).join(f"- de {v['n'] + 1} {v['i']}: {v['van_de']} Gợi ý: {v['cach_sua']}" if v['i'] else f"- {v['van_de']} Gợi ý: {v['cach_sua']}" for v in k['loi']) or '- Không có, chỉ cần giải lại các câu trên.'}
+
+- Tự giải từng câu từ đầu, chưa nhìn đáp án, rồi mới so.
+- con_loi: chỉ ghi lỗi chắc chắn: sai đáp án, hai phương án cùng đúng, sai kiến thức, lạc bài, trùng câu, trái quy tắc (ma là mã quy tắc), trái lời giáo viên. Góp ý cho hay hơn thì không ghi. Đạt rồi thì để mảng rỗng.
+- sua: viết lại trọn vẹn từng câu còn lỗi, giữ mã, bài và mức độ. Không còn lỗi thì để trống.
+{self._copied_note()}
+
+{FORM}"""
+                answer = agents_json(self.gw, "tho", prompt, schema)
+                wrong = [self._find(v) for v in answer["con_loi"]]
+                done["summary"] = f"Còn {len(wrong)} chỗ chưa đạt: " + "; ".join(map(self._where, wrong)) if wrong else f"Giải lại {len(keys)} câu, đáp án đều đúng"
+            k["vong"] += 1
+            at = {(v["n"], v["i"]) for v in wrong} | {(v["n"], v["i"]) for v in k["loi"]}
+            self._apply_fixes(wrong, [g for g in self._usable(answer["sua"]) if g[:2] in at], "Sửa nốt câu chưa đạt")
+
+    def _questions_done(self):
+        d, k = self.data, self.data["kiem"]
+        if k["doi"] and self.options["viec"] == "de_thi" and d["spec"]["so_ma"] and not d.get("revision"):
+            self._mix_step(self._originals(), "Trộn lại sau khi sửa")
+        late = [f"Vừa sửa ở lượt cuối, chưa kịp giải lại: {', '.join(self._where({'n': n, 'i': i}) for n, i in k['xem'])}."] if k["xem"] else []
+        d["review"] = {"nhan_xet_chung": k["nhan_xet"], "van_de": [{"muc_do": "nghiem_trong", "o_dau": self._where(v), "van_de": v["van_de"], "cach_sua": v["cach_sua"]} for v in k["loi"]] + k["nho"], "da_sua": k["da_sua"], "may_kiem": late}
+        rows, sample = [], d.get("the_thuc", {}).get("mau", "")
+        if self.options["viec"] == "de_thi":
+            rows = quy_tac.exam_rows(d, self._originals(), self._info(), sample)
+        d["doi_chieu"] = {"mau": sample, "dong": rows + quy_tac.rule_rows(self._rule_list(), k["loi"])}
+        d.pop("kiem")
+        self._set()
+
+    def _recheck_changed(self, note, changed):
+        """Câu vừa sửa theo lời giáo viên cũng phải giải lại trước khi ra bản mới."""
+        self.data["kiem"] = {"nhan_xet": "", "nho": [], "loi": [], "xem": [list(x) for x in changed], "da_sua": [], "vong": 0, "lan": 0, "doi": False}
+        self._settle_questions(note)
+        self._questions_done()
+        self.data["da_soat"] = True
 
     def _copied_note(self) -> str:
         rows = [f"de {n}: {', '.join(de)}" for n, de in enumerate(self.data.get("lay") or [], 1) if de]
@@ -852,6 +994,7 @@ Yêu cầu của giáo viên: {spec['yeu_cau_them'] or 'không có gì thêm'}
 {'Kèm theo là ảnh các trang SGK của những bài trên.' if images else ''}
 {agents._plan(plan_text)}
 {f'CÁCH VIẾT TRONG ĐỀ CƯƠNG CŨ CỦA GIÁO VIÊN, bắt chước giọng văn và độ dài, không chép kiến thức{chr(10)}<nguon ten="đề cương cũ">{chr(10)}{style}{chr(10)}</nguon>' if style else ''}
+{self._guide()}
 
 {agents.skill('ra_de')}
 
@@ -947,8 +1090,8 @@ Yêu cầu của giáo viên: {spec['yeu_cau_them'] or 'không có gì thêm'}
         before = copy.deepcopy(self.data)
         try:
             return self._apply()
-        except NeedInfo:
-            # Trả lời xong sẽ làm lại lượt sửa này từ đầu, nên bỏ phần sửa dở để không kể thiếu và không sửa hai lần
+        except (NeedInfo, ai.AIError):
+            # Trả lời xong hoặc có lại lượt AI thì làm lại lượt sửa này từ đầu, nên bỏ phần sửa dở để không kể thiếu và không sửa hai lần
             self.data = {**before, **{k: self.data[k] for k in ("y_ban", "dang_hoi", "xep_cau") if k in self.data}}
             self._set()
             raise
@@ -1115,6 +1258,7 @@ NHẬN XÉT CỦA GIÁO VIÊN
             problem = "\n\nLẦN TRƯỚC CHƯA ĐẠT: " + ("; ".join(broken) + ". Chỉ viết lại những câu này." if broken else "bạn trả về câu y như cũ hoặc sai mã nên đề chưa đổi gì. Lần này phải sửa thật.")
         if good:
             self._replace([(n, i, q) for (n, i), q in good.items()], "Thay câu mới vào đề", mix=False)
+            self._recheck_changed(note, list(good))
             changes = [f"{sets[n][0]} {self._label(i)}" for n, i in good] + changes
         if broken:
             said = f"{said} Còn {len(broken)} câu AI sửa chưa đạt nên vẫn giữ câu cũ.".strip()
@@ -1171,6 +1315,7 @@ NHẬN XÉT CỦA GIÁO VIÊN
                             copied[-1][x["id"]] = before[hit["id"]]
                 exams.append(kept)
             wanted = sum(len(plan) - len(k) for k in exams)
+            fresh = [(n, x["id"]) for n, k in enumerate(exams) for x in plan if x["id"] not in k]
             if wanted:
                 common, images = self._writing_context()
                 stems = "\n".join(q["hoi"][:140] for k in exams for q in k.values())
@@ -1180,6 +1325,8 @@ NHẬN XÉT CỦA GIÁO VIÊN
                 d["lay"] = copied
             verify_originals(d, self._originals())
             done["summary"] = f"Giữ {sum(len(plan) for _ in exams) - wanted} câu cũ, viết {wanted} câu mới"
+        if fresh:
+            self._recheck_changed(note, fresh)
         return changes + ([f"Viết mới {wanted} câu"] if wanted else []), said
 
     def _revise_matrix(self, note) -> tuple[list[str], str]:
@@ -1274,6 +1421,10 @@ def agents_json_step(runner, doing, prompt, schema) -> dict:
         answer = agents_json(runner.gw, "meo", prompt, schema)
         done["summary"] = "Viết xong phần sửa"
     return answer
+
+
+def d_habits(d: dict) -> dict:
+    return (d.get("the_thuc") or {}).get("cham") or {}
 
 
 def shape_of(plan) -> dict:
