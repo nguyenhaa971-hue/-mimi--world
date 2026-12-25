@@ -123,8 +123,9 @@ def _whole_frame(px, x0, x1, y0, y1) -> tuple[int, int]:
     return y0, y1
 
 
-def crop(content: bytes, mime: str, page_no: int, box: list, size=1700) -> tuple[bytes, float] | None:
-    """Cắt một vùng của trang sách. box là [trên, trái, dưới, phải] theo thang 0 đến 1000. Trả về (ảnh PNG, bề ngang thật tính bằng cm)."""
+def crop(content: bytes, mime: str, page_no: int, box: list, size=1700, exact=False) -> tuple[bytes, float] | None:
+    """Cắt một vùng của trang sách. box là [trên, trái, dưới, phải] theo thang 0 đến 1000. Trả về (ảnh PNG, bề ngang thật tính bằng cm).
+    exact: khung đã dò theo dòng chữ (khung_sach), không nới theo ô có viền nữa."""
     if len(box) != 4:
         return None
     top, left, bottom, right = (max(0, min(1000, float(v))) for v in box)
@@ -137,7 +138,8 @@ def crop(content: bytes, mime: str, page_no: int, box: list, size=1700) -> tuple
         w, h = px.width, px.height
         x0, x1, y0, y1 = int(left * w / 1000), min(w - 1, int(right * w / 1000)), int(top * h / 1000), min(h - 1, int(bottom * h / 1000))
         reach_x, reach_y = w // 25, h // 45
-        y0, y1 = _whole_frame(px, x0, x1, y0, y1)
+        if not exact:
+            y0, y1 = _whole_frame(px, x0, x1, y0, y1)
         for _ in range(2):  # hai lượt vì cạnh ngang và cạnh dọc ảnh hưởng nhau
             y0 = _snap(y0, -1, h, lambda y: _ink_row(px, x0, x1, y), reach_y)
             y1 = _snap(y1, 1, h, lambda y: _ink_row(px, x0, x1, y), reach_y)

@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw
 from pptx import Presentation
 from test_de_thi import send
 
-from app import chat, kho_hinh, slide_flow, slide_layout, slide_pptx, slide_style
+from app import chat, kho_hinh, khung_sach, slide_flow, slide_layout, slide_pptx, slide_style
 
 CODE = 'n = int(input("Nhập n: "))\nif n % 2 == 0:\n    print("Số chẵn")\nelse:\n    print("Số lẻ")'
 FLOW = {"nut": [{"id": "a", "kieu": "dieu_kien", "chu": "Mật khẩu đúng?"}, {"id": "b", "kieu": "xu_li", "chu": "Vào hệ thống"}, {"id": "c", "kieu": "xu_li", "chu": "Báo lỗi"}, {"id": "d", "kieu": "ket_thuc", "chu": "Kết thúc"}],
@@ -46,7 +46,7 @@ def slide_answers(slides=None, cuts=None, **over):
         if kind in over:
             return over[kind](prompt) if callable(over[kind]) else over[kind]
         if kind == "slide_plan":
-            cut = lambda ma, box, loai: {"ma": ma, "loai": loai, "anh": 1, "box_2d": box, "nhan": f"Khung {ma}"}
+            cut = lambda ma, box, loai: {"ma": ma, "loai": loai, "anh": 1, "box_2d": box, "dau": "", "cuoi": "", "nhan": f"Khung {ma}"}
             return {"ten_bai_chinh_xac": "Bài 5. An toàn thông tin", "khop_nguon": "co", "chu_de": "CHỦ ĐỀ 3: An toàn", "so_tiet_ppct": 1, "y_chinh": ["An toàn thông tin là gì"], "can_giao_vien_xac_nhan": [], "dan_y": [{"kieu": x["kieu"], "tieu_de": x["tieu_de"], "noi_dung": "Theo sách", "nguon": "sgk", "hinh": x.get("hinh", "")} for x in slides or deck()],
                     "hinh_sgk": cuts if cuts is not None else [cut("h1", [105, 90, 210, 900], "bai_tap"), cut("h2", [400, 90, 510, 900], "huong_dan")]}
         if kind == "slide_write":
@@ -125,7 +125,7 @@ def test_sua_thanh_ban_moi_va_cat_them_tu_sach(api, fake):
     fake.answers = slide_answers()
     job = slide_job(api)
     change = {"sua": [{"so": 3, "slide": s("khai_niem", "An toàn thông tin", y=["Giữ thông tin không bị lộ."])}], "them": [{"sau": 9, "slide": s("cau_hoi", "Luyện tập, câu 2", hinh="h3", dap_an="A")}], "xoa": [],
-              "hinh_moi": [{"ma": "h3", "loai": "bai_tap", "anh": 1, "box_2d": [105, 90, 160, 900], "nhan": "Câu 2"}], "tra_loi": "Đã cắt thêm câu 2."}
+              "hinh_moi": [{"ma": "h3", "loai": "bai_tap", "anh": 1, "box_2d": [105, 90, 160, 900], "dau": "", "cuoi": "", "nhan": "Câu 2"}], "tra_loi": "Đã cắt thêm câu 2."}
     fake.answers = slide_answers(slide_revise=change)
     fake.calls.clear()
     ok(api.post(f"/api/jobs/{job['id']}/revise", json={"text": "slide 3 ngắn lại, cắt thêm câu 2 trong sách"}))
@@ -176,7 +176,7 @@ def test_con_loi_thi_bao_chua_dat(api, fake):
 
 
 def test_khung_cat_hong_thi_khong_dan_hinh_sai(api, fake):
-    cuts = [{"ma": "h1", "loai": "bai_tap", "anh": 9, "box_2d": [0, 0, 100, 500], "nhan": "sai trang"}, {"ma": "h2", "loai": "bai_tap", "anh": 1, "box_2d": [0, 0, 1000, 1000], "nhan": "cả trang"}]
+    cuts = [{"ma": "h1", "loai": "bai_tap", "anh": 9, "box_2d": [0, 0, 100, 500], "dau": "", "cuoi": "", "nhan": "sai trang"}, {"ma": "h2", "loai": "bai_tap", "anh": 1, "box_2d": [0, 0, 1000, 1000], "dau": "", "cuoi": "", "nhan": "cả trang"}]
     fixed = {"sua": [{"so": 7, "slide": s("cau_hoi", "Vì sao cần mật khẩu mạnh?", dap_an="Để khó đoán.")}, {"so": 8, "slide": s("quy_trinh", "Cách làm", y=["Đọc người gửi", "Kiểm tra liên kết", "Hỏi người lớn"])}], "them": [], "xoa": [], "tra_loi": ""}
     fake.answers = slide_answers(cuts=cuts, slide_revise=fixed)
     job = slide_job(api)
@@ -704,3 +704,62 @@ def test_bia_chi_co_so_bai_thi_khong_tach_doi_so():
     _, scenes, _ = slide_layout.compose([], {"ten_bai": "Bài 20", "ten_ngan": "Bài 20", "chu_de": "", "hinh": {}})
     text = json.dumps(scenes[0], ensure_ascii=False).lower()
     assert "bài 20" in text and '"bài 2"' not in text
+
+
+def test_do_dong_chu_de_cat_tron_khoi():
+    """AI chỉ khung hụt mép phải, hụt dòng cuối, thừa phần Hướng dẫn: máy dò dòng chữ rồi lấy đúng cả khối."""
+    import pymupdf
+    pdf = pymupdf.open()
+    page = pdf.new_page(width=595, height=842)
+    rows = ["Nhiệm vụ 1. Nhập số tự nhiên n từ bàn phím và in ra các ước số của n", "theo chiều ngang màn hình, mỗi số cách nhau một dấu cách.", "Hướng dẫn. Các ước số của n là các số tự nhiên k mà n chia hết cho k", "Chương trình mẫu dùng câu lệnh lặp với biến k chạy từ 1", "Nhiệm vụ 2. Nhập số tự nhiên n từ bàn phím và đếm số các ước số của n"]
+    for k, text in enumerate(rows):
+        page.insert_htmlbox(pymupdf.Rect(80, 200 + 40 * k, 560, 235 + 40 * k), f'<p style="font-size:13px;font-family:serif">{text}</p>')
+    data = pdf.tobytes()
+    lines = khung_sach.lines(data, "application/pdf", 0)
+    assert len(lines) >= 5
+    cut = {"loai": "bai_tap", "box_2d": [230, 140, 300, 600], "dau": "Nhiệm vụ 1. Nhập số tự nhiên n từ bàn phím", "cuoi": "không có dòng này trong sách đâu"}
+    box, text = khung_sach.find(data, "application/pdf", 0, cut)
+    assert "Nhi" in text and "ng d" not in text.split("\n")[-1] and len(text.split("\n")) == 2
+    assert box[3] >= max(r[3] for r in lines[:2]) and lines[1][4] < box[2] <= lines[2][2]
+    box, text = khung_sach.find(data, "application/pdf", 0, {"loai": "huong_dan", "box_2d": [250, 140, 280, 600], "dau": "Hướng dẫn. Các ước số của n là các số", "cuoi": "câu lệnh lặp với biến k chạy từ 1"})
+    assert len(text.split("\n")) == 2 and lines[3][4] < box[2] <= lines[4][2]
+    assert khung_sach.find(data, "application/pdf", 0, {**cut, "dau": ""}) is None
+
+
+def test_slide_tim_loi_giu_nguyen_loi():
+    bad = s("cau_hoi", "Tìm lỗi sai trong đoạn lệnh sau", nhan="TÌM LỖI SAI", code="for k in range(5)\n    print(k)", dap_an="Thiếu dấu hai chấm sau range(5).")
+    [kept] = slide_flow.tried([copy.deepcopy(bad)])
+    assert kept["code_co_loi"] and kept["code"] == bad["code"] and slide_flow.RAN not in kept["dap_an"]
+    helped = {**bad, "code": "for k in range(5):\n    print(k)"}
+    out, _ = slide_flow.apply([copy.deepcopy(bad)], {"sua": [{"so": 1, "slide": helped}], "them": [], "xoa": []})
+    assert out[0]["code"] == bad["code"]
+    assert slide_flow.tried([copy.deepcopy(helped)])[0]["code"] == bad["code"]  # AI viết code đủ dấu mà đáp án nói thiếu
+
+
+def test_viet_chuong_trinh_thi_khong_in_san_loi_giai():
+    code = "S = 0\nfor k in range(2, 11):\n    if k % 2 == 0:\n        S = S + k\nprint(S)"
+    [one, two] = slide_flow.tried([s("cau_hoi", "Viết chương trình tính tổng các số chẵn từ 1 đến 10", code=code, dap_an="30"), s("cau_hoi", "Chương trình sau in ra gì?", code=code, dap_an="30")])
+    assert not one["code"] and "S = S + k" in one["dap_an"] and two["code"] == code
+
+
+def test_may_bat_cau_hoi_thieu_phuong_an_va_kien_thuc_chua_day():
+    quiz = s("cau_hoi", "Đoạn lệnh in mấy dòng?", code="for k in range(3):\n    print(k)", dap_an="B. 3 dòng")
+    step = {**s("cau_hoi", "Lệnh in ra gì?", code="for k in range(1, 6, 2):\n    print(k)", dap_an="1 3 5"), "ghi_chu": slide_flow.OWN}
+    said = " ".join(f["loi"] for f in slide_flow.check([quiz, step], [], {}) if f["nang"])
+    assert "lua_chon" in said and "bước nhảy" in said
+    taught = s("khai_niem", "Bước nhảy", y=["range(start, stop, step)"])
+    assert "bước nhảy" not in " ".join(f["loi"] for f in slide_flow.check([taught, step], [], {}))
+
+
+def test_don_ten_noi_bo_va_tach_hai_vi_du():
+    assert slide_flow.clean({**s("cau_hoi", "Câu hỏi"), "ghi_chu": "Cho lớp nghĩ một phút. Dùng robot dat_cau_hoi ở góc."})["ghi_chu"] == "Cho lớp nghĩ một phút."
+    assert slide_flow.clean(s("khai_niem", "Cú pháp", code="for i in range(n):\n    <khối lệnh>", y=["<khối lệnh>", "Biến i nhận từng giá trị"]))["y"] == ["Biến i nhận từng giá trị"]
+    rows = slide_flow.apart({"kieu": "vi_du", "tieu_de": "Ví dụ 1 và Ví dụ 2", "noi_dung": "Hai ví dụ", "nguon": "sgk", "hinh": "h4"})
+    assert [r["tieu_de"] for r in rows] == ["Ví dụ 1", "Ví dụ 2"] and rows[1]["hinh"] == ""
+    assert len(slide_flow.apart({"kieu": "vi_du", "tieu_de": "Ví dụ 1. Tổng", "noi_dung": ""})) == 1
+
+
+def test_hinh_da_co_de_thi_khong_chep_lai():
+    pics = {"h1": {"chac": True, "chu": "Hãy biểu diễn các dãy sau bằng lệnh range\na) 1, 2, 3 b) 5, 6, 7"}, "h2": {"chac": False, "chu": ""}}
+    a, b = slide_flow.fit_pictures([s("cau_hoi", "Biểu diễn dãy số", hinh="h1", y=["a) 1, 2, 3", "Làm theo cặp đôi trong hai phút"]), s("cau_hoi", "So sánh S", hinh="h2", code="S = 0")], pics)
+    assert a["y"] == ["Làm theo cặp đôi trong hai phút"] and a["hinh"] == "h1" and "hinh" not in b
