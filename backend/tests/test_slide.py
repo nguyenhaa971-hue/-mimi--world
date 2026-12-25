@@ -870,8 +870,9 @@ def give_template(api, name="Mẫu hè của cô.pptx", **more):
 
 
 def test_tai_tep_len_thi_co_mau_bo_cuc(api):
-    assert give_template(api)["ten"] == "Mẫu hè của cô"
-    assert give_template(api)["ten"] == "Mẫu hè của cô" and len(ok(api.get("/api/mau-bo-cuc"))) == 1  # tải lại cùng tệp thì không thêm mẫu
+    same = {"file": ("Mẫu hè của cô.pptx", own_deck())}  # dựng lại tệp thì giờ ghi trong tệp khác đi, thành tệp khác
+    assert ok(api.post("/api/kho-hinh", files=same))["mau"]["ten"] == "Mẫu hè của cô"
+    assert ok(api.post("/api/kho-hinh", files=same))["mau"]["ten"] == "Mẫu hè của cô" and len(ok(api.get("/api/mau-bo-cuc"))) == 1  # tải lại cùng tệp thì không thêm mẫu
     assert [f for f in ok(api.get("/api/files"))["files"]] == []  # không lẫn vào Thư viện
     row = ok(api.get("/api/mau-bo-cuc"))[0]
     kinds_ = ok(api.get("/api/bang-mau"))["kieu"]
