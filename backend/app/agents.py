@@ -138,14 +138,15 @@ Quy tắc:
 
 # ---------- Thỏ Mây: nghiên cứu ----------
 
-TOC = obj(bai=arr(obj(so=I, ten=S, trang=I)), so_trang=arr(obj(trang_tep=I, so_in=I)))
+TOC = obj(["bai", "so_trang"], bai=arr(obj(so=I, ten=S, trang=I)), so_trang=arr(obj(trang_tep=I, so_in=I)), lop=S)
 
 
 def read_toc(gw, images, labels: list[int]) -> dict:
     prompt = f"""Đây là ảnh một số trang của một cuốn sách giáo khoa bản scan. Theo thứ tự, chúng là các trang tệp số: {', '.join(map(str, labels))}.
 - bai: chép mục lục, mỗi bài một dòng gồm số bài, tên bài và số trang in trong mục lục. Mục không có số bài thì so là 0. Bỏ tên chủ đề, lời nói đầu, phụ lục.
 - so_trang: với những ảnh nhìn thấy số trang in ở góc trang, ghi trang_tep (số trang tệp ở trên) và so_in (số in nhìn thấy). Không thấy thì bỏ qua.
-Không tìm thấy mục lục thì để bai rỗng."""
+- lop: số lớp in trên bìa sách, ví dụ "10". Không thấy thì để trống.
+Mục lục có thể dài nhiều trang: chép đủ, không bỏ bài nào. Không tìm thấy mục lục thì để bai rỗng."""
     return gw.json("tho", _system("tho"), prompt, TOC, images)
 
 

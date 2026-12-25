@@ -22,7 +22,7 @@ export default function Library({ ready }: { ready: boolean }) {
       </section>
       <section>
         <h2>SGK và tài liệu</h2>
-        <p>Thỏ Mây đọc ở đây trước khi viết. Nên có SGK và phân phối chương trình. SGK bản scan phải ghi lớp để đội tự tìm bài theo mục lục.</p>
+        <p>Thỏ Mây đọc ở đây trước khi viết. Nên có SGK và phân phối chương trình. Nên ghi lớp cho SGK bản scan; bỏ trống thì đội đoán theo tên tệp hoặc bìa sách.</p>
         <Upload kind="source" accept=".pdf,.docx,.txt,.md,.png,.jpg,.jpeg" label="Tải tài liệu lên" done={reload} />
         <ul className="rows">{of("source").map((f) => <SourceRow key={f.id} f={f} reload={reload} />)}</ul>
       </section>
@@ -150,7 +150,7 @@ function SourceRow({ f, reload }: { f: FileItem; reload: () => void }) {
         {dirty && <button className="btn-text" disabled={act.busy} onClick={() => act.run(async () => { await api(`/files/${f.id}`, { method: "PATCH", body: meta }); reload(); })}>Lưu</button>}
         <ConfirmButton label="Xóa" ask="Xóa tài liệu này?" onYes={() => act.run(async () => { await api(`/files/${f.id}`, { method: "DELETE" }); reload(); })} /></div>
       {f.meta.kin && <p className="muted">Giữ kín trên máy, không gửi cho AI. <button className="btn-text" disabled={act.busy} onClick={() => act.run(async () => { await api(`/files/${f.id}`, { method: "PATCH", body: { kin: false } }); reload(); })}>Cho AI đọc</button></p>}
-      {f.meta.scan && !f.meta.kin && !f.meta.lop && <p className="muted">Ghi lớp cho sách này để Thỏ Mây tự tìm bài.</p>}
+      {f.meta.scan && !f.meta.kin && !f.meta.lop && <p className="muted">Sách này chưa ghi lớp. Đội sẽ tự đoán theo tên tệp hoặc bìa sách; ghi lớp ở ô trên thì chắc nhất.</p>}
       <Fault>{act.error}</Fault>
     </li>
   );

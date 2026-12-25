@@ -31,11 +31,11 @@ export default function Chat({ jobs, settings, onSent, onClose, fresh, onFresh }
   useEffect(() => { if (fresh) { receive(fresh); onFresh(); if (fresh.at(-1)?.mau?.length) box.current?.focus(); } }, [fresh]);
   const hint = (words: string) => { setText(words); box.current?.focus(); };
 
-  const send = async (words: string) => {
+  const send = async (words: string, viec = "") => {
     const mine = { text: words.trim(), files };
     if (act.busy || uploading || (!mine.text && !files.length)) return;
     setPending(mine); setText(""); setFiles([]);
-    const ok = await act.run(async () => { receive(await api<ChatMessage[]>("/chat", { body: { text: mine.text, files: files.map((f) => f.id), phien: here } })); });
+    const ok = await act.run(async () => { receive(await api<ChatMessage[]>("/chat", { body: { text: mine.text, files: files.map((f) => f.id), phien: here, viec } })); });
     setPending(null);
     if (ok) onSent();
     else { setText((now) => now || mine.text); setFiles((now) => (now.length ? now : mine.files)); }
@@ -137,7 +137,7 @@ async function readyImage(file: File): Promise<File> {
   return new File([blob], file.name.replace(/\.\w+$/, "") + ".jpg", { type: "image/jpeg" });
 }
 
-function Row({ m, job, last, send, hint, open, busy }: { m: ChatMessage; last: boolean; send: (t: string) => void; hint: (t: string) => void; open: boolean; busy: boolean; job: Pick<JobSummary, "id" | "title" | "status"> & Partial<JobSummary> | null }) {
+function Row({ m, job, last, send, hint, open, busy }: { m: ChatMessage; last: boolean; send: (t: string, viec?: string) => void; hint: (t: string) => void; open: boolean; busy: boolean; job: Pick<JobSummary, "id" | "title" | "status"> & Partial<JobSummary> | null }) {
   const changed = job?.ban?.at(-1)?.da_doi;
   return (
     <>
@@ -153,8 +153,8 @@ function Row({ m, job, last, send, hint, open, busy }: { m: ChatMessage; last: b
           <span>{isActive(job.status) ? "Xem tiến độ" : job.status === "WAITING_APPROVAL" ? last && (job.version ?? 0) > 1 ? `Xem bản ${job.version} và duyệt` : "Xem và duyệt" : "Mở công việc"}</span>
         </a>
       )}
-      {job?.status === "WAITING_INFO" && last && !!job.chon?.length && <Picks list={job.chon} onPick={send} busy={busy} />}
-      {open && !!m.goi_y?.length && <Picks list={m.goi_y} onPick={send} busy={busy} />}
+      {job?.status === "WAITING_INFO" && last && !!job.chon?.length && <Picks list={job.chon} onPick={(t) => send(t, job.id)} busy={busy} />}
+      {open && !!m.goi_y?.length && <Picks list={m.goi_y} onPick={(t) => send(t)} busy={busy} />}
       {open && !!m.mau?.length && <Picks list={m.mau} onPick={hint} busy={busy} more />}
     </>
   );

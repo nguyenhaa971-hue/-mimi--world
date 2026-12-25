@@ -168,7 +168,7 @@ def _about_private(user_id, talk_id, text, hidden) -> bool:
     return bool(anh_flow.THAY.search(text) or is_edit(text) or ABOUT_DOC.search(norm(text)))
 
 
-def reply(user_id: str, text: str, attached: list[str], talk_id: str | None = None) -> dict:
+def reply(user_id: str, text: str, attached: list[str], talk_id: str | None = None, about: str = "") -> dict:
     """Trả về {"text", "job": id | None}. Mọi thay đổi đều qua cùng các hàm mà nút bấm dùng. talk_id: phiên trò chuyện, None là phiên mới."""
     with Session() as db:
         row = db.get(Setting, user_id)
@@ -181,6 +181,8 @@ def reply(user_id: str, text: str, attached: list[str], talk_id: str | None = No
         for f in files:
             f.meta  # đọc trước khi đóng phiên
     asked = next((m for m in reversed(history) if m.role == "mimi"), None)
+    if about and (done := _pressed(user_id, text, about)):
+        return {**done, "kin": about in hidden}
     if not attached and (done := _answered(user_id, text, asked, jobs, profile, history, hidden)):
         return {**done, "kin": done["job"] in hidden}
     if done := _photos(user_id, text, attached, history):
@@ -193,10 +195,11 @@ def reply(user_id: str, text: str, attached: list[str], talk_id: str | None = No
     history = [m for m in history if not m.data.get("kin") and m.job_id not in hidden]
     jobs = [j for j in jobs if j.id not in hidden]
     files = [f for f in files if not (f.meta or {}).get("kin") or f.id in attached]
-    if not any((attached, _waiting(jobs))):
-        if spec := quick_slide(text, profile):
+    shown, open_ = {m.job_id for m in history}, {j.id: j for j in jobs}
+    if not attached and not _waiting([j for j in jobs if j.id in shown]):  # việc chờ ở phiên khác không cản việc mới, trừ khi là cùng một bài
+        if (spec := quick_slide(text, profile)) and not _asked_again(spec, "slide", open_):
             return start_slides(user_id, text, spec, profile, [])
-        if spec := not is_edit(text) and workflow.quick_spec(text, profile):
+        if (spec := not is_edit(text) and workflow.quick_spec(text, profile)) and not _asked_again(spec, "giao_an", open_):
             return start_lesson(user_id, text, spec, profile, True, [])
         if raw := quick_exam(text, profile):
             spec = exam_flow.fill_spec(raw, profile)
@@ -283,6 +286,18 @@ def _amend(user_id, job, changed, text) -> dict | None:
     return {"text": said, "job": fixed, "nho": [kept] if kept else []}
 
 
+def _pressed(user_id, text, job_id) -> dict | None:
+    """Bấm nút trả lời ngay trên thẻ của một việc: trả lời đúng việc đó, không cần đoán."""
+    from fastapi import HTTPException
+    from . import main
+    try:
+        main.reply(job_id, main.TextIn(text=text), user_id)
+    except HTTPException:
+        return None
+    with Session() as db:
+        return {"text": f"Tuân lệnh hoàng thượng! Nô tài báo đội làm tiếp “{db.get(Job, job_id).title}” ngay.", "job": job_id}
+
+
 def _lesson_grade(user_id, text, asked, profile) -> dict | None:
     """Trả lời câu “bài này của lớp mấy”: ghép với lời dặn trước rồi giao việc luôn."""
     raw = asked.data["cho"]
@@ -298,10 +313,12 @@ def _lesson_grade(user_id, text, asked, profile) -> dict | None:
 def _answered(user_id, text, asked, jobs, profile, history=(), hidden=()) -> dict | None:
     """Tin này trả lời thẳng câu MIMI vừa hỏi thì làm luôn, không tốn lượt AI."""
     waiting = _waiting(jobs)
-    if len(waiting) == 1 and norm(text) in [norm(c) for c in (waiting[0].data.get("dang_hoi") or {}).get("chon", [])]:
+    offered = [j for j in waiting if norm(text) in [norm(c) for c in (j.data.get("dang_hoi") or {}).get("chon", [])]]
+    if offered:  # hai việc có thể cùng hỏi một câu: trả lời cho việc đang nói tới trong phiên này
         from . import main
-        main.reply(waiting[0].id, main.TextIn(text=text), user_id)
-        return {"text": "Tuân lệnh hoàng thượng! Nô tài báo đội làm tiếp ngay.", "job": waiting[0].id}
+        job = _latest(offered, history)
+        main.reply(job.id, main.TextIn(text=text), user_id)
+        return {"text": f"Tuân lệnh hoàng thượng! Nô tài báo đội làm tiếp “{job.title}” ngay.", "job": job.id}
     if len(waiting) == 1 and (waiting[0].data.get("dang_hoi") or {}).get("khoa") == "cho_mo" and _fills(text, waiting[0], profile):
         from . import main
         main.reply(waiting[0].id, main.TextIn(text=text), user_id)
@@ -479,7 +496,9 @@ def _do(user_id, text, attached, profile, answer, what, said, quick, raw, picked
         busy = next((j for j in names.values() if j.status in BUSY), None)
         return {"text": f"Bẩm hoàng thượng, đội {STATUS[busy.status]} “{busy.title}”, xong bản này mới sửa tiếp được ạ." if busy else "Nô tài chưa thấy việc nào đã xong để sửa. Hoàng thượng nói rõ tên việc giúp nô tài ạ.", "job": busy.id if busy else None}
     if what in ("tra_loi", "duyet", "tiep_tuc"):
-        job = names.get((answer.get("viec") or "").strip()) or _likely(what, names)
+        job = names.get((answer.get("viec") or "").strip()) or _likely(what, names, history)
+        if what == "tiep_tuc" and job and job.status == "WAITING_INFO":
+            what = "tra_loi"  # việc đang chờ trả lời thì “làm tiếp đi” cũng là một câu trả lời
         note = (answer.get("noi_dung") or "").strip() or text
         if what == "tra_loi" and job and job.options.get("viec") == "anh_word":
             note = text  # chữ giáo viên gõ được điền thẳng vào tài liệu nên không dùng lời AI chép lại
@@ -495,7 +514,7 @@ def _do(user_id, text, attached, profile, answer, what, said, quick, raw, picked
             else:
                 main.resume(job.id, user_id)
         except HTTPException:
-            return {"text": f"Việc “{job.title}” hiện {STATUS[job.status]} nên nô tài chưa làm được điều này. Hoàng thượng mở việc đó ra xem giúp ạ.", "job": job.id}
+            return {"text": f"Bẩm hoàng thượng, việc “{job.title}” hiện {STATUS[job.status]} nên nô tài chưa làm được điều này ạ.", "job": job.id}
         return {"text": said or "Tuân lệnh hoàng thượng!", "job": job.id}
     return {"text": said or "Nô tài nghe đây ạ. Hoàng thượng muốn soạn giáo án, làm slide, đề cương, ma trận, đề kiểm tra, trộn đề hay chuyển ảnh, PDF thành Word?", "job": None, "goi_y": quick if "?" in said else []}
 
@@ -529,10 +548,11 @@ def exam_docx_grade(text) -> str:
     return facts(text).get("lop", "")
 
 
-def _likely(what, names):
-    fit = {"tra_loi": ("WAITING_INFO",), "duyet": ("WAITING_APPROVAL",), "tiep_tuc": ("PAUSED", "FAILED")}[what]
+def _likely(what, names, history=()):
+    fit = {"tra_loi": ("WAITING_INFO",), "duyet": ("WAITING_APPROVAL",), "tiep_tuc": ("PAUSED", "FAILED", "WAITING_INFO")}[what]
     hits = [j for j in names.values() if j.status in fit]
-    return hits[0] if len(hits) == 1 else None
+    shown = {m.job_id for m in history}
+    return hits[0] if len(hits) == 1 else _latest([j for j in hits if j.id in shown], history)
 
 
 # ---------- sửa việc đã xong ----------

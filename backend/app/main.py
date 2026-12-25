@@ -613,6 +613,7 @@ class ChatIn(BaseModel):
     text: str = Field("", max_length=4000)
     files: list[str] = Field(default_factory=list, max_length=10)
     phien: str = ""  # mã phiên; rỗng là phiên gần nhất, "moi" là mở phiên mới
+    viec: str = ""  # bấm nút trả lời trên thẻ của việc này
 
 
 def _talk(db, uid, talk_id="") -> Conversation | None:
@@ -667,7 +668,7 @@ def chat_send(body: ChatIn, uid: str = Depends(user_id)):
         talk = _talk(db, uid, body.phien)
         talk_id = talk.id if talk else None
     try:
-        answer = chat.reply(uid, text, [f["id"] for f in files], talk_id)
+        answer = chat.reply(uid, text, [f["id"] for f in files], talk_id, body.viec)
     except ai.AIError as exc:  # lỗi AI thì giữ tin nhắn của giáo viên trong ô nhập để gửi lại
         raise HTTPException(503, "Máy chủ AI đang bận nên MIMI chưa đọc được tin này. Ít phút nữa bấm gửi lại nhé." if exc.kind in ("network", "output", "blocked") else str(exc).replace("Phần đã làm vẫn còn, mai bấm Tiếp tục để chạy nốt.", "Mai bạn nhắn lại nhé."))
     with Session.begin() as db:

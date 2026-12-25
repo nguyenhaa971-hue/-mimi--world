@@ -15,7 +15,7 @@ LESSONS = ("giao_an", "slide")
 SUBJECTS = {"tin hoc": "Tin học", "tin": "Tin học", "toan": "Toán", "ngu van": "Ngữ văn", "tieng viet": "Tiếng Việt", "tieng anh": "Tiếng Anh", "vat li": "Vật lí", "vat ly": "Vật lí", "hoa hoc": "Hóa học", "sinh hoc": "Sinh học", "lich su": "Lịch sử", "dia li": "Địa lí", "dia ly": "Địa lí", "cong nghe": "Công nghệ", "khoa hoc tu nhien": "Khoa học tự nhiên", "giao duc cong dan": "Giáo dục công dân", "dao duc": "Đạo đức", "am nhac": "Âm nhạc", "mi thuat": "Mĩ thuật", "my thuat": "Mĩ thuật"}
 BOOKS = {"ket noi tri thuc( voi cuoc song)?": "Kết nối tri thức với cuộc sống", "chan troi sang tao": "Chân trời sáng tạo", "canh dieu": "Cánh diều"}
 _SUBJECT = "|".join(SUBJECTS)
-_GRADE = rf"\b(?:lop|khoi|(?:{_SUBJECT})(?= \d+\b(?! (?:tiet|cau|de|bai|slide|phut)\b))) (1[0-2]|[1-9])\b"
+_GRADE = rf"\b(?:lop|khoi|(?:{_SUBJECT})(?= \d+\b(?! (?:tiet|cau|de|bai|slide|phut)\b(?! (?:so )?\d| (?:cuoi|giua|thi|kiem)\b)))) (1[0-2]|[1-9])\b"
 _DENIED = rf"\b(?:chu )?(?:khong|ko|k|dau|chang) phai(?: (?:la|o|cua|thuoc|bai|sach|mon|cho))*(?: (?:{_SUBJECT}))?(?: (?:lop|khoi))?(?: \d+)?"
 _FILLER = re.compile(r"\b(no|la|o|nam|thuoc|trong|cua|cho|sach|sgk|giao khoa|bo|nha|nhe|nhen|a|ah|ma|co|chu|day|do|bai|nay|kia|minh|toi|em|mimi|oi|noi|nham|roi|doi|sua|thanh|sang|lai|giup|mon|thi|thoi|phai|dung|uh|u|um|da|vang|ok|xin loi|quen|quen noi|may|hoc|chuong trinh|lop|khoi|qua|the|vay|de|tiet|ay|nhi|phan|tim|di|voi|ben|nam o)\b")
 _DIGITS = {"mot": 1, "hai": 2, "ba": 3, "bon": 4, "nam": 5, "sau": 6, "bay": 7, "tam": 8, "chin": 9, "muoi": 10, "muoi mot": 11, "muoi hai": 12}
@@ -139,12 +139,12 @@ def lesson_grades(user_id: str, name: str, subject: str) -> list[str]:
                 return [d["lop"]]
         for f in db.query(File).filter_by(user_id=user_id, kind="source"):
             m = f.meta or {}
-            if m.get("kin") or not m.get("lop") or not fits(m.get("mon")):
+            if m.get("kin") or not (grade := sources.book_grade(f.name, m)) or not fits(m.get("mon")):
                 continue
             if m.get("muc_luc"):
-                note(m["lop"], max((sources.match_title(name, str(b["so"]) if b["so"] else None, b["ten"]) for b in m["muc_luc"]["bai"]), default=0))
+                note(grade, max((sources.match_title(name, str(b["so"]) if b["so"] else None, b["ten"]) for b in m["muc_luc"]["bai"]), default=0))
             elif not m.get("scan") and f.mime == "application/pdf" and title and sources.find_lesson(f.pages or [], name):
-                note(m["lop"], 0.9)
+                note(grade, 0.9)
         for j in db.query(Job).filter_by(user_id=user_id).order_by(Job.created_at.desc()).limit(40):
             spec = j.data.get("spec") or {}
             if (j.options.get("viec") or "giao_an") in LESSONS and j.data.get("version") and spec.get("ten_bai") and fits(spec.get("mon")):
