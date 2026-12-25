@@ -118,9 +118,9 @@ CHECKING = """- quy_tac_sai: đối chiếu với TỪNG quy tắc Q và Y ở t
 
 
 def by_machine(text: str) -> bool:
-    """Điều máy tự lo: mã năng lực số, dòng địa danh ngày tháng. Không nhờ AI soát, vì AI đòi thêm mà máy lại bỏ đi thì sửa mãi không xong."""
+    """Điều máy tự lo: mã năng lực số, dòng địa danh ngày tháng, khung bảng và tiêu đề cột vốn nằm sẵn trong tệp mẫu. Không nhờ AI soát, vì AI đòi thêm mà máy lại bỏ đi thì sửa mãi không xong."""
     t = norm(text)
-    return about_codes(text) or "dia danh" in t and "ngay" in t
+    return about_codes(text) or "dia danh" in t and "ngay" in t or bool(re.search(r"\bbang (co )?(hai|2|ba|3) cot\b|\btieu de cot\b", t))
 
 
 def about_codes(text: str) -> bool:
@@ -233,6 +233,52 @@ def unbreak(value: str, one_line=False) -> str:
     return "\n".join(out)
 
 
+CODE_LINE = re.compile(r"\s*(?:(?:for|while|if|elif|else|def)\b.*:|[A-Za-z_]\w*(?:\[.+?\])?\s*[-+*/%]?=(?!=)\s*\S.*|print\s*\(.*\)|(?:return|import|from)\s.*|break|continue|pass|#(?!#).*|<[^<>]+>)\s*(?:#.*)?")
+CODE_HEAD = re.compile(r"\s*(?:for\s.+\sin\s.+|while\s.+|(?:el)?if\s.+|else\s*|def\s+\w+\s*\(.*\)\s*):\s*(?:#.*)?")
+
+
+def fence_code(value: str) -> str:
+    """AI viết code Python lẫn trong bài mà quên rào ```: rào lại, không thì Word bỏ mất khoảng thụt đầu dòng."""
+    out, run, inside = [], [], False
+
+    def close():
+        if len(run) > 1 and any(CODE_HEAD.fullmatch(x) for x in run):
+            out.extend(["```", *run, "```"])
+        else:
+            out.extend(run)
+        run.clear()
+    for line in value.split("\n"):
+        if line.strip().startswith("```"):
+            close()
+            inside = not inside
+        elif not inside and line.strip() and "**" not in line[:2] and CODE_LINE.fullmatch(line):
+            run.append(line)
+            continue
+        else:
+            close()
+        out.append(line)
+    close()
+    return "\n".join(out)
+
+
+def flat_code(value: str) -> str:
+    """Dòng for, if, while trong đoạn code mà dòng sau không thụt vào. Trả về dòng đó, không có thì chuỗi rỗng."""
+    inside, head = False, None
+    for line in fence_code(value).split("\n"):
+        if line.strip().startswith("```"):
+            if inside and head:
+                return head.strip()
+            inside, head = not inside, None
+            continue
+        if not inside or not line.strip():
+            continue
+        room = lambda x: len(x.expandtabs(4)) - len(x.expandtabs(4).lstrip())
+        if head and room(line) <= room(head):
+            return head.strip()
+        head = line if CODE_HEAD.fullmatch(line) else None
+    return ""
+
+
 def add_codes(value: str, rule: dict, code: str) -> str:
     """Bài chỉ có một mã năng lực số: điền vào đúng những chỗ mẫu có ghi mã, khỏi nhờ AI."""
     if not rule.get("ma_so") or not value.strip() or value.strip() == EMPTY:
@@ -268,7 +314,7 @@ def tidy(values: dict[str, str], rules: dict[str, dict], codes: set[str]) -> dic
     out = {}
     for sid, value in values.items():
         rule = rules.get(sid) or {}
-        value = unbreak(value, bool(rule.get("mot_dong")))
+        value = fence_code(unbreak(value, bool(rule.get("mot_dong"))))
         lines, code, present = [], False, norm(value)
         for line in value.split("\n"):
             bare = line.strip()
@@ -329,6 +375,8 @@ def faults(values: dict[str, str], slots, rules, codes: set[str], names: dict[st
                 add(sid, "Thiếu " + ", ".join(f"“{x.rstrip(' :.')}”" for x in gone) + " như trong mẫu.")
             elif places != sorted(places):
                 add(sid, "Các bước không theo thứ tự của mẫu.")
+        if head := flat_code(value):
+            add(sid, f"Đoạn code sau dòng “{head[:60]}” mất thụt đầu dòng nên không chạy được. Viết lại đoạn code giữa hai dòng ```, dòng thuộc khối lùi vào 4 dấu cách.")
         if m := JUNK.search(value):
             add(sid, f"Còn chữ giữ chỗ “{m.group(0)[:40]}”.")
     if codes and any(r["ma_so"] for r in rules.values()) and not any(CODE.search(v) for v in values.values()):

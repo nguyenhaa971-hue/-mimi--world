@@ -234,3 +234,15 @@ def test_ma_tran_chep_nham_yeu_cau_can_dat():
     mx = matrix()
     mx["dong"][1]["ycd"] = mx["dong"][0]["ycd"]
     assert "giống hệt nhau" in exam_flow.odd_goals(mx)[0]
+
+
+def test_da_neu_bai_va_so_cau_thi_khong_hoi_lai():
+    said = "ra 1 đề luyện tập 45 phút tin học 10 bài 17 biến và lệnh gán, bài 18 các lệnh vào ra đơn giản, 12 câu trắc nghiệm, 2 câu đúng sai, 1 câu tự luận"
+    raw = chat.quick_exam(said, {})
+    spec = exam_flow.fill_spec(raw, {})
+    assert spec["pham_vi"] == ["Bài 17. Biến và lệnh gán", "Bài 18. Các lệnh vào ra đơn giản"] and exam_flow.missing(spec) == ""
+    assert (spec["so_de_goc"], spec["phut"], spec["lop"]) == (1, 45, "10")
+    assert exam_flow.told_counts(said) == {"nlc": 12, "ds": 2, "tln": 0, "tl": 1}
+    assert exam_flow.told_counts("thêm 2 câu tự luận") == {"tl": 2}
+    assert exam_flow.told_scope("đề tin 6 bài 3 đến bài 5") == ["bài 3 đến bài 5"] and exam_flow.told_scope("bài 1, 2 và 3, 10 câu") == ["Bài 1", "Bài 2", "Bài 3"]
+    assert exam_flow.told_scope("làm đề cuối kì 1 lớp 6") == []

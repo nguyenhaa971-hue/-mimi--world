@@ -344,3 +344,16 @@ def test_model_hong_lien_tiep_thi_nghi_lau_dan(api, fake):
     ai._failures.clear()
     ai._resting.clear()
     assert waits == [10, 30, 60, 60]
+
+
+def test_code_python_giu_thut_dau_dong():
+    _, _, rules = mold()
+    good = "- Chạy thử:\ns = 0\nfor i in range(5):\n    s = s + i\nprint(s)\n- Kết quả là 10"
+    fenced = "- Chạy thử:\n```\ns = 0\nfor i in range(5):\n    s = s + i\nprint(s)\n```\n- Kết quả là 10"
+    assert quy_tac.tidy({"s2": good}, rules, set())["s2"] == fenced == quy_tac.fence_code(fenced)
+    assert quy_tac.flat_code(fenced) == "" and quy_tac.flat_code(good.replace("    ", "")) == "for i in range(5):"
+    assert quy_tac.fence_code("Nếu a = 5 thì sao?\nx = 3") == "Nếu a = 5 thì sao?\nx = 3"
+    blocks, slots, _ = mold()
+    wrong = quy_tac.faults({"s1": "BÀI 5. MẠNG", "s2": good.replace("    ", ""), "s3": GOOD}, slots, rules, set(), {})
+    assert [f["o"] for f in wrong] == ["s2"] and "thụt đầu dòng" in wrong[0]["loi"]
+    assert quy_tac.by_machine("Phần tổ chức thực hiện trình bày trong bảng hai cột") and not quy_tac.by_machine("Câu hỏi mở đầu bằng dấu hỏi")

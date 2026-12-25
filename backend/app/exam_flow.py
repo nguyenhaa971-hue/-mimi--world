@@ -16,7 +16,7 @@ from . import agents, ai, docx_engine, exam_bank, exam_cover, exam_docx, exam_mi
 from .agents import I, S, arr, enum, obj
 from .db import File, Session, now
 from .sources import norm
-from .workflow import AGAIN, DOCX, LEFT_CHOICES, ROUNDS, Runner, _fits
+from .workflow import AGAIN, DOCX, LEFT_CHOICES, PLAN_FILE, ROUNDS, Runner, _fits
 
 VIEC = {"de_thi": "Đề kiểm tra", "ma_tran": "Ma trận", "de_cuong": "Đề cương", "tron_de": "Trộn đề", "bia": "Bìa"}
 ZIP = "application/zip"
@@ -63,6 +63,24 @@ def fill_spec(raw: dict, profile: dict) -> dict:
         "tron_chung": bool(raw.get("tron_chung")), "nam_hoc": raw.get("nam_hoc") or school_year(), "yeu_cau_them": (raw.get("yeu_cau_them") or "").strip()[:2000], "tep": [str(x) for x in raw.get("tep") or []][:10],
         "bo_sach": (profile.get("bo_sach") or "").strip(), "ten_bai": "",
     }
+
+
+def told_scope(text: str) -> list[str]:
+    """Các bài giáo viên nêu trong lời nhờ ra đề: “bài 17 biến và lệnh gán, bài 18”, “bài 3 đến bài 7”."""
+    if m := re.search(r"(?i)\bbài\s*\d+\s*(?:đến|tới|->|-|–)\s*(?:bài\s*)?\d+", text):
+        return [m.group(0).strip()]
+    if m := re.search(r"(?i)\b(?:các )?bài\s*(\d+(?:\s*(?:,|và|;)\s*\d+\b(?!\s*(?:câu|đề|mã|phút|điểm)))+)", text):
+        return [f"Bài {n}" for n in re.findall(r"\d+", m.group(1))]
+    rows = re.findall(r"(?i)\bbài\s*(\d+)\b\s*[.:]?\s*((?:(?!\bbài\s*\d)[^,;.\n])*)", text)
+    return list(dict.fromkeys(f"Bài {n}. {name[:1].upper()}{name[1:]}" if len(name := re.sub(r"(?i)\s+(và|cho|của|môn|lớp|tin học|gồm|có)\s*$", "", re.split(r"(?i)\b(?:môn|lớp|tin học|\d+\s*(?:câu|phút|đề))\b", x)[0].strip())) > 3 else f"Bài {n}" for n, x in rows))
+
+
+def told_counts(text: str) -> dict:
+    """Số câu từng dạng giáo viên nêu. Nêu từ hai dạng trở lên thì dạng không nêu là 0."""
+    t = norm(text)
+    names = {"nlc": r"(?:hoi )?(?:trac nghiem(?! dung)|nhieu lua chon|nlc)", "ds": r"(?:trac nghiem )?dung sai", "tln": r"tra loi ngan", "tl": r"(?:hoi )?tu luan"}
+    found = {k: int(m.group(1)) for k, p in names.items() if (m := re.search(rf"\b(\d{{1,2}}) cau {p}\b", t))}
+    return {k: found.get(k, 0) for k in KINDS} if len(found) > 1 else found
 
 
 def how_many(spec: dict) -> str:
@@ -272,10 +290,10 @@ class ExamRunner(Runner):
         """Phân phối chương trình của lớp này: tên bài, số tiết, yêu cầu cần đạt, vị trí các bài kiểm tra."""
         spec = self.data["spec"]
         with Session() as db:
-            for f in db.query(File).filter_by(user_id=self.user_id, kind="source").order_by(File.created_at.desc()).limit(60):
-                if f.mime != DOCX or not _fits(f, spec):
+            for f in db.query(File).filter(File.user_id == self.user_id, File.kind.in_(("source", "template"))).order_by(File.created_at.desc()).limit(60):
+                if f.mime != DOCX or not _fits(f, spec) or f.kind != "source" and not PLAN_FILE.search(norm(f.name)):
                     continue
-                lines = "".join(f.pages or []).split("\n")
+                lines = "".join(f.pages or sources.extract_pages(f.name, f.content)[1]).split("\n")
                 rows = [x for x in lines if re.search(r"(?i)\bbài\s*\d+\s*[.:]|^\s*chủ đề|kiểm tra|(giữa|cuối) học k|khối|lớp \d", x)]
                 if sum("|" in x and bool(re.search(r"(?i)\bbài\s*\d+\s*[.:]", x)) for x in rows) < 5:
                     continue
@@ -348,7 +366,11 @@ class ExamRunner(Runner):
         sample = self._pick("ma_tran", exact=False)
         old = exam_docx.read_matrix(docx_engine.open_docx(self._content(sample[0]))) if sample else None
         want = {k: exam_docx.total(old, k) for k in KINDS} if old else {"nlc": 12, "ds": 4, "tln": 0, "tl": 2}
+        want |= told_counts(spec["yeu_cau_them"])
         score = old["diem"] if old else {"nlc": 3.0, "ds": 4.0, "tl": 3.0}
+        shares = {"dong": [{"cau": {k: [n, 0, 0] for k, n in want.items()}}], "diem": dict(score)}
+        exam_docx.settle(shares)  # bớt hay thêm dạng câu thì chia lại cho đủ 10 điểm
+        score = shares["diem"]
         plan = self._curriculum()
         guide = self._pick("de_cuong")
         text = docx_engine.plain_text(self._content(guide[0]))[:6000] if guide else ""

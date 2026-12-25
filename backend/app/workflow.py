@@ -586,7 +586,7 @@ class Runner:
         content, slots = self._prepare()
         content = docx_engine.replace_fixed(content, slots, self.data.get("thay_chu") or {})
         own = {s["id"]: self.profile.get(s["tu_dien"], "") for s in slots if s.get("tu_dien")}
-        values = {i: quy_tac.unbreak(v) for i, v in values.items()}
+        values = {i: quy_tac.fence_code(quy_tac.unbreak(v)) for i, v in values.items()}
         return docx_engine.fill(content, slots, {**values, **own}, self._pictures())
 
     def _pictures(self) -> dict[str, tuple[bytes, float]]:

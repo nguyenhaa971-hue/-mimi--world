@@ -126,12 +126,13 @@ def quick_exam(text: str, profile: dict) -> dict | None:
         return None
     from .exam_docx import facts
     f = facts(text)
-    if not f.get("dot") or not f.get("lop"):
+    scope = [] if f.get("dot") else exam_flow.told_scope(text)
+    if not (f.get("dot") or scope) or not f.get("lop"):
         return None
     subjects = {v for k, v in workflow.SUBJECTS.items() if re.search(rf"\b{k}\b", t)} or ({"Tin học"} if re.search(r"\btin\b", t) else set())
     find = lambda pattern: int(m.group(1)) if (m := re.search(pattern, t)) else 0
-    raw = {"viec": viec, "mon": subjects.pop() if len(subjects) == 1 else "", "lop": f["lop"], "dot": f["dot"], "hoc_ki": f.get("hoc_ki"), "nam_hoc": f.get("nam_hoc"),
-           "so_de_goc": find(r"\b(\d) de(?: thi| kiem tra)? goc\b"), "so_ma": find(r"\btron (?:ra |thanh |lay |cho )*(\d{1,2}) (?:ma |de|phien ban)") or find(r"\b(\d{1,2}) (?:ma de|de tron)\b"), "phut": find(r"\b(\d{2,3}) phut\b"), "yeu_cau_them": text.strip()}
+    raw = {"viec": viec, "mon": subjects.pop() if len(subjects) == 1 else "", "lop": f["lop"], "dot": f.get("dot") or "khac", "pham_vi": scope, "hoc_ki": f.get("hoc_ki"), "nam_hoc": f.get("nam_hoc"),
+           "so_de_goc": find(r"\b(\d) de(?: thi| kiem tra)? goc\b") or (1 if re.search(r"\b(1|mot) de\b", t) and not re.search(r"\btron\b", t) else 0), "so_ma": find(r"\btron (?:ra |thanh |lay |cho )*(\d{1,2}) (?:ma |de|phien ban)") or find(r"\b(\d{1,2}) (?:ma de|de tron)\b"), "phut": find(r"\b(\d{2,3}) phut\b"), "yeu_cau_them": text.strip()}
     if viec == "de_thi" and re.search(r"\btron\b", t) and not raw["so_ma"]:
         return None
     spec = exam_flow.fill_spec(raw, profile)
@@ -483,6 +484,8 @@ def _do(user_id, text, attached, profile, answer, what, said, quick, raw, picked
         if raw.get("lop") and not _grounded(user_id, raw["lop"], told, profile, picked, names, history):
             raw["lop"] = ""  # chưa ai nói lớp mấy: để MIMI hỏi, không ra đề theo lớp AI đoán
             said = said if "?" in said else ""
+        if raw.get("dot") not in ("giua", "cuoi") and not raw.get("pham_vi"):
+            raw["pham_vi"] = exam_flow.told_scope("\n".join(told) if isinstance(told, list) else told)  # đã nêu bài nào rồi thì đừng hỏi lại
         spec = exam_flow.fill_spec(raw, profile)
         question = exam_flow.missing(spec)
         if question == exam_flow.how_many(spec):

@@ -238,7 +238,7 @@ WRITING_RULES = """Cách viết noi_dung:
 - Mục có hướng dẫn trả về (trống): không có thông tin thì noi_dung là đúng chữ (trống).
 - Mục "một dòng": trả về cả dòng hoàn chỉnh, giữ nguyên nhãn và dấu câu của mẫu, chỉ thay phần chỗ trống hoặc phần thông tin của bài cũ. Thông tin chưa biết thì giữ nguyên dấu chấm.
 - Mục "đoạn nội dung": không lặp lại đề mục có sẵn trong mẫu. Mỗi ý một dòng, gạch đầu dòng bằng "- ". Tiêu đề nhỏ viết **in đậm**.
-- Cần bảng thì dùng bảng Markdown (| cột | cột |), xuống dòng trong ô bằng <br>. Mã lệnh đặt giữa ba dấu `.
+- Cần bảng thì dùng bảng Markdown (| cột | cột |), xuống dòng trong ô bằng <br>. Đoạn code đặt giữa hai dòng chỉ có ```, mỗi lệnh một dòng, dòng nằm trong for, while, if, else phải lùi vào 4 dấu cách; viết đủ để chạy được.
 - Xuống dòng bằng dấu xuống dòng thật. Không viết <br> ở ngoài bảng Markdown.
 - Viết đủ ý, đủ câu hỏi và đáp án. Không viết "như trên", "tương tự", "v.v." thay cho nội dung."""
 
@@ -375,6 +375,7 @@ MÁY ĐÃ KIỂM TRA, chỗ nào đúng là sai thì sửa trong muc_sua
 Kiểm tra: kiến thức đúng hay sai; đáp án có đúng không (tự giải lại); mục tiêu có hoạt động tương ứng không; tổng thời gian; đúng yêu cầu của giáo viên không; có sót nội dung của bài khác không; có nêu số trang hay chi tiết SGK mà hồ sơ không có không.
 - muc_do "nghiem_trong": sai kiến thức, sai đáp án, lạc bài, thiếu phần bắt buộc, sai yêu cầu. Còn lại là "nen_sua".
 - o_dau: ghi mã mục (ví dụ s12) nếu lỗi nằm trong giáo án, hoặc "Phiếu phần 1 câu 2".
+- Khung bảng, tiêu đề cột, đề mục cố định của mẫu không nằm trong các mục trên vì chương trình giữ sẵn: không báo thiếu những thứ đó.
 - Không có lỗi thì van_de để mảng rỗng. Không bịa lỗi cho có. Góp ý "nen_sua" tối đa 5.
 {checking}
 - muc_sua: với mỗi lỗi nghiem_trong, mỗi quy tắc bị vi phạm và mỗi chỗ máy báo sai trong giáo án, viết lại TRỌN VẸN mục đó sau khi sửa, giữ nguyên thể thức, chữ in đậm và mã hình. phieu_sua: viết lại câu sai trong phiếu, phan và cau đếm từ 1. Mục không có gì phải sửa thì không đưa vào."""
