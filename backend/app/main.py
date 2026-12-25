@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func
 
-from . import agents, ai, chat, config, docx_engine, exam_docx, security, sources, workflow
+from . import agents, ai, chat, config, docx_engine, exam_docx, security, slide_flow, slide_layout, sources, workflow
 from .db import File, Job, JobStep, Message, Session, Setting, UsageLog, User, init_db, now
 
 COOKIE = "mimi_session"
@@ -235,7 +235,7 @@ def _own_file(db, uid, file_id) -> File:
 @app.get("/api/files")
 def list_files(uid: str = Depends(user_id)):
     with Session() as db:
-        files = [_file(f) for f in db.query(File).filter(File.user_id == uid, File.kind != "hinh").order_by(File.created_at.desc())]
+        files = [_file(f) for f in db.query(File).filter(File.user_id == uid, File.kind.notin_(("hinh", slide_flow.SCENE))).order_by(File.created_at.desc())]
     builtin = [{"id": f"builtin:{k}", "name": t["ten"], "meta": {"map": t}} for k, t in workflow.builtin_templates().items()]
     return {"files": files, "builtin": builtin}
 
@@ -443,6 +443,27 @@ def get_job(job_id: str, uid: str = Depends(user_id)):
         out["ai_failed"] = log.count() - out["ai_calls"]
         out["ai_tokens"] = db.query(func.coalesce(func.sum(UsageLog.tokens_in + UsageLog.tokens_out), 0)).filter(UsageLog.job_id == job_id).scalar()
         return out
+
+
+@app.get("/api/jobs/{job_id}/slides/{version}")
+def slides(job_id: str, version: int, uid: str = Depends(user_id)):
+    """Cảnh của từng slide để xem và trình chiếu trên web. Cùng nguồn với tệp PowerPoint."""
+    with Session() as db:
+        f = db.query(File).filter_by(job_id=job_id, user_id=uid, kind=slide_flow.SCENE, version=version).first()
+        if not f:
+            raise HTTPException(404, "Không tìm thấy bản slide này.")
+        return Response(f.content, media_type="application/json")
+
+
+@app.get("/api/slide-assets/{name}")
+def slide_asset(name: str):
+    """Hình robot và phông chữ của slide, không có dữ liệu riêng nên không cần đăng nhập."""
+    if style := {"quicksand-regular.ttf": "Regular", "quicksand-bold.ttf": "Bold"}.get(name):
+        return Response(slide_layout.font_bytes(style), media_type="font/ttf")
+    known = {f"robot_{r}.png" for r in slide_layout.ROBOTS} | {f"do_{p}.png" for p in slide_layout.PROPS}
+    if name not in known:
+        raise HTTPException(404, "Không có hình này.")
+    return FileResponse(slide_layout.ASSETS / name)
 
 
 def _move(uid, job_id, allowed, status, change=lambda job: None):

@@ -58,10 +58,24 @@ Chưa có mẫu riêng thì web dùng một mẫu tạm và ghi rõ là mẫu t�
 - Cần sửa thì nhắn trong khung chat hoặc ở trang công việc. Mỗi lần sửa ra một bản riêng (bản 2, bản 3…), bản cũ vẫn mở lại được. Không sửa được thì web nói lý do và không tạo bản mới.
 - Đã có đề gốc sẵn thì kẹp tệp vào khung chat và nhắn `trộn thành 8 mã`. Tệp cần có bảng đáp án.
 
+## Làm slide bài giảng
+
+Nhắn `làm slide bài 19 tin học 10`, thêm số slide nếu muốn (`làm 25 slide bài 19 tin học 10`), hoặc `soạn giáo án và slide bài 19 tin học 10` để làm cả hai.
+
+- Thỏ Mây mở đúng trang SGK, Mèo Lavender chia bài thành từng slide, Gấu Nâu lo hình và bố cục, Thỏ Mây đối chiếu lại với sách, MIMI kiểm lần cuối rồi mới xuất tệp.
+- Bài tập, câu hỏi về code, nhiệm vụ và phần Hướng dẫn được cắt nguyên từ trang SGK dán vào slide, chữ chìm của sách được xóa cho dễ đọc. Muốn thêm thì nhắn `cắt thêm câu 2 phần Luyện tập trong SGK`.
+- Đã có giáo án của bài đó thì slide đi theo đúng kịch bản của giáo án.
+- Tệp PowerPoint 16:9 sửa được: chữ, bảng, khối sơ đồ, mũi tên và hình là đối tượng riêng, phông Quicksand nhúng sẵn. Đáp án và lời dẫn nằm trong ghi chú của giáo viên.
+- Xem trước và bấm **Trình chiếu** ngay trên web: phím mũi tên để chuyển, Esc để thoát.
+- Trước khi giao, máy kiểm chữ tràn, hình đè, code sai cú pháp, câu hỏi lộ đáp án, sơ đồ thiếu nhánh Đúng/Sai. Chỗ nào còn vướng thì ghi rõ ở mục **Trước khi duyệt**.
+
+Phong cách nằm trong `backend/app/skills/slide.md` (cách dẫn dắt) và `backend/app/slide_layout.py` (màu, phông, bố cục).
+
 ## Chi phí và giới hạn
 
 - Phần mềm không tốn phí. AI dùng bậc miễn phí của Gemini hoặc OpenRouter, hoặc [Ollama](https://ollama.com) chạy ngay trên máy.
 - Một bộ đề tốn khoảng 2 lượt khi có sẵn ma trận, 3 lượt khi đội phải tự lập. Một tin nhắn trò chuyện tốn 1 lượt ngắn; câu giao việc rõ ràng thì không tốn.
+- Một bộ slide thường tốn 2 lượt AI, thêm 1 lượt nếu máy còn thấy lỗi phải sửa. Mỗi lần yêu cầu sửa slide tốn 1 đến 2 lượt.
 - Một giáo án thường tốn 3 lượt AI. Lần đầu dùng một mẫu mới hoặc một cuốn SGK bản scan mới tốn thêm mỗi thứ 1 lượt để đọc. Bạn đặt giới hạn lượt mỗi ngày trong Cài đặt. Hết lượt thì việc tạm dừng, bấm **Tiếp tục** để chạy tiếp từ bước dở.
 - AI có thể sai. Hãy đọc lại trước khi duyệt.
 
@@ -102,6 +116,8 @@ npm run dev                           # cần máy chủ đang chạy ở cổng
 
 Kiểm thử dùng một máy chủ AI giả, không tốn lượt và không gọi ra ngoài. Chỉ chạy một tiến trình máy chủ, vì hàng đợi công việc nằm trong tiến trình đó.
 
+Robot trong slide do dự án tự dựng bằng three.js: `web/robot/robot.js` là mô hình, `web/robot/ve.mjs` vẽ ra các tư thế trong `backend/app/slide_assets`. Phông Quicksand (giấy phép OFL) được chuyển sang dạng nhúng bằng `backend/scripts/make_slide_font.py`. Xem trước trên web và tệp PowerPoint cùng vẽ từ một danh sách khối của `slide_layout.compose`.
+
 ## Chưa có trong bản này
 
-Slide PPTX và Web Slides, dự án, ghi chú, thông báo, bộ nhớ dài hạn, tạo ảnh. Đây là các bước sau của kế hoạch MIMI WORLD.
+Dự án, ghi chú, thông báo, bộ nhớ dài hạn, tạo ảnh. Đây là các bước sau của kế hoạch MIMI WORLD.

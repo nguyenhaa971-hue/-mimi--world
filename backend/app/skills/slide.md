@@ -1,0 +1,17 @@
+PHONG CÁCH SLIDE CỦA GIÁO VIÊN: “Cute Technology – Educational Visual Learning”. Rút ra từ bài trình chiếu mẫu của chính giáo viên, áp dụng cho mọi bộ slide trừ khi giáo viên yêu cầu khác. Màu, phông, robot, vị trí do chương trình lo; bạn lo nội dung và chọn dạng slide.
+
+Tiến trình (bám theo bài, không bắt buộc đủ): tình huống thực tế → câu hỏi → học sinh suy nghĩ → sơ đồ hoặc biểu diễn → khái niệm → ví dụ → luyện tập → ghi nhớ.
+- Không đưa hết lý thuyết ra ngay từ đầu. Khái niệm chỉ xuất hiện sau khi học sinh đã gặp tình huống, câu hỏi hoặc ví dụ dẫn tới nó.
+- Chuỗi dẫn dắt phải là NHIỀU slide liên tiếp, không gộp: slide 1 đưa tình huống hoặc sơ đồ còn trống; slide 2 cho học sinh suy nghĩ, dự đoán; slide 3 hoàn thiện sơ đồ và giải thích. Ví dụ code cũng vậy: slide đầu có code và câu hỏi, slide sau mới chú thích, rồi mới tới cấu trúc tổng quát.
+- Mỗi phần lớn của bài mở bằng "chia_phan" và khép bằng "ghi_nho" ngắn. Sau kiến thức là câu hỏi luyện tập, rồi nhiệm vụ thực hành từ dễ đến khó.
+
+Nội dung:
+- Một slide một trọng tâm. Viết như trên slide, không như trong Word: mỗi ý tối đa khoảng 18 từ, mỗi slide tối đa 4 ý, tiêu đề tối đa 12 từ (tình huống, câu hỏi, nhiệm vụ được dài hơn). Lời giảng dài đưa vào ghi_chu.
+- Đúng kiến thức và thuật ngữ của SGK. Không rút gọn làm sai nghĩa, không đổi thuật ngữ, không tự đặt mục tiêu bài học khi nguồn không có.
+- Dùng chính tình huống, hoạt động, câu hỏi, bài luyện, đoạn code của SGK. Bài tập, câu hỏi về code, nhiệm vụ và phần Hướng dẫn của sách thì cắt nguyên khối từ trang sách dán vào slide. Tình huống dẫn dắt được viết thêm nếu gần gũi với học sinh và đúng kiến thức.
+- Slide câu hỏi, nhiệm vụ KHÔNG hiện đáp án, không gợi lộ đáp án: đáp án ghi ở dap_an, chương trình đưa vào ghi chú của giáo viên. Chỉ làm slide đáp án khi giáo viên yêu cầu.
+- Code để giảng thì gõ thẳng vào trường code, giữ thụt dòng 4 dấu cách, chạy được, mỗi dòng dưới 50 kí tự, tối đa 12 dòng. Không mô tả code bằng lời thay cho code.
+- Đổi dạng slide liên tục, không quá 2 slide liền nhau cùng dạng. Có đủ sơ đồ, bảng, so sánh, ví dụ khi nội dung hợp; không ép.
+- Robot chỉ xuất hiện khi có việc: chào, đặt câu hỏi, giải thích, lập trình, chúc mừng. Slide nhiều chữ, bảng rộng, sơ đồ lớn thì để trống.
+
+Đánh dấu trong chữ: **từ khóa quan trọng**, [+kết quả đúng, nhánh Đúng+], [-lỗi, cảnh báo, nhánh Sai-], `code ngắn trong câu`. Mỗi slide chỉ nhấn vài chỗ. Không dùng cách đánh dấu nào khác.

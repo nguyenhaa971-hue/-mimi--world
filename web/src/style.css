@@ -218,6 +218,24 @@ details ul { padding-left: 20px; margin-top: 8px; display: grid; gap: 6px; }
 .form { display: grid; gap: 16px; max-width: 680px; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 
+/* ---- slide ---- */
+@font-face { font-family: "Slide Quicksand"; src: url("/api/slide-assets/quicksand-regular.ttf") format("truetype"); font-weight: 400; }
+@font-face { font-family: "Slide Quicksand"; src: url("/api/slide-assets/quicksand-bold.ttf") format("truetype"); font-weight: 700; }
+.slides { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.slide { display: block; width: 100%; height: auto; font-family: "Slide Quicksand", sans-serif; background: #fff; }
+.slide text { white-space: pre; }
+.slide .mono { font-family: Consolas, "DejaVu Sans Mono", Menlo, monospace; }
+.slides > .slide { border: 1px solid var(--line); border-radius: 6px; }
+.slide-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.slide-bar .btn:last-child { margin-left: auto; }
+.slide-strip { display: flex; gap: 8px; overflow-x: auto; padding: 4px; }
+.slide-strip button { position: relative; flex: 0 0 148px; padding: 0; border: 2px solid var(--line); border-radius: 6px; overflow: hidden; background: #fff; cursor: pointer; }
+.slide-strip button[aria-current="true"] { border-color: var(--violet); box-shadow: 0 0 0 2px var(--violet); }
+.slide-strip button::after { content: var(--n); position: absolute; right: 0; bottom: 0; padding: 0 6px; font-size: .78rem; font-weight: 700; color: #fff; background: var(--violet); border-top-left-radius: 6px; }
+.slide-note p { white-space: pre-wrap; }
+.show { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: #000; cursor: pointer; outline: 0; }
+.show .slide { width: min(100vw, 177.78vh); }
+
 /* ---- đăng nhập: nhãn vở ---- */
 .login { min-height: 100dvh; display: grid; place-items: center; padding: 24px; background-color: var(--paper); background-image: linear-gradient(#b7c5f1 1px, transparent 1px), linear-gradient(90deg, #b7c5f1 1px, transparent 1px), linear-gradient(var(--line-soft) 1px, transparent 1px), linear-gradient(90deg, var(--line-soft) 1px, transparent 1px); background-size: 48px 48px, 48px 48px, 12px 12px, 12px 12px; }
 .label-card { width: min(420px, 100%); display: grid; gap: 14px; padding: 22px 30px 30px; background: #fff; border: 2px solid var(--violet); outline: 1px solid var(--violet); outline-offset: -8px; border-radius: 4px; }

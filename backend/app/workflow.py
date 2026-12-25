@@ -75,8 +75,11 @@ def _run(job_id: str) -> None:
 def make_runner(job_id: str) -> "Runner":
     with Session() as db:
         job = db.get(Job, job_id)
-        exam = bool(job and job.options.get("viec", "giao_an") != "giao_an")
-    if exam:
+        viec = (job.options.get("viec") or "giao_an") if job else "giao_an"
+    if viec == "slide":
+        from .slide_flow import SlideRunner
+        return SlideRunner(job_id)
+    if viec != "giao_an":
         from .exam_flow import ExamRunner
         return ExamRunner(job_id)
     return Runner(job_id)

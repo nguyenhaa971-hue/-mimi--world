@@ -1,0 +1,240 @@
+"""Làm slide: viết, cắt bài từ SGK, xếp bố cục, tự kiểm, xuất PPTX, xem trên web, sửa thành bản mới."""
+import copy
+import io
+import json
+import re
+
+import pytest
+from conftest import activity, default_answers, make_book, ok, wait
+from pptx import Presentation
+from test_de_thi import send
+
+from app import chat, slide_flow, slide_layout, slide_pptx
+
+CODE = 'n = int(input("Nhập n: "))\nif n % 2 == 0:\n    print("Số chẵn")\nelse:\n    print("Số lẻ")'
+FLOW = {"nut": [{"id": "a", "kieu": "dieu_kien", "chu": "Mật khẩu đúng?"}, {"id": "b", "kieu": "xu_li", "chu": "Vào hệ thống"}, {"id": "c", "kieu": "xu_li", "chu": "Báo lỗi"}, {"id": "d", "kieu": "ket_thuc", "chu": "Kết thúc"}],
+        "noi": [{"tu": "a", "den": "b", "nhan": "Đúng"}, {"tu": "a", "den": "c", "nhan": "Sai"}, {"tu": "b", "den": "d"}, {"tu": "c", "den": "d"}]}
+
+
+def s(kieu, tieu_de, **more):
+    return {"kieu": kieu, "tieu_de": tieu_de, "ghi_chu": "Cô mời cả lớp quan sát.", **more}
+
+
+def deck():
+    return [
+        s("mo_dau", "Bài 5. An toàn thông tin", phu="Tin học 7"),
+        s("tinh_huong", "Bạn An nhận được thư báo trúng thưởng", nhan="Tình huống 1", y=["Vì sao thư này đáng ngờ?"], cau_hoi="Em sẽ làm gì?", robot="suy_nghi"),
+        s("khai_niem", "An toàn thông tin", y=["Là giữ thông tin **không bị lộ**, không bị [-sửa đổi trái phép-]."]),
+        s("so_do", "Kiểm tra mật khẩu", **FLOW),
+        s("bang", "Mật khẩu mạnh và yếu", cot=["Mật khẩu", "Nhận xét"], hang=[["123456", "Yếu"], ["Me0-2026!", "Mạnh"]]),
+        s("vi_du", "Kiểm tra số chẵn, số lẻ", code=CODE, y=["Lệnh nào kiểm tra điều kiện?"], ket_qua="Nhập n: 4\nSố chẵn"),
+        s("cau_hoi", "Hoạt động 1", hinh="h1", dap_an="Phương án B, vì có chữ hoa và số."),
+        s("hinh_sgk", "Cách làm", nhan="HƯỚNG DẪN", hinh="h2", y=["Đọc kĩ địa chỉ người gửi"]),
+        s("nhiem_vu", "Tạo một mật khẩu mạnh", y=["Chọn một câu dễ nhớ", "Thêm số và kí hiệu"], dap_an="Mỗi em một đáp án."),
+        s("ghi_nho", "An toàn thông tin", y=["Không bấm liên kết lạ", "Dùng mật khẩu mạnh"]),
+    ]
+
+
+def slide_answers(slides=None, cuts=None, **over):
+    def answers(kind, prompt, body):
+        if kind in over:
+            return over[kind](prompt) if callable(over[kind]) else over[kind]
+        if kind == "slide_plan":
+            cut = lambda ma, box, loai: {"ma": ma, "loai": loai, "anh": 1, "box_2d": box, "nhan": f"Khung {ma}"}
+            return {"ten_bai_chinh_xac": "Bài 5. An toàn thông tin", "khop_nguon": "co", "chu_de": "CHỦ ĐỀ 3: An toàn", "so_tiet_ppct": 1, "y_chinh": ["An toàn thông tin là gì"], "can_giao_vien_xac_nhan": [], "slide": copy.deepcopy(slides or deck()),
+                    "hinh_sgk": cuts if cuts is not None else [cut("h1", [105, 90, 210, 900], "bai_tap"), cut("h2", [400, 90, 510, 900], "huong_dan")]}
+        if kind == "slide_review":
+            return {"nhan_xet_chung": "Đúng SGK.", "van_de": [], "sua": [], "them": [], "xoa": []}
+        if kind == "slide_revise":
+            return {"sua": [], "them": [], "xoa": [], "tra_loi": ""}
+        return default_answers(kind, prompt, body)
+    return answers
+
+
+def slide_job(api, text="làm slide bài 5 tin học 7"):
+    ok(api.post("/api/files", data={"kind": "source", "mon": "Tin học", "lop": "7"}, files={"file": ("SGK Tin học 7.pdf", make_book())}))
+    return wait(api, send(api, text)["job"]["id"])
+
+
+def output(api, job, version=1):
+    f = next(f for f in job["files"] if f["version"] == version)
+    return Presentation(io.BytesIO(api.get(f"/api/files/{f['id']}/content").content)), f
+
+
+def words(slide):
+    return "\n".join(x.text_frame.text for x in slide.shapes if x.has_text_frame)
+
+
+def kinds(fake):
+    return [k for k, *_ in fake.calls if k.startswith("slide")]
+
+
+def test_nhan_mimi_la_co_slide(api, fake):
+    fake.answers = slide_answers()
+    job = slide_job(api)
+    assert job["status"] == "WAITING_APPROVAL", job["error"]
+    assert [k for k, *_ in fake.calls] == ["slide_plan", "slide_review"] and all(n for *_, n in fake.calls)  # hai lượt AI, lượt nào cũng có ảnh trang sách
+    prs, f = output(api, job)
+    assert f["name"] == "Slide - Bài 5. An toàn thông tin.pptx" and len(job["files"]) == 1
+    slides = list(prs.slides)
+    assert len(slides) == f["meta"]["so_slide"] == 11  # tự thêm slide cảm ơn
+    assert prs.slide_width / prs.slide_height == pytest.approx(16 / 9, abs=0.001)
+    # bài tập và hướng dẫn được cắt từ trang sách, là ảnh riêng có chú thích
+    for n, name in ((6, "Khung h1"), (7, "Khung h2")):
+        assert name in [x.name for x in slides[n].shapes if x._element.tag.endswith("}pic")]
+    # bảng, mũi tên, chữ là đối tượng sửa được
+    assert any(x.has_table for x in slides[4].shapes)
+    assert sum(x._element.tag.endswith("}cxnSp") for x in slides[3].shapes) == 4
+    assert 'print("Số chẵn")' in words(slides[5]).replace("\xa0", " ")
+    # đáp án chỉ nằm trong ghi chú của giáo viên
+    assert "Phương án B" not in words(slides[6]) and "Phương án B" in slides[6].notes_slide.notes_text_frame.text
+    assert [k["nhom"] for k in job["review"]["kiem_dinh"]] == ["Nội dung", "Sư phạm", "Thiết kế", "Kĩ thuật"] and all(k["dat"] for k in job["review"]["kiem_dinh"])
+
+
+def test_xem_tren_web_cung_noi_dung_voi_tep(api, fake):
+    fake.answers = slide_answers()
+    job = slide_job(api)
+    scenes = ok(api.get(f"/api/jobs/{job['id']}/slides/1"))
+    prs, _ = output(api, job)
+    assert slide_pptx.verify(_bytes(prs), scenes) == []
+    for name in {i["anh"] for x in scenes for i in x["khoi"] if i["loai"] == "hinh"}:
+        assert api.get(f"/api/files/{name[4:]}/content" if name.startswith("sgk:") else f"/api/slide-assets/{name}.png").status_code == 200
+    assert api.get("/api/slide-assets/quicksand-bold.ttf").content[:4] == b"\0\1\0\0"
+    assert api.get("/api/slide-assets/Quicksand-OFL.txt").status_code == 404 and api.get("/api/slide-assets/..%2fconfig.py").status_code == 404
+    assert api.get(f"/api/jobs/{job['id']}/slides/9").status_code == 404
+    assert [f["name"][-5:] for f in ok(api.get("/api/files"))["files"] if f["job_id"]] == [".pptx"]  # hình cắt và cảnh không lẫn vào Thư viện
+    api.cookies.clear()
+    assert api.get(f"/api/jobs/{job['id']}/slides/1").status_code == 401
+
+
+def _bytes(prs):
+    out = io.BytesIO()
+    prs.save(out)
+    return out.getvalue()
+
+
+def test_sua_thanh_ban_moi_va_cat_them_tu_sach(api, fake):
+    fake.answers = slide_answers()
+    job = slide_job(api)
+    change = {"sua": [{"so": 3, "slide": s("khai_niem", "An toàn thông tin", y=["Giữ thông tin không bị lộ."])}], "them": [{"sau": 9, "slide": s("cau_hoi", "Luyện tập, câu 2", hinh="h3", dap_an="A")}], "xoa": [],
+              "hinh_moi": [{"ma": "h3", "loai": "bai_tap", "anh": 1, "box_2d": [105, 90, 160, 900], "nhan": "Câu 2"}], "tra_loi": "Đã cắt thêm câu 2."}
+    fake.answers = slide_answers(slide_revise=change)
+    fake.calls.clear()
+    ok(api.post(f"/api/jobs/{job['id']}/revise", json={"text": "slide 3 ngắn lại, cắt thêm câu 2 trong sách"}))
+    job = wait(api, job["id"])
+    assert job["version"] == 2 and kinds(fake) == ["slide_revise"], job["error"]
+    assert any("Thêm slide" in x for x in job["ban"][-1]["da_doi"]) and any("Slide 3" in x for x in job["ban"][-1]["da_doi"])
+    new, old = output(api, job, 2)[0], output(api, job, 1)[0]
+    assert len(new.slides) == len(old.slides) + 1 and "Câu 2" in [x.name for x in new.slides[9].shapes]
+    assert "sửa đổi trái phép" in words(old.slides[2]) and "sửa đổi trái phép" not in words(new.slides[2])
+    assert len(ok(api.get(f"/api/jobs/{job['id']}/slides/1"))) == 11  # bản cũ vẫn mở được
+    assert not job["review"]["kiem_dinh"][0]["dat"]  # sửa xong Thỏ Mây chưa đối chiếu lại thì nói thật
+
+
+def test_khong_sua_duoc_thi_noi_that(api, fake):
+    fake.answers = slide_answers()
+    job = slide_job(api)
+    fake.answers = slide_answers(slide_revise={"sua": [], "them": [], "xoa": [], "khong_lam_duoc": True, "tra_loi": "Nô tài chưa chèn được âm thanh."})
+    ok(api.post(f"/api/jobs/{job['id']}/revise", json={"text": "thêm nhạc vào slide 1"}))
+    job = wait(api, job["id"])
+    assert job["version"] == 1 and "âm thanh" in job["phan_hoi"]["ly_do"]
+
+
+def test_loi_nang_thi_sua_truoc_khi_giao(api, fake):
+    """Code sai cú pháp, câu hỏi lộ đáp án: máy bắt được và nhờ sửa đúng một lượt."""
+    bad = deck()
+    bad[5]["code"] = "if n > 0\n    print(n)"
+    bad[6] = s("cau_hoi", "Mật khẩu nào mạnh?", lua_chon=["123456", "Me0-2026! (đúng)"], dap_an="B")
+    asked = []
+
+    def repair(prompt):
+        asked.append(prompt)
+        return {"sua": [{"so": 6, "slide": deck()[5]}, {"so": 7, "slide": s("cau_hoi", "Mật khẩu nào mạnh?", lua_chon=["123456", "Me0-2026!"], dap_an="B")}], "them": [], "xoa": [], "tra_loi": ""}
+    fake.answers = slide_answers(bad, slide_revise=repair)
+    job = slide_job(api)
+    assert kinds(fake) == ["slide_plan", "slide_review", "slide_revise"], job["error"]
+    assert "sai cú pháp" in asked[0] and "lộ đáp án" in asked[0]
+    prs, _ = output(api, job)
+    assert "(đúng)" not in "".join(map(words, prs.slides)) and all(k["dat"] for k in job["review"]["kiem_dinh"])
+
+
+def test_con_loi_thi_bao_chua_dat(api, fake):
+    bad = deck()
+    bad[5]["code"] = "if n > 0\n    print(n)"
+    fake.answers = slide_answers(bad)
+    job = slide_job(api)
+    assert job["status"] == "WAITING_APPROVAL" and not job["review"]["kiem_dinh"][0]["dat"]
+    assert any("Slide 6" in m and "cú pháp" in m for m in job["review"]["may_kiem"])
+
+
+def test_khung_cat_hong_thi_khong_dan_hinh_sai(api, fake):
+    cuts = [{"ma": "h1", "loai": "bai_tap", "anh": 9, "box_2d": [0, 0, 100, 500], "nhan": "sai trang"}, {"ma": "h2", "loai": "bai_tap", "anh": 1, "box_2d": [0, 0, 1000, 1000], "nhan": "cả trang"}]
+    fixed = {"sua": [{"so": 7, "slide": s("cau_hoi", "Vì sao cần mật khẩu mạnh?", dap_an="Để khó đoán.")}, {"so": 8, "slide": s("quy_trinh", "Cách làm", y=["Đọc người gửi", "Kiểm tra liên kết", "Hỏi người lớn"])}], "them": [], "xoa": [], "tra_loi": ""}
+    fake.answers = slide_answers(cuts=cuts, slide_revise=fixed)
+    job = slide_job(api)
+    prs, _ = output(api, job)
+    assert not any(x.name in ("sai trang", "cả trang") for p in prs.slides for x in p.shapes) and all(k["dat"] for k in job["review"]["kiem_dinh"])
+
+
+def test_da_co_giao_an_thi_slide_theo_kich_ban(api, fake):
+    fake.answers = slide_answers()
+    ok(api.post("/api/files", data={"kind": "source", "mon": "Tin học", "lop": "7"}, files={"file": ("SGK Tin học 7.pdf", make_book())}))
+    first = send(api, "soạn giáo án và slide bài 5 tin học 7")
+    assert wait(api, first["job"]["id"])["status"] == "WAITING_APPROVAL"
+    other = next(j for j in ok(api.get("/api/jobs")) if j["id"] != first["job"]["id"])
+    job = wait(api, other["id"])
+    assert job["viec"] == "slide" and job["status"] == "WAITING_APPROVAL", job["error"]
+    prompt = next(p for k, p, _ in fake.calls if k == "slide_plan")
+    assert "KỊCH BẢN GIÁO ÁN ĐÃ SOẠN" in prompt and activity("Luyện tập", "luyen_tap", 10)["ten"] in prompt
+
+
+def test_chat_ai_hieu_y_lam_slide(api, fake):
+    base = slide_answers()
+    fake.answers = lambda kind, prompt, body: {"tra_loi": "", "hanh_dong": "slide", "phieu": {"loai": "bai_hoc", "ten_bai": "Bài 5", "lop": "7", "mon": "Tin học", "so_slide": 12}} if kind == "chat" else base(kind, prompt, body)
+    job = slide_job(api, "mai thao giảng, cần gì đó chiếu lên cho bài 5 lớp 7")
+    assert job["viec"] == "slide" and job["status"] == "WAITING_APPROVAL", job["error"]
+    assert "12 slide, đúng như giáo viên yêu cầu" in next(p for k, p, _ in fake.calls if k == "slide_plan")
+
+
+@pytest.mark.parametrize("text,want", [
+    ("làm slide bài 19 tin học 10", ("Bài 19", "10", 0, False)), ("mimi ơi làm giúp mình slide bài 20 tin 10 nhé", ("Bài 20", "10", 0, False)), ("làm 25 slide bài 19 tin 10", ("Bài 19", "10", 25, False)),
+    ("làm bài 19 slide tin 10", ("Bài 19", "10", 0, False)), ("soạn giáo án và slide bài 19 tin 10", ("Bài 19", "10", 0, True)), ("làm slide theo giáo án bài 19 tin 10", ("Bài 19", "10", 0, False)),
+    ("làm powerpoint cho bài 7 lớp 6, cắt bài tập trong sgk", ("Bài 7", "6", 0, False)), ("sửa slide 5 ngắn lại", None), ("làm slide đi", None), ("soạn bài 19 tin học 10", None), ("soạn bài 19 tin học 10, không cần slide", None),
+])
+def test_cau_quen_thuoc(text, want):
+    spec = chat.quick_slide(text, {"mon": "Tin học", "lop": "6, 10"})
+    assert (spec and (spec["ten_bai"], spec["lop"], spec["so_slide"], spec["kem_giao_an"])) == want
+
+
+# ---------- bố cục và kiểm tra ----------
+
+def compose(*slides):
+    return slide_layout.compose(list(slides), {"ten_bai": "Bài 1", "ten_ngan": "Bài 1", "chu_de": "", "hinh": {}})
+
+
+def test_slide_qua_day_thi_tach_khong_mat_chu():
+    rows = [[f"kí hiệu {n}", f"ý nghĩa khá dài của hàng số {n} trong bảng này"] for n in range(14)]
+    done, scenes, _ = compose(s("bang", "Bảng dài", cot=["Kí hiệu", "Ý nghĩa"], hang=rows))
+    text = re.sub(r"\s+", "", json.dumps([[r["t"] for l in c for r in l] for x in scenes for i in x["khoi"] if i["loai"] == "bang" for row in i["o"] for c in row], ensure_ascii=False)).replace('","', "")
+    assert sum(x["kieu"] == "bang" for x in done) >= 2 and all(re.sub(r"\s+", "", r[1]) in text for r in rows)
+
+
+def test_khong_day_robot_moi_slide():
+    done, *_ = compose(*[s("vi_du", f"Ví dụ {n}", code="print(1)", robot="lap_trinh") for n in range(6)])
+    assert any(not x["robot"] for x in done)
+
+
+@pytest.mark.parametrize("code,wrong", [("print('a'", True), (CODE, False), ("if <điều kiện>:\n    <khối lệnh>", False), (">>> a = 1\n>>> a > 0\nTrue", False), ("x = 1\nif x < 2 and x > 0\n  print(x)", True)])
+def test_kiem_code(code, wrong):
+    assert bool(slide_flow.code_error(code, {})) == wrong
+
+
+def test_xoa_chu_chim_giu_chu_that():
+    from PIL import Image
+    page = Image.new("RGB", (3, 1), (222, 218, 218))
+    page.putpixel((0, 0), (20, 20, 20))
+    page.putpixel((1, 0), (0, 150, 80))
+    raw = io.BytesIO()
+    page.save(raw, "PNG")
+    out = Image.open(io.BytesIO(slide_layout.whiten(raw.getvalue())))
+    assert [out.getpixel((n, 0)) for n in range(3)] == [(20, 20, 20), (0, 150, 80), (255, 255, 255)]
