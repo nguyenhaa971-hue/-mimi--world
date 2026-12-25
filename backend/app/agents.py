@@ -172,7 +172,7 @@ SCRIPT = obj(
 PICTURES = arr(obj(anh=I, box_2d=arr(I), loai=enum("bai_tap", "doan_code", "hinh_ve", "bang", "ghi_nho"), nhan=S, hinh_thanh_thu=I))
 
 
-def plan_lesson(gw, spec, texts, images, plan="", notes="") -> dict:
+def plan_lesson(gw, spec, texts, images, plan="", codes="", goals="") -> dict:
     """Thỏ Mây chốt kiến thức và Mèo Lavender dựng kịch bản trong cùng một lượt gọi, để trang sách chỉ phải gửi đi một lần."""
     minutes = spec["phut_moi_tiet"]
     total = f"đúng bằng {spec['so_tiet'] * minutes}" if spec["so_tiet"] else f"đúng bằng so_tiet_ppct nhân {minutes}"
@@ -191,7 +191,8 @@ PHẦN 3. hinh_sgk: chọn những vùng trên ảnh trang sách để CẮT RA 
 {_sources(texts)}
 {'Kèm theo là ảnh các trang SGK hoặc tài liệu, theo đúng thứ tự trang. Đọc kỹ từng trang, gồm cả hình, ví dụ, câu hỏi và bài tập.' if images else ''}
 {_plan(plan)}
-
+{f'YÊU CẦU CẦN ĐẠT của Chương trình môn học ở lớp này{chr(10)}{goals}{chr(10)}' if goals else ''}
+{f'BẢNG MÃ NĂNG LỰC SỐ của lớp này (3456/BGDĐT-GDPT){chr(10)}{codes}{chr(10)}' if codes else ''}
 {skill_for(spec)}
 
 PHẦN 1. ho_so
@@ -201,7 +202,7 @@ PHẦN 1. ho_so
 - ten_bai_chinh_xac: tên bài theo nguồn. Không có nguồn thì chép lại tên giáo viên đưa.
 - kien_thuc: từng đơn vị kiến thức theo thứ tự dạy, chi_tiet đủ để viết giáo án (định nghĩa, quy tắc, ví dụ, đáp án), viết cô đọng.
 - bai_tap_sgk: hoạt động, câu hỏi, luyện tập, vận dụng, nhiệm vụ thực hành có trong nguồn, chép đúng đề và tự giải ra đáp án. trang là số trang in trên sách, không thấy thì để rỗng.
-- nang_luc_so: chép nguyên mã và nội dung năng lực số, năng lực AI trong phân phối chương trình (ví dụ "3.1.NC1a. …"). Không có thì để mảng rỗng, không tự nghĩ ra mã.
+{'- yeu_cau_can_dat: chép nguyên văn những dòng của Chương trình môn học ở trên thuộc về đúng bài này, bỏ dòng không liên quan; sau đó mới thêm yêu cầu riêng của bài trong nguồn.' + chr(10) if goals else ''}- nang_luc_so: {'chọn từ BẢNG MÃ ở trên 1 đến 3 mã mà học sinh THẬT SỰ thực hiện trong bài này, mỗi mã một dòng kiểu "3.4.NC1a. …". Không mã nào hợp thì để mảng rỗng.' if codes else 'chép nguyên mã và nội dung năng lực số, năng lực AI trong phân phối chương trình (ví dụ "3.1.NC1a. …"). Không có thì để mảng rỗng, không tự nghĩ ra mã.'}
 - so_tiet_ppct: số tiết của bài theo phân phối chương trình; không có thì ước lượng theo độ dài bài, ít nhất 1.
 
 PHẦN 2. kich_ban
@@ -238,6 +239,7 @@ WRITING_RULES = """Cách viết noi_dung:
 - Mục "một dòng": trả về cả dòng hoàn chỉnh, giữ nguyên nhãn và dấu câu của mẫu, chỉ thay phần chỗ trống hoặc phần thông tin của bài cũ. Thông tin chưa biết thì giữ nguyên dấu chấm.
 - Mục "đoạn nội dung": không lặp lại đề mục có sẵn trong mẫu. Mỗi ý một dòng, gạch đầu dòng bằng "- ". Tiêu đề nhỏ viết **in đậm**.
 - Cần bảng thì dùng bảng Markdown (| cột | cột |), xuống dòng trong ô bằng <br>. Mã lệnh đặt giữa ba dấu `.
+- Xuống dòng bằng dấu xuống dòng thật. Không viết <br> ở ngoài bảng Markdown.
 - Viết đủ ý, đủ câu hỏi và đáp án. Không viết "như trên", "tương tự", "v.v." thay cho nội dung."""
 
 
@@ -360,7 +362,7 @@ def review(gw, spec, brief, names: dict, slots, worksheet_, facts: list[str], ru
 HỒ SƠ KIẾN THỨC
 {_j(brief)}
 
-GIÁO ÁN, mỗi mục bắt đầu bằng << mã · tên mục >>. Mã dạng [[h1]] là hình cắt từ SGK.
+GIÁO ÁN, mỗi mục bắt đầu bằng << mã · tên mục >>. Mã dạng [[h1]] là hình cắt từ SGK do chương trình tự dán, không phải lỗi.
 {_content(slots, names)}
 
 PHIẾU HỌC TẬP
@@ -395,7 +397,7 @@ def recheck(gw, spec, brief, names: dict, slots: dict, worksheet_, pending: list
 HỒ SƠ KIẾN THỨC
 {_j(brief)}
 
-CÁC MỤC CẦN ĐỐI CHIẾU, mỗi mục bắt đầu bằng << mã · tên mục >>. Mã dạng [[h1]] là hình cắt từ SGK.
+CÁC MỤC CẦN ĐỐI CHIẾU, mỗi mục bắt đầu bằng << mã · tên mục >>. Mã dạng [[h1]] là hình cắt từ SGK do chương trình tự dán, không phải lỗi.
 {_content(slots, names) or 'không có'}
 {f'{chr(10)}PHIẾU HỌC TẬP{chr(10)}{_j(worksheet_)}' if worksheet_ else ''}
 

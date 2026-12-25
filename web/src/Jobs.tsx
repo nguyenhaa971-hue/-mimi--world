@@ -105,7 +105,7 @@ export function JobView({ id, onChange }: { id: string; onChange: () => void }) 
                 {job.review.may_kiem.map((m) => <li className="warn" key={m}>{m}</li>)}
                 {serious.map((v, i) => <li className="bad" key={i}><b>{v.o_dau}:</b> {v.van_de}<small>Gợi ý: {v.cach_sua}</small></li>)}
                 {job.confirm.map((c) => <li className="warn" key={c}>Cần bạn xác nhận: {c}</li>)}
-                {(job.review.da_sua?.length ?? 0) > 0 && <li className="warn">Thỏ Mây tìm ra và đã sửa {job.review.da_sua!.length} lỗi nặng. Bạn xem lại những chỗ này:{job.review.da_sua!.map((t) => <small key={t}>{t}</small>)}</li>}
+                {(job.review.da_sua?.length ?? 0) > 0 && <li className="ok">Thỏ Mây tìm ra lỗi và đã sửa ở {job.review.da_sua!.length} chỗ.<details><summary>Xem đã sửa gì</summary>{job.review.da_sua!.map((t) => <small key={t}>{t}</small>)}</details></li>}
                 {job.review.chua_soat && <li className="warn">Bản này vừa sửa theo ý bạn, Thỏ Mây chưa soát lại.</li>}
                 {serious.length === 0 && !job.review.da_sua?.length && !job.review.chua_soat && <li className="ok">{job.viec === "tron_de" ? "Máy đã đối chiếu từng câu của mỗi mã với đề gốc, đáp án khớp." : job.viec === "ma_tran" ? "Máy đã cộng lại số câu và điểm, khớp 10 điểm." : job.viec === "anh_word" ? job.options?.noi_doc !== "ai" ? "Chữ trong tệp Word khớp với những gì máy đọc được. Bạn dò lại số, ngày tháng, tên người với bản gốc nhé." : "Chữ trong tệp Word khớp với bản chép. AI vẫn có thể nhìn nhầm chữ mờ, bạn dò lại số, ngày tháng và tên người nhé." : job.viec === "slide" ? "Thỏ Mây không còn thấy lỗi nặng. AI vẫn có thể sót, bạn lướt lại từng slide trước khi dạy nhé." : "Thỏ Mây không còn thấy lỗi nặng về kiến thức hay đáp án. AI vẫn có thể sót, bạn đọc lại một lượt nhé."}</li>}
               </ul>
@@ -154,15 +154,18 @@ function Originals({ list }: { list: Job["anh"] }) {
   );
 }
 
-/* Từng điều đã đối chiếu với mẫu. Có điều chưa đạt thì mở sẵn */
+/* Từng điều đã đối chiếu với mẫu. Chỉ bày sẵn điều chưa đạt, điều đã đạt thì gập lại */
 function CompareList({ c }: { c: Compared }) {
-  const bad = c.dong.filter((r) => !r.dat).length;
-  const groups = ([["Máy đo từ tệp Word", c.dong.filter((r) => !r.tu)], ["Cách viết rút từ mẫu", c.dong.filter((r) => r.tu === "mau" || r.tu === "ban")], ["Lời dặn của bạn", c.dong.filter((r) => r.tu === "yeu_cau")]] as const).filter(([, rows]) => rows.length);
+  const bad = c.dong.filter((r) => !r.dat), good = c.dong.filter((r) => r.dat);
+  const groups = ([["Máy đo từ tệp Word", good.filter((r) => !r.tu)], ["Cách viết rút từ mẫu", good.filter((r) => r.tu === "mau" || r.tu === "ban")], ["Lời dặn của bạn", good.filter((r) => r.tu === "yeu_cau")]] as const).filter(([, rows]) => rows.length);
   return (
-    <details className="compare" open={bad > 0}>
-      <summary>{bad ? `${bad} trong ${c.dong.length} điều đối chiếu chưa đạt` : `Đã đối chiếu ${c.dong.length} điều${c.mau ? ` với mẫu “${c.mau}”` : ""}, đều đạt`}</summary>
-      {groups.map(([name, rows]) => <div key={name}><b>{name}</b><ul className="checks">{rows.map((r) => <li key={r.ten} className={r.dat ? "ok" : "bad"}>{r.ten}{r.ghi && <small>{r.ghi}</small>}</li>)}</ul></div>)}
-    </details>
+    <div className="compare">
+      {bad.length > 0 && <><b>{bad.length} điều còn khác mẫu, bạn xem giúp</b><ul className="checks">{bad.map((r) => <li key={r.ten} className="bad">{r.ten}{r.ghi && <small>{r.ghi}</small>}</li>)}</ul></>}
+      {good.length > 0 && <details>
+        <summary>{bad.length ? `${good.length} điều khác đã đạt` : `Đã đối chiếu ${good.length} điều${c.mau ? ` với mẫu “${c.mau}”` : ""}, đều đạt`}</summary>
+        {groups.map(([name, rows]) => <div key={name}><b>{name}</b><ul className="checks">{rows.map((r) => <li key={r.ten} className="ok">{r.ten}{r.ghi && <small>{r.ghi}</small>}</li>)}</ul></div>)}
+      </details>}
+    </div>
   );
 }
 

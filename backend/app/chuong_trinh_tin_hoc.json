@@ -1,0 +1,481 @@
+{
+ "nguon": "Chương trình giáo dục phổ thông môn Tin học (Thông tư 32/2018/TT-BGDĐT)",
+ "lop": {
+  "3": {
+   "Chủ đề A. Máy tính và em": [
+    "Nêu được ví dụ đơn giản minh hoạ cho vai trò quan trọng của thông tin thu nhận hàng ngày đối với việc ra quyết định của con người. Nhận biết được trong ví dụ của giáo viên, cái gì là thông tin và đâu là quyết định.",
+    "Nhận biết được ba dạng thông tin hay gặp: chữ, âm thanh, hình ảnh. Nhận ra được trong ví dụ của giáo viên: Thông tin thu nhận và được xử lí là gì, kết quả của xử lí là hành động hay ý nghĩ gì. Nêu được ví dụ minh hoạ cho nhận xét: Bộ óc của con người là một bộ phận xử lí thông tin.",
+    "Nêu được ví dụ minh hoạ cho nhận xét: Cuộc sống quanh ta có những máy móc tiếp nhận thông tin để quyết định hành động. Nhận ra được trong ví dụ của giáo viên, máy đã xử lí thông tin nào và kết quả xử lí ra sao.",
+    "Nhận diện và phân biệt được hình dạng thường gặp của những máy tính thông dụng như máy tính để bàn, máy tính xách tay, máy tính bảng, điện thoại thông minh cùng các thành phần cơ bản của chúng (màn hình, thân máy, bàn phím, chuột).",
+    "Nêu được sơ lược về chức năng của bàn phím và chuột, màn hình và loa. Nhận biết được màn hình cảm ứng của máy tính bảng, điện thoại thông minh,... cũng là thiết bị tiếp nhận thông tin vào.",
+    "Cầm được chuột đúng cách, thực hiện được các thao tác cơ bản: di chuyển, nháy, nháy đúp, kéo thả chuột.",
+    "Khởi động được máy tính. Kích hoạt được một phần mềm ứng dụng. Ra khỏi được hệ thống đang chạy theo đúng cách. Nêu được ví dụ cụ thể về những thao tác không đúng cách sẽ gây tổn hại cho thiết bị khi sử dụng.",
+    "Biết và ngồi đúng tư thế khi làm việc với máy tính, biết vị trí phù hợp của màn hình (với mắt, với nguồn sáng trong phòng,...). Nêu được tác hại của việc ngồi sai tư thế hoặc sử dụng máy tính quá thời gian quy định cho lứa tuổi. Nhận ra được tư thế ngồi sai khi làm việc với máy tính.",
+    "Biết thực hiện quy tắc an toàn về điện, có ý thức đề phòng tai nạn về điện khi sử dụng máy tính.",
+    "Chỉ ra được khu vực chính của bàn phím và nêu được tên các hàng phím.",
+    "Biết vị trí đặt các ngón tay trên hàng phím cơ sở và thực hiện được thao tác gõ các phím ở hàng cơ sở, hàng trên, hàng dưới đúng quy định của cách gõ bàn phím."
+   ],
+   "Chủ đề B. Mạng máy tính và Internet": [
+    "Nêu được ví dụ về tin tức và chương trình giải trí có thể xem được khi truy cập Internet (như xem tin dự báo thời tiết, nghe ca nhạc,...).",
+    "Nêu được ví dụ thông tin nào đó không có sẵn trong máy tính đang sử dụng nhưng có thể tìm thấy trên Internet.",
+    "Biết được không phải thông tin nào trên Internet cũng phù hợp với lứa tuổi."
+   ],
+   "Chủ đề C. Tổ chức lưu trữ, tìm kiếm và trao đổi thông tin": [
+    "Giải thích được nếu sắp xếp những gì ta có một cách hợp lí thì khi cần sẽ tìm được nhanh hơn.",
+    "Sắp xếp được đồ vật hay dữ liệu hợp lí theo một số yêu cầu cụ thể. Ví dụ: xếp một số mảnh bìa có ghi chữ cái theo thứ tự abc; xếp sách vở vào một ngăn tủ, xếp ảnh vào một ngăn tủ khác, quần áo vào ngăn khác nữa, trong ngăn tủ lớn xếp sách có thể chia làm các ngăn nhỏ hơn (ngăn chứa sách, ngăn chứa vở, ngăn chứa truyện,...).",
+    "Nêu được cách tìm đúng và nhanh đối tượng cần tìm dựa trên sự sắp xếp.",
+    "Biết được có thể biểu diễn một sắp xếp, phân loại cụ thể bằng sơ đồ hình cây.",
+    "Nhận biết được tệp, thư mục và ổ đĩa.",
+    "Mô tả sơ lược được vai trò của cấu trúc cây thư mục trong việc lưu các tệp và các thư mục.",
+    "Tìm hiểu được cấu trúc cây của một thư mục để biết nó chứa những thư mục con nào, những tệp nào.",
+    "Thực hiện được việc tạo, xoá, đổi tên thư mục.",
+    "Tìm được tệp ở thư mục cho trước theo yêu cầu."
+   ],
+   "Chủ đề D. Đạo đức, pháp luật và văn hoá trong môi trường số": [
+    "Biết được thông tin cá nhân và gia đình có thể được lưu trữ và trao đổi nhờ máy tính.",
+    "Có ý thức bảo vệ thông tin cá nhân và gia đình khi giao tiếp qua máy tính; biết được việc người xấu có thể lợi dụng những thông tin này gây hại cho em và gia đình."
+   ],
+   "Chủ đề E. Ứng dụng tin học": [
+    "Nhận biết được biểu tượng của phần mềm trình chiếu và kích hoạt được bằng cách nháy chuột vào biểu tượng.",
+    "Tạo được tệp trình chiếu, gõ được một vài dòng văn bản đơn giản không dấu, đưa được ảnh vào một trang chiếu, lưu và đặt được tên cho tệp trình chiếu.",
+    "Nhận thấy nhờ sử dụng máy tính mà con người quan sát được và biết thêm về thế giới tự nhiên một cách sinh động và trực quan. Ví dụ: Máy tính giúp quan sát về loài vật, về Trái Đất quay quanh Mặt Trời.",
+    "Kể lại được những gì quan sát đã đem lại thêm hiểu biết mới.",
+    "Cầm chuột đúng cách.",
+    "Thực hiện được các thao tác với chuột: di chuyển con trỏ chuột, kéo thả chuột, nháy nút chuột, nháy đúp, sử dụng nút cuộn của chuột.",
+    "Nhận thấy phần mềm đã hướng dẫn thao tác đúng với chuột máy tính."
+   ],
+   "Chủ đề F. Giải quyết vấn đề với sự trợ giúp của máy tính": [
+    "Nêu được một số công việc hàng ngày được thực hiện theo từng bước, mỗi bước là một việc nhỏ hơn, các bước phải được sắp xếp thứ tự.",
+    "Nhận biết được việc chia một nhiệm vụ lớn thành những nhiệm vụ nhỏ hơn là để dễ hiểu và dễ thực hiện hơn.",
+    "Nêu được ví dụ về một việc thường làm có thể chia thành những việc nhỏ hơn, chẳng hạn làm một phép tính hay chuẩn bị cặp sách trước khi đi học có thể gồm một số bước.",
+    "Sử dụng được cách nói “Nếu... Thì...” thể hiện quyết định thực hiện một việc hay không tuỳ thuộc vào một điều kiện có được thoả mãn hay không.",
+    "Phát biểu được nhiệm vụ đặt ra bằng cách xác định những gì đã cho trước, cần làm gì hay cần tạo ra sản phẩm số nào.",
+    "Chia được một công việc cụ thể thành những việc nhỏ hơn, trong đó có những việc có thể thực hiện với trợ giúp của máy tính.",
+    "Thực hiện được nhiệm vụ do giáo viên đặt ra, có sử dụng máy tính."
+   ]
+  },
+  "4": {
+   "Chủ đề A. Máy tính và em": [
+    "Nêu được tên một số thiết bị phần cứng và phần mềm đã biết.",
+    "Nêu được sơ lược về vai trò của phần cứng, phần mềm và mối quan hệ phụ thuộc lẫn nhau giữa chúng.",
+    "Nêu được ví dụ cụ thể về một số thao tác không đúng sẽ gây ra lỗi cho phần cứng và phần mềm trong quá trình sử dụng máy tính.",
+    "Giải thích được lợi ích của việc gõ bàn phím đúng cách.",
+    "Biết vị trí đặt các ngón tay trên hàng phím số và thực hiện được thao tác gõ đúng cách.",
+    "Gõ được đúng cách một đoạn văn bản ngắn khoảng 50 từ."
+   ],
+   "Chủ đề B. Mạng máy tính và Internet": [
+    "Nhận biết và phân biệt được các loại thông tin chính trên trang web: văn bản, hình ảnh, âm thanh, siêu văn bản.",
+    "Giải thích được sơ lược tác hại khi trẻ em cố tình truy cập vào những trang web không phù hợp lứa tuổi và không nên xem."
+   ],
+   "Chủ đề C. Tổ chức lưu trữ, tìm kiếm và trao đổi thông tin": [
+    "Xác định được chủ đề (từ khoá) của thông tin cần tìm.",
+    "Biết cách dùng máy tìm kiếm để tìm thông tin theo chủ đề (từ khoá).",
+    "Thực hiện được việc tìm kiếm thông tin trên Internet có sự trợ giúp của giáo viên hoặc phụ huynh.",
+    "Thực hiện được các thao tác cơ bản với thư mục và tệp: tạo và xoá thư mục, xoá tệp, di chuyển một thư mục hay một tệp vào trong thư mục khác, sao chép thư mục và tệp, đổi tên tệp.",
+    "Nêu được tác hại khi thao tác nhầm, từ đó có ý thức cẩn thận khi thực hiện những thao tác nêu trên."
+   ],
+   "Chủ đề D. Đạo đức, pháp luật và văn hoá trong môi trường số": [
+    "Nêu được một vài ví dụ cụ thể về phần mềm miễn phí và phần mềm không miễn phí.",
+    "Biết rằng chỉ được sử dụng phần mềm có bản quyền khi được phép."
+   ],
+   "Chủ đề E. Ứng dụng tin học": [
+    "Thực hiện được thành thạo việc kích hoạt và ra khỏi phần mềm trình chiếu.",
+    "Tạo được tệp trình chiếu đơn giản (khoảng 4 trang) có chữ hoa và chữ thường, có ảnh, có sử dụng công cụ gạch đầu dòng. Biết lưu tệp sản phẩm vào đúng thư mục theo yêu cầu.",
+    "Định dạng được kiểu, màu, kích thước chữ cho văn bản trên trang chiếu.",
+    "Sử dụng được một vài hiệu ứng chuyển trang đơn giản.",
+    "Nhận biết được biểu tượng của phần mềm soạn thảo văn bản và kích hoạt được bằng chuột.",
+    "Soạn thảo được văn bản tiếng Việt có chữ hoa, có dấu và lưu trữ được vào thư mục theo yêu cầu. Mở được tệp có sẵn, đặt và đổi được tên tệp.",
+    "Đưa được hình ảnh vào văn bản.",
+    "Chỉnh sửa được văn bản với các thao tác chọn, xoá, sao chép, di chuyển một đoạn văn bản.",
+    "Nêu được ví dụ minh hoạ việc sử dụng phần mềm máy tính hoặc video giúp biết thêm những thông tin sinh động về lịch sử, văn hoá.",
+    "Kể lại được điều quan sát và biết thêm qua sử dụng công cụ đa phương tiện.",
+    "Nhận thấy được phần mềm có thể giúp tập gõ đúng cách, có thể “hướng dẫn” luyện gõ bằng hệ thống bảng chọn và các thông báo.",
+    "Quen được với giao diện của phần mềm luyện gõ và tập gõ được theo yêu cầu thấp nhất, ví dụ như tập gõ phím Shift tạo chữ hoa, các dấu và các số."
+   ],
+   "Chủ đề F. Giải quyết vấn đề với sự trợ giúp của máy tính": [
+    "Nhận ra được chương trình máy tính qua các trò chơi.",
+    "Nêu được ví dụ cụ thể về sử dụng chương trình máy tính để diễn tả ý tưởng, câu chuyện theo từng bước.",
+    "Tự thiết lập và tạo được chương trình đơn giản, ví dụ điều khiển một nhân vật chuyển động trên màn hình."
+   ]
+  },
+  "5": {
+   "Chủ đề A. Máy tính và em": [
+    "Nêu được ví dụ máy tính giúp giải trí, học tập, tìm kiếm, trao đổi thông tin, hợp tác với bạn bè và tạo ra sản phẩm số theo ý tưởng của bản thân.",
+    "Thể hiện được mong muốn biết sử dụng máy tính thành thạo để làm được nhiều việc hơn."
+   ],
+   "Chủ đề B. Mạng máy tính và Internet": [
+    "Tìm được trên website cho trước những thông tin phù hợp và có ích cho nhiệm vụ đặt ra.",
+    "Hợp tác, chia sẻ được thông tin với các bạn trong nhóm để hoàn thành công việc được giao."
+   ],
+   "Chủ đề C. Tổ chức lưu trữ, tìm kiếm và trao đổi thông tin": [
+    "Giải thích được sự cần thiết, tầm quan trọng của việc thu thập và tìm kiếm thông tin trong giải quyết vấn đề.",
+    "Tìm kiếm và chọn được thông tin phù hợp với vấn đề cần giải quyết.",
+    "Thể hiện được sự hợp tác với người khác để giải quyết vấn đề cụ thể.",
+    "Tạo được các thư mục với cấu trúc cây hợp lí.",
+    "Sử dụng được công cụ tìm kiếm trên máy tính để tìm các thư mục và các tệp."
+   ],
+   "Chủ đề D. Đạo đức, pháp luật và văn hoá trong môi trường số": [
+    "Giải thích được một số khái niệm liên quan đến bản quyền nội dung thông tin.",
+    "Nhận biết và giải thích sơ lược được một số vấn đề đạo đức và tính hợp lệ của việc truy cập nội dung, việc bảo mật thông tin.",
+    "Thể hiện được sự tôn trọng tính riêng tư và bản quyền nội dung thông tin.",
+    "Thể hiện được sự không đồng tình với hiện tượng sai trái, gian dối trong học tập và đời sống như xem thư riêng hay sao chép tệp của bạn khi chưa được sự đồng ý,…"
+   ],
+   "Chủ đề E. Ứng dụng tin học": [
+    "Thực hiện thành thạo các thao tác chọn, xoá, sao chép, di chuyển một đoạn văn bản.",
+    "Định dạng được kí tự để trình bày văn bản đẹp hơn: chọn kiểu, kích thước, màu sắc cho chữ.",
+    "Đưa được hình ảnh vào trong văn bản một cách thành thạo. Tạo được sản phẩm số đơn giản nhờ sử dụng phần mềm đồ hoạ, ví dụ thiệp chúc mừng để tặng người thân nhân một dịp đặc biệt. Tạo được sản phẩm thủ công theo video hướng dẫn, ví dụ: gấp giấy, tạo đồ dùng tiện lợi cho gia đình,..."
+   ],
+   "Chủ đề F. Giải quyết vấn đề với sự trợ giúp của máy tính": [
+    "Nêu được ví dụ cụ thể mô tả các cấu trúc tuần tự, lặp, rẽ nhánh và sử dụng được các cấu trúc điều khiển này trong một số chương trình đơn giản.",
+    "Sử dụng được biến nhớ và biểu thức trong một số chương trình đơn giản.",
+    "Hợp tác được theo nhóm để viết kịch bản và chương trình thể hiện kịch bản."
+   ]
+  },
+  "6": {
+   "Chủ đề A. Máy tính và cộng đồng": [
+    "Phân biệt được thông tin với vật mang tin.",
+    "Nhận biết được sự khác nhau giữa thông tin và dữ liệu.",
+    "Nêu được ví dụ minh hoạ mối quan hệ giữa thông tin và dữ liệu.",
+    "Nêu được ví dụ minh hoạ tầm quan trọng của thông tin.",
+    "Giải thích được máy tính là công cụ hiệu quả để thu thập, lưu trữ, xử lí và truyền thông tin. Nêu được ví dụ minh hoạ cụ thể.",
+    "Nêu được các bước cơ bản trong xử lí thông tin.",
+    "Giải thích được có thể biểu diễn thông tin chỉ với hai kí hiệu 0 và 1.",
+    "Biết được bit là đơn vị nhỏ nhất trong lưu trữ thông tin.",
+    "Nêu được tên và độ lớn (xấp xỉ theo hệ thập phân) của các đơn vị cơ bản đo dung lượng thông tin: Byte, KB, MB, GB, quy đổi được một cách gần đúng giữa các đơn vị đo lường này. Ví dụ: 1KB bằng xấp xỉ 1 ngàn byte, 1 MB xấp xỉ 1 triệu byte, 1 GB xấp xỉ 1 tỉ byte.",
+    "Nêu được sơ lược khả năng lưu trữ của các thiết bị nhớ thông dụng như đĩa cứng, USB, CD, thẻ nhớ, …"
+   ],
+   "Chủ đề B. Mạng máy tính và Internet": [
+    "Nêu được khái niệm và lợi ích của mạng máy tính.",
+    "Nêu được ví dụ cụ thể về trường hợp mạng không dây tiện dụng hơn mạng có dây.",
+    "Nêu được các thành phần chủ yếu của một mạng máy tính (máy tính và các thiết bị kết nối) và tên của một vài thiết bị mạng cơ bản như máy tính, cáp nối, Switch, Access Point,...",
+    "Giới thiệu tóm tắt được các đặc điểm và ích lợi chính của Internet."
+   ],
+   "Chủ đề C. Tổ chức lưu trữ, tìm kiếm và trao đổi thông tin": [
+    "Trình bày được sơ lược về các khái niệm WWW, website, địa chỉ của website, trình duyệt.",
+    "Xem và nêu được những thông tin chính trên trang web cho trước.",
+    "Khai thác được thông tin trên một số trang web thông dụng như tra từ điển, xem thời tiết, tin thời sự,...",
+    "Nêu được công dụng của máy tìm kiếm.",
+    "Xác định được từ khoá ứng với một mục đích tìm kiếm cho trước.",
+    "Nêu được những ưu, nhược điểm cơ bản của dịch vụ thư điện tử so với các phương thức liên lạc khác.",
+    "Biết cách đăng kí tài khoản thư điện tử, thực hiện được một số thao tác cơ bản: đăng nhập tài khoản email, soạn và gửi email, thoát ra."
+   ],
+   "Chủ đề D. Đạo đức, pháp luật và văn hoá trong môi trường số": [
+    "Giới thiệu được sơ lược về một số tác hại và nguy cơ bị hại khi tham gia Internet. Nêu và thực hiện được một số biện pháp phòng ngừa cơ bản với sự hướng dẫn của giáo viên.",
+    "Trình bày được tầm quan trọng của sự an toàn và hợp pháp của thông tin cá nhân và tập thể, nêu được ví dụ minh hoạ.",
+    "Bảo vệ được thông tin và tài khoản cá nhân với sự hỗ trợ của người lớn.",
+    "Nêu được một vài cách thông dụng để chia sẻ thông tin của bản thân và tập thể sao cho an toàn và hợp pháp.",
+    "Nhận diện được một số thông điệp (chẳng hạn email, yêu cầu kết bạn, lời mời tham gia câu lạc bộ,...) lừa đảo hoặc mang nội dung xấu."
+   ],
+   "Chủ đề E. Ứng dụng tin học": [
+    "Trình bày được tác dụng của công cụ căn lề, định dạng, tìm kiếm, thay thế trong phần mềm soạn thảo văn bản.",
+    "Thực hiện được việc định dạng văn bản, trình bày trang văn bản và in.",
+    "Sử dụng được công cụ tìm kiếm và thay thế của phần mềm soạn thảo.",
+    "Trình bày được thông tin ở dạng bảng.",
+    "Soạn thảo được văn bản phục vụ học tập và sinh hoạt hàng ngày.",
+    "Nêu được các chức năng đặc trưng của những phần mềm soạn thảo văn bản.",
+    "Sắp xếp được một cách logic và trình bày được dưới dạng sơ đồ tư duy các ý tưởng, khái niệm.",
+    "Giải thích được lợi ích của sơ đồ tư duy, nêu được nhu cầu sử dụng phần mềm sơ đồ tư duy trong học tập và trao đổi thông tin.",
+    "Sử dụng được phần mềm để tạo sơ đồ tư duy đơn giản phục vụ học tập và trao đổi thông tin."
+   ],
+   "Chủ đề F. Giải quyết vấn đề với sự trợ giúp của máy tính": [
+    "Diễn tả được sơ lược khái niệm thuật toán, nêu được một vài ví dụ minh hoạ.",
+    "Mô tả được thuật toán đơn giản có các cấu trúc tuần tự, rẽ nhánh và lặp dưới dạng liệt kê hoặc sơ đồ khối.",
+    "Biết được chương trình là mô tả một thuật toán để máy tính “hiểu” và thực hiện được."
+   ]
+  },
+  "7": {
+   "Chủ đề A. Máy tính và cộng đồng": [
+    "Biết và nhận ra được các thiết bị vào – ra có nhiều loại, hình dạng khác nhau, biết được chức năng của mỗi loại thiết bị này trong thu thập, lưu trữ, xử lí và truyền thông tin.",
+    "Thực hiện đúng các thao tác với các thiết bị thông dụng của máy tính. Nêu được ví dụ cụ thể về những thao tác không đúng cách sẽ gây ra lỗi cho các thiết bị và hệ thống xử lí thông tin.",
+    "Giải thích được sơ lược chức năng điều khiển và quản lí của hệ điều hành, qua đó phân biệt được hệ điều hành với phần mềm ứng dụng.",
+    "Nêu được tên một số phần mềm ứng dụng đã sử dụng.",
+    "Giải thích được phần mở rộng của tên tệp cho biết tệp thuộc loại gì, nêu được ví dụ minh hoạ.",
+    "Thao tác thành thạo với tệp và thư mục: tạo, sao chép, di chuyển, đổi tên, xoá tệp và thư mục.",
+    "Biết được tệp chương trình cũng là dữ liệu, có thể được lưu trữ trong máy tính.",
+    "Nêu được ví dụ về biện pháp bảo vệ dữ liệu như sao lưu, phòng chống virus,..."
+   ],
+   "Chủ đề C. Tổ chức lưu trữ, tìm kiếm và trao đổi thông tin": [
+    "Nêu được một số chức năng cơ bản của mạng xã hội. Nhận biết được một số website là mạng xã hội.",
+    "Sử dụng được một số chức năng cơ bản của một mạng xã hội để giao lưu và chia sẻ thông tin.",
+    "Nêu được tên một kênh trao đổi thông tin thông dụng trên Internet và loại thông tin trao đổi trên kênh đó.",
+    "Nêu được ví dụ cụ thể về hậu quả của việc sử dụng thông tin vào mục đích sai trái."
+   ],
+   "Chủ đề D. Đạo đức, pháp luật và văn hoá trong môi trường số": [
+    "Nêu được một số ví dụ truy cập không hợp lệ vào các nguồn thông tin và kênh truyền thông tin.",
+    "Thực hiện được giao tiếp qua mạng (trực tuyến hay không trực tuyến) theo đúng quy tắc và bằng ngôn ngữ lịch sự, thể hiện ứng xử có văn hoá.",
+    "Biết được tác hại của bệnh nghiện Internet, từ đó có ý thức phòng tránh.",
+    "Nêu được cách ứng xử hợp lí khi gặp trên mạng hoặc các kênh truyền thông tin số những thông tin có nội dung xấu, thông tin không phù hợp lứa tuổi.",
+    "Biết nhờ người lớn giúp đỡ, tư vấn khi cần thiết, chẳng hạn khi bị bắt nạt trên mạng."
+   ],
+   "Chủ đề E. Ứng dụng tin học": [
+    "Nêu được một số chức năng cơ bản của phần mềm bảng tính.",
+    "Thực hiện được một số phép toán thông dụng, sử dụng được một số hàm đơn giản như MAX, MIN, SUM, AVERAGE, COUNT,...",
+    "Sử dụng được công thức và dùng được địa chỉ trong công thức, tạo được bảng tính đơn giản có số liệu tính toán bằng công thức.",
+    "Thực hiện được một số thao tác đơn giản: chọn phông chữ, căn chỉnh dữ liệu trong ô tính, thay đổi độ rộng cột.",
+    "Sử dụng được bảng tính điện tử để giải quyết một vài công việc cụ thể đơn giản.",
+    "Giải thích được việc đưa các công thức vào bảng tính là một cách điều khiển tính toán tự động trên dữ liệu.",
+    "Nêu được một số chức năng cơ bản của phần mềm trình chiếu.",
+    "Tạo được một báo cáo có tiêu đề, cấu trúc phân cấp, ảnh minh hoạ, hiệu ứng động; biết sử dụng các định dạng cho văn bản, ảnh minh hoạ và hiệu ứng một cách hợp lí.",
+    "Sao chép được dữ liệu từ tệp văn bản sang trang trình chiếu."
+   ],
+   "Chủ đề F. Giải quyết vấn đề với sự trợ giúp của máy tính": [
+    "Giải thích được một vài thuật toán sắp xếp và tìm kiếm cơ bản, bằng các bước thủ công (không cần dùng máy tính) biểu diễn và mô phỏng được hoạt động của thuật toán đó trên một bộ dữ liệu vào có kích thước nhỏ.",
+    "Giải thích được mối liên quan giữa sắp xếp và tìm kiếm, nêu được ví dụ minh hoạ.",
+    "Nêu được ý nghĩa của việc chia một bài toán thành những bài toán nhỏ hơn."
+   ]
+  },
+  "8": {
+   "Chủ đề A. Máy tính và cộng đồng": [
+    "Trình bày được sơ lược lịch sử phát triển máy tính.",
+    "Nêu được ví dụ cho thấy sự phát triển máy tính đã đem đến những thay đổi lớn lao cho xã hội loài người."
+   ],
+   "Chủ đề C. Tổ chức lưu trữ, tìm kiếm và trao đổi thông tin": [
+    "Nêu được các đặc điểm của thông tin số: đa dạng, được thu thập ngày càng nhanh và nhiều, được lưu trữ với dung lượng khổng lồ bởi nhiều tổ chức và cá nhân, có tính bản quyền, có độ tin cậy rất khác nhau, có các công cụ tìm kiếm, chuyển đổi, truyền và xử lí hiệu quả.",
+    "Trình bày được tầm quan trọng của việc biết khai thác các nguồn thông tin đáng tin cậy, nêu được ví dụ minh hoạ.",
+    "Sử dụng được công cụ tìm kiếm, xử lí và trao đổi thông tin trong môi trường số. Nêu được ví dụ minh hoạ.",
+    "Chủ động tìm kiếm được thông tin để thực hiện nhiệm vụ (thông qua bài tập cụ thể).",
+    "Đánh giá được lợi ích của thông tin tìm được trong giải quyết vấn đề, nêu được ví dụ minh hoạ."
+   ],
+   "Chủ đề D. Đạo đức, pháp luật và văn hoá trong môi trường số": [
+    "Nhận biết và giải thích được một số biểu hiện vi phạm đạo đức và pháp luật, biểu hiện thiếu văn hoá khi sử dụng công nghệ kĩ thuật số. Ví dụ: thu âm, quay phim, chụp ảnh khi không được phép, dùng các sản phẩm văn hoá vi phạm bản quyền,...",
+    "Bảo đảm được các sản phẩm số do bản thân tạo ra thể hiện được đạo đức, tính văn hoá và không vi phạm pháp luật."
+   ],
+   "Chủ đề E. Ứng dụng tin học": [
+    "Thực hiện được các thao tác tạo biểu đồ, lọc và sắp xếp dữ liệu. Nêu được một số tình huống thực tế cần sử dụng các chức năng đó của phần mềm bảng tính.",
+    "Giải thích được sự khác nhau giữa địa chỉ tương đối và địa chỉ tuyệt đối của một ô tính.",
+    "Giải thích được sự thay đổi địa chỉ tương đối trong công thức khi sao chép công thức.",
+    "Sao chép được dữ liệu từ các tệp văn bản, trang trình chiếu sang trang tính.",
+    "Sử dụng được phần mềm bảng tính trợ giúp giải quyết bài toán thực tế.",
+    "Sử dụng được phần mềm soạn thảo: + Thực hiện được các thao tác: chèn thêm, xoá bỏ, co dãn hình ảnh, vẽ hình đồ hoạ trong văn bản, tạo danh sách dạng liệt kê, đánh số trang, thêm đầu trang và chân trang. + Tạo được một số sản phẩm là văn bản có tính thẩm mĩ phục vụ nhu cầu thực tế.",
+    "Sử dụng được phần mềm trình chiếu: + Chọn đặt được màu sắc, cỡ chữ hài hoà và hợp lí với nội dung. + Đưa được vào trong trang chiếu đường dẫn đến video hay tài liệu khác. + Thực hiện được thao tác đánh số trang, thêm đầu trang và chân trang. + Sử dụng được các bản mẫu (template). + Tạo được các sản phẩm số phục vụ học tập, giao lưu và trao đổi thông tin.",
+    "Nêu được một vài chức năng chính và thực hiện được một số thao tác cơ bản với phần mềm chỉnh sửa ảnh.",
+    "Tạo được một vài sản phẩm số đơn giản đáp ứng nhu cầu cá nhân, gia đình, trường học và địa phương."
+   ],
+   "Chủ đề F. Giải quyết vấn đề với sự trợ giúp của máy tính": [
+    "Mô tả được kịch bản đơn giản dưới dạng thuật toán và tạo được một chương trình đơn giản.",
+    "Hiểu được chương trình là dãy các lệnh điều khiển máy tính thực hiện một thuật toán.",
+    "Thể hiện được cấu trúc tuần tự, rẽ nhánh và lặp ở chương trình trong môi trường lập trình trực quan.",
+    "Nêu được khái niệm hằng, biến, kiểu dữ liệu, biểu thức và sử dụng được các khái niệm này ở các chương trình đơn giản trong môi trường lập trình trực quan.",
+    "Chạy thử, tìm lỗi và sửa được lỗi cho chương trình."
+   ],
+   "Chủ đề G. Hướng nghiệp với tin học": [
+    "Nêu được một số nghề nghiệp mà ứng dụng tin học sẽ làm tăng hiệu quả công việc.",
+    "Nêu được tên một số nghề thuộc lĩnh vực tin học và một số nghề liên quan đến ứng dụng tin học.",
+    "Nhận thức và trình bày được vấn đề bình đẳng giới trong việc sử dụng máy tính và trong ứng dụng tin học, nêu được ví dụ minh hoạ."
+   ]
+  },
+  "9": {
+   "Chủ đề A. Máy tính và cộng đồng": [
+    "Nhận biết được sự có mặt của các thiết bị có gắn bộ xử lí thông tin ở khắp nơi (trong gia đình, ở trường học, cửa hàng, bệnh viện, công sở, nhà máy,...), trong mọi lĩnh vực (y tế, ngân hàng, hàng không, toán học, sinh học,...), nêu được ví dụ minh hoạ.",
+    "Nêu được khả năng của máy tính và chỉ ra được một số ứng dụng thực tế của nó trong khoa học kĩ thuật và đời sống.",
+    "Giải thích được tác động của công nghệ thông tin lên giáo dục và xã hội thông qua các ví dụ cụ thể."
+   ],
+   "Chủ đề C. Tổ chức lưu trữ, tìm kiếm và trao đổi thông tin": [
+    "Giải thích được sự cần thiết phải quan tâm đến chất lượng thông tin khi tìm kiếm, tiếp nhận và trao đổi thông tin. Nêu được ví dụ minh hoạ.",
+    "Giải thích được tính mới, tính chính xác, tính đầy đủ, tính sử dụng được của thông tin. Nêu được ví dụ minh hoạ."
+   ],
+   "Chủ đề D. Đạo đức, pháp luật và văn hoá trong môi trường số": [
+    "Trình bày được một số tác động tiêu cực của công nghệ kĩ thuật số đối với đời sống con người và xã hội, nêu được ví dụ minh hoạ.",
+    "Nêu được một số nội dung liên quan đến luật Công nghệ thông tin, nghị định về sử dụng dịch vụ Internet, các khía cạnh pháp lí của việc sở hữu, sử dụng và trao đổi thông tin.",
+    "Nêu được một số hành vi vi phạm pháp luật, trái đạo đức, thiếu văn hoá khi hoạt động trong môi trường số thông qua một vài ví dụ."
+   ],
+   "Chủ đề E. Ứng dụng tin học": [
+    "Nêu được ví dụ phần mềm mô phỏng.",
+    "Nêu được những kiến thức đã thu nhận từ việc khai thác một vài phần mềm mô phỏng.",
+    "Nhận biết được sự mô phỏng thế giới thực nhờ máy tính có thể giúp con người khám phá tri thức và giải quyết vấn đề.",
+    "Biết được khả năng đính kèm văn bản, ảnh, video, trang tính vào sơ đồ tư duy.",
+    "Sử dụng được hình ảnh, biểu đồ, video một cách hợp lí.",
+    "Sử dụng được bài trình chiếu và sơ đồ tư duy trong trao đổi thông tin và hợp tác.",
+    "Thực hiện được dự án sử dụng bảng tính điện tử góp phần giải quyết một bài toán liên quan đến quản lí tài chính, dân số,... Ví dụ: quản lí chi tiêu của gia đình, quản lí thu chi quỹ lớp.",
+    "Nêu được một số chức năng và thực hiện được một số thao tác cơ bản trong sử dụng một phần mềm làm video.",
+    "Tạo được một vài đoạn video đáp ứng nhu cầu cuộc sống của cá nhân, gia đình, trường học, địa phương."
+   ],
+   "Chủ đề F. Giải quyết vấn đề với sự trợ giúp của máy tính": [
+    "Thông qua các ví dụ về lập trình trực quan:",
+    "Trình bày được quá trình giải quyết vấn đề vàmô tả được giải pháp dưới dạng thuật toán (hoặc bằng phương pháp liệt kê các bước hoặc bằng sơ đồ khối).",
+    "Sử dụng được cấu trúc tuần tự, rẽ nhánh, lặp trong mô tả thuật toán.",
+    "Giải thích được trong quy trình giải quyết vấn đề có những bước (những vấn đề nhỏ hơn) có thể chuyển giao cho máy tính thực hiện, nêu được ví dụ minh hoạ.",
+    "Giải thích được khái niệm bài toán trong tin học là một nhiệm vụ có thể giao cho máy tính thực hiện, nêu được ví dụ minh hoạ.",
+    "Giải thích được chương trình là bản mô tả thuật toán bằng ngôn ngữ mà máy tính có thể “hiểu” và thực hiện.",
+    "Nêu được quy trình con người giao bài toán cho máy tính giải quyết."
+   ],
+   "Chủ đề G. Hướng nghiệp với tin học": [
+    "Trình bày được công việc đặc thù và sản phẩm chính của người làm tin học trong ít nhất ba nhóm nghề.",
+    "Nêu và giải thích được ý kiến cá nhân (thích hay không thích,...) về một nhóm nghề nào đó.",
+    "Nhận biết được đặc trưng cơ bản của nhóm nghề thuộc hướng Tin học ứng dụng và nhóm nghề thuộc hướng Khoa học máy tính.",
+    "Tìm hiểu được (thông qua Internet và những kênh thông tin khác) công việc ở một số doanh nghiệp, công ticó sử dụng nhân lực thuộc các nhóm ngành đã được giới thiệu.",
+    "Giải thích được cả nam và nữ đều có thể thích hợp với các ngành nghề trong lĩnh vực tin học, nêu được ví dụ minh hoạ. Chuyên đề Lớp 10 Lớp 11 Chuyên đề 3 Thực hành sử dụng phần mềm Thực hành sử dụng phần mềm bảng tính chỉnh sửa ảnh ĐỊNH HƯỚNG KHOA HỌC MÁY TÍNH Thực hành với các bộ phận Thực hành thiết kế thuật toán theo Chuyên đề 1 của robot giáo dục kĩ thuật Đệ quy Chuyên đề 2 Kết nối robot giáo dục với Thực hành thiết kế thuật toán theo máy tính kĩ thuật Chia để trị Chuyên đề 3 Lập trình điều khiển robot Thực hành thiết kế thuật toán theo giáo dục kĩ thuật Duyệt"
+   ]
+  },
+  "10": {
+   "Chủ đề A. Máy tính và xã hội tri thức": [
+    "Phân biệt được thông tin và dữ liệu, nêu được ví dụ minh hoạ.",
+    "Chuyển đổi được giữa các đơn vị lưu trữ thông tin: B, KB, MB,...",
+    "Nêu được sự ưu việt của việc lưu trữ, xử lí và truyền thông tin bằng thiết bị số.",
+    "Trình bày được những đóng góp cơ bản của tin học đối với xã hội, nêu được ví dụ minh hoạ.",
+    "Nêu được ví dụ cụ thể về thiết bị thông minh. Giải thích được vai trò của những thiết bị thông minh đối với sự phát triển của xã hội và cuộc cách mạng công nghiệp 4.0.",
+    "Nhận biết được một vài thiết bị số thông dụng khác ngoài máy tính để bàn và laptop, giải thích được các thiết bị đó cũng là những hệ thống xử lí thông tin.",
+    "Giới thiệu được các thành tựu nổi bật ở một số mốc thời gian để minh hoạ sự phát triển của ngành tin học.",
+    "Khởi động được một số thiết bị số thông dụng, sử dụng được các tệp dữ liệu, các chức năng và phần mềm ứng dụng cơ bản cài sẵn trên các thiết bị đó.",
+    "Thực hiện được các phép tính cơ bản AND, OR, NOT, giải thích được ứng dụng của hệ nhị phân trong tin học. Giải thích được sơ lược việc số hoá văn bản, hình ảnh, âm thanh.",
+    "Giải thích được sơ lược về chức năng của bảng mã chuẩn quốc tế (Ví dụ: Unicode)."
+   ],
+   "Chủ đề B. Mạng máy tính và Internet": [
+    "Trình bày được những thay đổi về chất lượng cuộc sống, phương thức học tập và làm việc trong xã hội mà ở đó mạng máy tính được sử dụng phổ biến.",
+    "So sánh được mạng LAN và Internet.",
+    "Nêu được một số dịch vụ cụ thể mà Điện toán đám mây cung cấp cho người dùng.",
+    "Nêu được khái niệm Internet vạn vật (IoT).",
+    "Nêu được ví dụ cụ thể về thay đổi trong cuộc sống mà IoT đem lại. Phát biểu ý kiến cá nhân về ích lợi của IoT.",
+    "Sử dụng được một số chức năng xử lí thông tin trên máy PC và thiết bị số, ví dụ dịch tự động văn bản hay tiếng nói.",
+    "Khai thác được một số nguồn học liệu mở trên Internet.",
+    "Nêu được những nguy cơ và tác hại nếu tham gia các hoạt động trên Internet một cách bất cẩn và thiếu hiểu biết. Trình bày được một số cách đề phòng những tác hại đó.",
+    "Nêu được một vài cách phòng vệ khi bị bắt nạt trên mạng.",
+    "Biết cách tự bảo vệ dữ liệu của cá nhân.",
+    "Trình bày được sơ lược về phần mềm độc hại. Sử dụng được một số công cụ thông dụng để ngăn ngừa và diệt phần mềm độc hại."
+   ],
+   "Chủ đề D. Đạo đức, pháp luật và văn hoá trong môi trường số": [
+    "Nêu được một số vấn đề nảy sinh về pháp luật, đạo đức, văn hoá khi việc giao tiếp qua mạng trở nên phổ biến.",
+    "Nêu được ví dụ minh hoạ sự vi phạm bản quyền thông tin và sản phẩm số, qua ví dụ đó giải thích được sự vi phạm đã diễn ra thế nào và có thể dẫn tới hậu quả gì.",
+    "Trình bày và giải thích được một số nội dung cơ bản của Luật Công nghệ thông tin, Nghị định về quản lí, cung cấp, sử dụng các sản phẩm và dịch vụ Công nghệ thông tin, Luật An ninh mạng. Nêu được ví dụ minh hoạ.",
+    "Giải thích được một số khía cạnh pháp lí của vấn đề bản quyền, của việc sở hữu, sử dụng và trao đổi thông tin trong môi trường số. Nêu được ví dụ minh hoạ.",
+    "Vận dụng được Luật và Nghị định nêu trên để xác định được tính hợp pháp của một hành vi nào đó trong lĩnh vực quản lí, cung cấp, sử dụng các sản phẩm và dịch vụ Công nghệ thông tin.",
+    "Nêu được ví dụ về những tác hại của việc chia sẻ và phổ biến thông tin một cách bất cẩn.",
+    "Nêu được một vài biện pháp đơn giản và thông dụng để nâng cao tính an toàn và hợp pháp của việc chia sẻ thông tin trong môi trường số."
+   ],
+   "Chủ đề E. Ứng dụng tin học": [
+    "Sử dụng được một số chức năng cơ bản của phần mềm thiết kế đồ hoạ.",
+    "Tạo được sản phẩm số đơn giản, hữu ích và thực tế như thiết kế logo, tạo banner, topic quảng cáo, băng-rôn, áp phích, poster và thiệp chúc mừng,…"
+   ],
+   "Chủ đề F. Giải quyết vấn đề với sự trợ giúp của máy tính": [
+    "Viết và thực hiện được một vài chương trình có sử dụng: hằng, biến, các cấu trúc điều khiển, các toán tử, các kiểu dữ liệu chuẩn và mảng, các câu lệnh vào – ra. Qua đó phát triển được năng lực giải quyết vấn đề và sáng tạo, rèn luyện được phẩm chất chăm chỉ, kiên trì và cẩn thận trong học và tự học.",
+    "Viết được chương trình có sử dụng chương trình con trong thư viện chuẩn.",
+    "Viết được chương trình con biểu diễn một thuật toán đơn giản và viết được chương trình có sử dụng chương trình con này.",
+    "Đọc hiểu được chương trình đơn giản.",
+    "Kiểm thử và gỡ lỗi được chương trình.",
+    "Viết và thực hiện được chương trình giải quyết bài toán đơn giản có vận dụng kiến thức liên môn."
+   ],
+   "Chủ đề G. Hướng nghiệp với tin học": [
+    "Trình bày được thông tin hướng nghiệp về nhóm nghề Thiết kế và Lập trình thông qua phân tích nghiệp vụ của một số nghề điển hình (Ví dụ: Thiết kế đồ hoạ, Thiết kế trò chơi máy tính, Lập trình viên, Phân tích thiết kế hệ thống,...): + Những nét sơ lược về công việc chính mà người làm nghề phải thực hiện. + Yêu cầu thiết yếu về kiến thức và kĩ năng cần có để làm nghề. + Ngành học có liên quan ở các bậc học tiếp theo. + Nhu cầu nhân lực hiện tại và tương lai của nhóm nghề đó.",
+    "Tự tìm kiếm và khai thác được thông tin hướng nghiệp (qua các chương trình đào tạo, thông báo tuyển dụng nhân lực,...) về một vài ngành nghề khác trong lĩnh vực tin học.",
+    "Giao lưu được với bạn bè qua các kênh truyền thông tin số để tham khảo và trao đổi ý kiến về những thông tin trên."
+   ]
+  },
+  "11": {
+   "Chủ đề A. Máy tính và xã hội tri thức": [
+    "Trình bày được sơ lược lịch sử phát triển của hai hệ điều hành thông dụng cho PC, một hệ điều hành là phần mềm thương mại và hệ điều hành còn lại là phần mềm nguồn mở. Sử dụng được một số chức năng cơ bản của một trong hai hệ điều hành đó.",
+    "Trình bày được vài nét chính về một hệ điều hành thông dụng cho thiết bị di động và sử dụng được một số tiện ích cơ bản của hệ điều hành đó.",
+    "Trình bày được một cách khái quát mối quan hệ giữa phần cứng, hệ điều hành và phần mềm ứng dụng. Trình bày được vai trò riêng của mỗi thành phần trong hoạt động chung của cả hệ thống.",
+    "Trình bày được một số khái niệm có liên quan tới phần mềm nguồn mở: bản quyền phần mềm, giấy phép công cộng, phần mềm miễn phí. So sánh được phần mềm nguồn mở với phần mềm thương mại (nguồn đóng). Nêu được vai trò của phần mềm nguồn mở và phần mềm thương mại đối với sự phát triển của ICT.",
+    "Nêu được tên một số phần mềm soạn thảo văn bản, phần mềm bảng tính và phần mềm trình chiếu nguồn mở, chẳng hạn Writer, Calc và Impress trong bộ OpenOffice.",
+    "Sử dụng được một số tiện ích có sẵn của hệ điều hành để nâng cao hiệu suất sử dụng máy tính.",
+    "Kích hoạt và sử dụng được một vài chức năng cơ bản của một phần mềm soạn thảo văn bản, một phần mềm bảng tính và một phần mềm trình chiếu chạy trên Internet. Ví dụ các phần mềm trong gói Google Docs.",
+    "Nhận diện được hình dạng, mô tả được chức năng của các bộ phận chính bên trong thân máy tính như CPU, RAM và các thiết bị lưu trữ. Nêu được tên và giải thích được đơn vị đo hiệu năng của chúng như GHz, GB,...",
+    "Nhận biết được sơ đồ của các mạch logic AND, OR, NOT, giải thích được vai trò của các mạch logic đó trong thực hiện các tính toán nhị phân.",
+    "Tuỳ chỉnh được một vài chức năng cơ bản của máy tính và các thiết bị vào – ra thông dụng để phù hợp với nhu cầu sử dụng và đạt hiệu quả tốt hơn.",
+    "Đọc hiểu được một số điểm chính trong tài liệu hướng dẫn về thiết bị số thông dụng. Thực hiện được một số những chỉ dẫn trong tài liệu đó.",
+    "Đọc hiểu và giải thích được một số thông số cơ bản như kích thước màn hình, CPU, RAM, dung lượng lưu trữ, độ phân giải camera,... của các thiết bị số thông dụng. Ví dụ: PC, máy tính bảng, điện thoại thông minh, tivi có khả năng kết nối Internet,...",
+    "Biết được cách kết nối các bộ phận thân máy, bàn phím, chuột, màn hình của máy tính với nhau.",
+    "Biết được cách kết nối PC với các thiết bị số thông dụng như máy in, điện thoại thông minh, máy ảnh số,..."
+   ],
+   "Chủ đề C. Tổ chức lưu trữ, tìm kiếm và trao đổi thông tin": [
+    "Sử dụng được một số công cụ trực tuyến như Google Driver hay Dropbox,... để lưu trữ và chia sẻ tệp tin.",
+    "Sử dụng được máy tìm kiếm, chẳng hạn máy tìm kiếm của Google, Yahoo, Bing,... trên PC và thiết bị số thông minh để tìm kiếm thông tin bằng cách gõ từ khoá hoặc bằng tiếng nói.",
+    "Xác lập được các lựa chọn theo tiêu chí tìm kiếm để nâng cao hiệu quả tìm kiếm thông tin.",
+    "Sử dụng được những chức năng nâng cao của dịch vụ mạng xã hội.",
+    "Biết cách phân loại và đánh dấu các email."
+   ],
+   "Chủ đề D. Đạo đức, pháp luật và văn hoá trong môi trường số": [
+    "Nêu được một số dạng lừa đảo phổ biến trên mạng và những biện pháp phòng tránh.",
+    "Giao tiếp được trên mạng qua email, chat, mạng xã hội,... và trong môi trường số một cách văn minh, phù hợp với các quy tắc và văn hoá ứng xử."
+   ],
+   "Chủ đề E. Ứng dụng tin học": [
+    "Thực hiện được các thao tác xử lí ảnh cơ bản: cắt, phóng to, thu nhỏ, di chuyển, tẩy xoá ảnh và tạo ảnh động.",
+    "Tạo được các đoạn phim, nhập tư liệu từ ảnh và video có sẵn, biên tập được đoạn phim phục vụ học tập và giải trí.",
+    "Sử dụng được một số công cụ cơ bản biên tập phim: chỉnh sửa hình ảnh, âm thanh, tạo phụ đề, tạo các hiệu ứng chuyển cảnh, căn chỉnh thời gian.",
+    "Tạo được đoạn phim hoạt hình từ ảnh, có hội thoại giữa các nhân vật và có phụ đề."
+   ],
+   "Chủ đề F. Giải quyết vấn đề với sự trợ giúp của máy tính": [
+    "Nhận biết được nhu cầu lưu trữ dữ liệu và khai thác thông tin cho bài toán quản lí.",
+    "Diễn đạt được khái niệm hệ Cơ sở dữ liệu, các khái niệm cơ bản trong mô hình Cơ sở dữ liệu quan hệ như quan hệ (bảng), khoá, khoá ngoài, truy vấn, cập nhật dữ liệu,...",
+    "Nêu được những khái niệm cơ bản của hệ Cơ sở dữ liệu. Giải thích được các khái niệm đó qua ví dụ minh hoạ.",
+    "Phân biệt được hai loại kiến trúc hệ Cơ sở dữ liệu là tập trung và phân tán.",
+    "Nêu được tầm quan trọng và một số biện pháp bảo mật hệ Cơ sở dữ liệu. Thực hiện được việc tạo lập Cơ sở dữ liệu cho một bài toán quản lí nhỏ bằng cách sử dụng một hệ Quản trị cơ sở dữ liệu quan hệ. Cụ thể là:",
+    "Tạo được các bảng và chỉ định được khoá cho mỗi bảng, thiết lập được mối quan hệ giữa các bảng qua việc chỉ định khoá ngoài.",
+    "Thực hiện được việc cập nhật Cơ sở dữ liệu.",
+    "Nêu được một vài tổ chức cần ứng dụng Cơ sở dữ liệu để quản lí hoạt động của mình.",
+    "Thể hiện được tính cẩn thận, chăm chỉ, trách nhiệm trong việc lưu trữ và quản lí dữ liệu. Thực hiện được việc khai thác thông tin trong Cơ sở dữ liệu cho một bài toán quản lí nhỏ bằng cách sử dụng một hệ Quản trị cơ sở dữ liệu quan hệ. Cụ thể là:",
+    "Sử dụng được các truy vấn để tìm kiếm và kết xuất thông tin từ Cơ sở dữ liệu.",
+    "Nêu được một vài nhận xét so sánh kết quả bài thực hành với một phần mềm quản lí do giáo viên giới thiệu hoặc đã từng biết.",
+    "Giải thích được tính ưu việt của việc quản lí dữ liệu một cách khoa học nhờ ứng dụng Cơ sở dữ liệu.",
+    "Tìm hiểu được thêm một vài chức năng của hệ Quản trị cơ sở dữ liệu.",
+    "Phát biểu được bài toán sắp xếp và bài toán tìm kiếm.",
+    "Viết được chương trình cho một vài thuật toán sắp xếp và tìm kiếm.",
+    "Vận dụng được các thuật toán đã học để giải quyết một bài toán cụ thể.",
+    "Biết được việc kiểm thử giúp lập trình viên phát hiện lỗi, làm tăng độ tin cậy của chương trình nhưng chưa chứng minh được tính đúng của chương trình.",
+    "Trình bày được sơ lược khái niệm độ phức tạp thời gian của thuật toán và phép toán tích cực. Nêu được ví dụ minh hoạ.",
+    "Vận dụng được những quy tắc thực hành xác định độ phức tạp thời gian của một số thuật toán, chương trình đã biết.",
+    "Giải thích và vận dụng được phương pháp làm mịn dần trong lập trình.",
+    "Giải thích và vận dụng được phương pháp thiết kế chương trình thành các mô đun cho một bài toán cụ thể.",
+    "Nhận biết được lợi ích của phương pháp nêu trên: Hỗ trợ làm việc đồng thời, dễ dàng bảo trì, phát triển chương trình và tái sử dụng các mô đun.",
+    "Trình bày được cấu trúc dữ liệu mảng (một và hai chiều) và danh sách liên kết.",
+    "Tạo được một thư viện nhỏ và viết được chương trình có sử dụng thư viện vừa tạo ra.",
+    "Viết được chương trình vận dụng những kiến thức tích hợp liên môn để giải quyết vấn đề."
+   ],
+   "Chủ đề G. Hướng nghiệp với tin học": [
+    "Trình bày được thông tin hướng nghiệp về nghề Quản trị cơ sở dữ liệu theo các yếu tố sau: + Những nét sơ lược về công việc chính mà người làm nghề phải thực hiện. + Yêu cầu thiết yếu về kiến thức và kĩ năng cần có để làm nghề. + Ngành học có liên quan ở các bậc học tiếp theo. + Nhu cầu nhân lực của xã hội trong hiện tại và tương lai gần về nghề đó.",
+    "Tự tìm kiếm và khai thác được thông tin hướng nghiệp (qua các chương trình đào tạo, thông báo tuyển dụng nhân lực,...) về một vài ngành nghề khác trong lĩnh vực tin học.",
+    "Giao lưu được với bạn bè qua các kênh truyền thông số để tham khảo và trao đổi ý kiến về những thông tin trên."
+   ]
+  },
+  "12": {
+   "Chủ đề A. Máy tính và xã hội tri thức": [
+    "Giải thích được sơ lược về khái niệm Trí tuệ nhân tạo (AI – Artificial Intelligence).",
+    "Nêu được ví dụ minh hoạ cho một số ứng dụng điển hình của AI như điều khiển tự động, chẩn đoán bệnh, nhận dạng chữ viết tay, nhận dạng tiếng nói và khuôn mặt, trợ lí ảo,...",
+    "Chỉ ra được một số lĩnh vực của khoa học công nghệ và đời sống đã và đang phát triển mạnh mẽ dựa trên những thành tựu to lớn của AI.",
+    "Nêu được ví dụ để thấy một hệ thống AI có tri thức, có khả năng suy luận và khả năng học,...",
+    "Nêu được một cảnh báo về sự phát triển của AI trong tương lai.",
+    "Kết nối được PC với các thiết bị số thông dụng như điện thoại di động, tivicó khả năng kết nối Internet, vòng đeo tay thông minh, thiết bị thực tại ảo,..."
+   ],
+   "Chủ đề B. Mạng máy tính và Internet": [
+    "Nêu được chức năng chính của một số thiết bị mạng thông dụng. Ví dụ: Access Point, Switch, Modem. Kết nối được các thiết bị đó với PC.",
+    "Mô tả sơ lược được vai trò và chức năng của giao thức mạng nói chung và giao thức TCP/IP nói riêng.",
+    "Sử dụng được các chức năng mạng của hệ điều hành để chia sẻ tài nguyên.",
+    "Kết nối được thiết bị di động vào mạng máy tính trong điều kiện phần cứng và phần mềm đã được chuẩn bị đầy đủ.",
+    "Nhận điển hình dạng và phân biệt được chức năng các thiết bị mạng: Server, Switch, Modem, Access Point, cáp mạng.",
+    "Nêu được khái niệm và ứng dụng của một số loại đường truyền hữu tuyến và vô tuyến thông dụng.",
+    "Trình bày và giải thích sơ lược được việc thiết kế mạng LAN cho một tổ chức nhỏ, ví dụ cho một trường phổ thông."
+   ],
+   "Chủ đề D. Đạo đức, pháp luật và văn hoá trong môi trường số": [
+    "Phân tích được ưu và nhược điểm về giao tiếp trong thế giới ảo qua các ví dụ cụ thể.",
+    "Phân tích được tính nhân văn trong ứng xử ở một số tình huống tham gia thế giới ảo."
+   ],
+   "Chủ đề E. Ứng dụng tin học": [
+    "Sử dụng được một số chức năng cơ bản của phần mềm tạo trang web.",
+    "Tạo được một trang web tĩnh đơn giản gồm một vài thành phần cơ bản: + Menu: bảng chọn chính để liên kết đến các trang web tĩnh khác. + Content: tiêu đề trang, khung hiển thị các bài viết, ảnh đại diện, mẫu biểu (form)."
+   ],
+   "Chủ đề F. Giải quyết vấn đề với sự trợ giúp của máy tính": [
+    "Hiểu và giải thích được cấu trúc của một trang web dưới dạng HTML.",
+    "Sử dụng được các thẻ HTML để trình bày trang web: + Định dạng văn bản, phông chữ, tạo liên kết, danh sách. + Đưa các tệp dữ liệu đa phương tiện vào trang web (Ví dụ: ảnh, âm thanh, video). + Tạo bảng, khung (frame). + Tạo mẫu biểu (form).",
+    "Hiểu và sử dụng được một số thuộc tính cơ bản của CSS: màu sắc, phông chữ, nền, đường viền, kích cỡ,...",
+    "Sử dụng được các yếu tố của vùng chọn (selector) như class, id, tag,...",
+    "Sử dụng được CSS làm trang web đẹp, đa dạng và sinh động hơn.",
+    "Nêu được sơ lược về mục tiêu và một số thành tựu của Khoa học dữ liệu, nêu được ví dụ minh hoạ.",
+    "Biết được vai trò của máy tính đối với sự phát triển của Khoa học dữ liệu.",
+    "Biết được tính ưu việt trong việc sử dụng máy tính và thuật toán hiệu quả để xử lí khối dữ liệu lớn, nêu được ví dụ minh hoạ.",
+    "Nêu được trải nghiệm của bản thân trong việc trích rút thông tin và tri thức hữu ích từ dữ liệu đã có.",
+    "Giải thích được sơ lược về khái niệm Học máy.",
+    "Nêu được vai trò của Học máy trong những công việc như lọc thư rác, chẩn đoán bệnh, phân tích thị trường, nhận dạng tiếng nói và chữ viết, dịch tự động,...",
+    "Nêu được một vài lĩnh vực trong đời sống có sử dụng kĩ thuật mô phỏng.",
+    "Nêu được một vài vấn đề thực tế mà ở đó có thể cần dùng kĩ thuật mô phỏng để giải quyết.",
+    "Sử dụng và giải thích được lợi ích của một vài phần mềm mô phỏng."
+   ],
+   "Chủ đề G. Hướng nghiệp với tin học": [
+    "Trình bày được thông tin hướng nghiệp nhóm nghề Dịch vụ và Quản trị (Sửa chữa và bảo trì máy tính, Quản trị mạng, Bảo mật hệ thống thông tin, Quản trị và bảo trì hệ thống) theo các yếu tố sau: + Những nét sơ lược về công việc chính mà người làm nghề phải thực hiện. + Yêu cầu thiết yếu về kiến thức và kĩ năng cần có để làm nghề. + Ngành học có liên quan ở các bậc học tiếp theo. + Nhu cầu nhân lực của xã hội trong hiện tại và tương lai gần về nhóm nghề đó.",
+    "Tự tìm kiếm và khai thác được thông tin hướng nghiệp qua các chương trình đào tạo, thông báo tuyển dụng nhân lực,...) về một vài ngành nghề khác trong lĩnh vực tin học.",
+    "Giao lưu được với bạn bè qua các kênh truyền thông số để tham khảo và trao đổi ý kiến về những thông tin trên.",
+    "Nêu được tên một số ngành nghề và lĩnh vực có sử dụng nhân lực tin học, đồng thời giải thích được vai trò và công việc của chuyên viên tin học trong một số ngành nghề.",
+    "Tìm hiểu được thông tin ngành đào tạo của một số cơ sở đào tạo Công nghệ thông tin."
+   ]
+  }
+ }
+}

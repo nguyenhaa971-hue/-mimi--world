@@ -8,14 +8,15 @@ from __future__ import annotations
 
 import re
 
-from . import agents, docx_engine
+from . import agents, chuong_trinh, docx_engine
 from .agents import S, arr, obj
 from .db import File, Session
 from .docx_engine import DOTS, EMPTY, PICTURE, W_R, W_T, qn
 from .sources import norm
 
 MAX_RULES = 40
-CODE = re.compile(r"\b\d\.\d\.[A-Z]{2}\d[a-z]?\b")
+CODE = chuong_trinh.CODE
+BREAK = re.compile(r"[ \t]*<br\s*/?>[ \t]*", re.I)
 STEP = re.compile(r"\W*bước\s*(\d)\s*[.:]\s*(.*)", re.I | re.S)
 JUNK = re.compile(r"\[(?:điền|nội dung|tên bài|ghi|thêm|chèn)[^\]]*\]|\bTODO\b|<<\s*s\d+|\(như trên\)|\btương tự như trên\b|\blorem ipsum\b", re.I)
 LASTING = re.compile(r"\b(tu nay|tu gio|lan sau|cac (bai|de) sau|luon luon)\b")
@@ -116,6 +117,16 @@ BROKEN = arr(obj(ma=S, o_dau=S, ly_do=S))
 CHECKING = """- quy_tac_sai: đối chiếu với TỪNG quy tắc Q và Y ở trên, chỉ liệt kê quy tắc bài này đang vi phạm rõ ràng, kèm chỗ sai. Quy tắc không áp dụng cho bài này thì bỏ qua. Đạt hết thì để mảng rỗng."""
 
 
+def by_machine(text: str) -> bool:
+    """Điều máy tự lo: mã năng lực số, dòng địa danh ngày tháng. Không nhờ AI soát, vì AI đòi thêm mà máy lại bỏ đi thì sửa mãi không xong."""
+    t = norm(text)
+    return about_codes(text) or "dia danh" in t and "ngay" in t
+
+
+def about_codes(text: str) -> bool:
+    return bool(CODE.search(text) or re.search(r"\bma (so )?(tieu chuan |chi bao |cua )?(nang luc|nls)\b", norm(text)))
+
+
 def broken(answer: dict, rows: list[dict]) -> list[dict]:
     by = {r["ma"]: r for r in rows}
     return [{**x, "ma": k, "nd": by[k]["nd"]} for x in answer.get("quy_tac_sai") or [] if (k := agents.clean_id(x["ma"], by)) in by]
@@ -151,16 +162,19 @@ def slot_rules(blocks, slots) -> dict[str, dict]:
         lines = [x for b in span for x in _lines(b.p) if DOTS.sub("", x[0]).strip()]
         rule = {"dai": sum(len(t) for t, _ in lines), "ma_so": any(CODE.search(t) for t, _ in lines)}
         if s["kind"] == "line":
-            out[s["id"]] = rule
+            out[s["id"]] = {**rule, "mot_dong": True}
             continue
-        steps, inline = [], False
+        steps, inline, coded = [], False, set()
         for text, bold in lines:
             m = STEP.match(bold)
             if m and int(m.group(1)) == len(steps) + 1:
                 steps.append(bold)
                 inline |= len(text) > len(bold) + 3
+            if CODE.search(text):
+                coded.add(len(steps))
         if len(steps) >= 2:
-            rule |= {"buoc": steps, "cung_dong": inline}
+            rule |= {"buoc": steps, "cung_dong": inline, "ma_buoc": sorted(coded - {0})}
+        rule["ma_moi_dong"] = not steps and len(lines) > 1 and sum(bool(CODE.search(t)) for t, _ in lines) >= 0.6 * len(lines)
         plain = [t for t, b in lines if not b]
         for mark in "-+•":
             if not steps and plain and sum(t.startswith(mark) for t in plain) >= 0.8 * len(plain):
@@ -202,11 +216,60 @@ def _step_line(line: str, rule: dict, present: str) -> str:
     return f"**{label}** {rest}" if rule["cung_dong"] else f"**{label}**\n{rest}"
 
 
+def unbreak(value: str, one_line=False) -> str:
+    """AI viết “<br>” thay cho xuống dòng. Trong bảng Markdown và trong đoạn code thì giữ."""
+    def swap(m):
+        # “thẻ <br>” trong bài dạy HTML là nội dung bài, không phải dấu xuống dòng
+        before, after = m.string[:m.start()].lower(), m.string[m.end():]
+        taught = before.endswith(("thẻ", "tag", "lệnh")) or before[-1:] in list("`“\"'(") and after[:1] in list("`”\"')")
+        return m.group(0) if taught else " " if one_line else "\n"
+
+    out, code = [], False
+    for line in value.split("\n"):
+        if line.strip().startswith("```"):
+            code = not code
+        keep = code or line.lstrip().startswith("|")
+        out.append(line if keep else BREAK.sub(swap, line).strip("\n"))
+    return "\n".join(out)
+
+
+def add_codes(value: str, rule: dict, code: str) -> str:
+    """Bài chỉ có một mã năng lực số: điền vào đúng những chỗ mẫu có ghi mã, khỏi nhờ AI."""
+    if not rule.get("ma_so") or not value.strip() or value.strip() == EMPTY:
+        return value
+    lines, step, fence, spots = value.split("\n"), 0, False, []
+    for n, line in enumerate(lines):
+        bare = line.strip()
+        if bare.startswith("```"):
+            fence = not fence
+            continue
+        if m := STEP.match(bare.replace("**", "")):
+            step = int(m.group(1))
+        if fence or not bare or bare.startswith("|") or PICTURE.fullmatch(bare) or re.fullmatch(r"\*\*.+\*\*", bare):
+            continue
+        spots.append((n, step, bare))
+    if rule.get("buoc"):
+        picks = []
+        for want in rule.get("ma_buoc") or []:
+            here = [(n, t) for n, s, t in spots if s == want]
+            if here and not any(CODE.search(t) for _, t in here):
+                picks.append(next((n for n, t in reversed(here) if re.match(r"\W*HS\b", t)), here[-1][0]))
+    elif rule.get("ma_moi_dong"):
+        picks = [n for n, _, t in spots if not CODE.search(t) and not t.endswith(":")]
+    else:
+        picks = [] if CODE.search(value) else [n for n, *_ in spots[-1:]]
+    for n in picks:
+        lines[n] = f"{lines[n].rstrip()} ({code})"
+    return "\n".join(lines)
+
+
 def tidy(values: dict[str, str], rules: dict[str, dict], codes: set[str]) -> dict[str, str]:
     """Đưa về đúng thể thức những chỗ máy chắc chắn: tên bước, kí hiệu đầu dòng, dấu ?, mã năng lực số không có trong nguồn."""
     out = {}
     for sid, value in values.items():
-        rule, lines, code, present = rules.get(sid) or {}, [], False, norm(value)
+        rule = rules.get(sid) or {}
+        value = unbreak(value, bool(rule.get("mot_dong")))
+        lines, code, present = [], False, norm(value)
         for line in value.split("\n"):
             bare = line.strip()
             if bare.startswith("```"):
@@ -231,6 +294,8 @@ def tidy(values: dict[str, str], rules: dict[str, dict], codes: set[str]) -> dic
                     line = f"{mark} " + re.sub(r"^[-•*–—]\s*", "", bare)
             lines.append(line)
         out[sid] = "\n".join(lines)
+        if len(codes) == 1:
+            out[sid] = add_codes(out[sid], rule, *codes)
     return out
 
 
@@ -329,14 +394,15 @@ def format_rows(slots, rules, wrong: list[dict], names, codes, asked=False) -> l
     steps = [s["id"] for s in slots if (rules.get(s["id"]) or {}).get("buoc")]
     if steps:
         label = " / ".join(x.rstrip(" :.") for x in rules[steps[0]]["buoc"])
-        out.append({"ten": f"{len(steps)} hoạt động đều đủ {label}, đúng chữ của mẫu", "dat": not any(i in bad for i in steps), "ghi": note(steps)})
+        good = sum(i not in bad for i in steps)
+        out.append({"ten": f"{len(steps)} hoạt động đều đủ {label}, đúng chữ của mẫu" if good == len(steps) else f"{good}/{len(steps)} hoạt động đủ {label} như mẫu", "dat": good == len(steps), "ghi": note(steps)})
     marks = {r["dau"] for r in rules.values() if r.get("dau")}
     if marks:
         out.append({"ten": "Kí hiệu đầu dòng theo mẫu: " + ", ".join(f"“{m}”" for m in sorted(marks)), "dat": True, "ghi": ""})
     if any(r.get("hoi") for r in rules.values()):
         out.append({"ten": "Câu hỏi cho học sinh bắt đầu bằng dấu “?” như mẫu", "dat": True, "ghi": ""})
     if any(r["ma_so"] for r in rules.values()):
-        out.append({"ten": "Mã năng lực số chỉ lấy từ phân phối chương trình của bạn" if codes else "Phân phối chương trình không có mã năng lực số cho bài này nên không ghi mã", "dat": not lost, "ghi": lost})
+        out.append({"ten": f"Mã năng lực số có thật trong bảng 3456/BGDĐT-GDPT hoặc phân phối chương trình của bạn: {', '.join(sorted(codes))}" if codes else "Bài này không có mã năng lực số nào hợp nên không ghi mã", "dat": not lost, "ghi": lost})
     rest = [i for i in bad if i not in steps]
     out.append({"ten": f"Đủ {len([s for s in slots if not s.get('tu_dien')])} mục cần viết, không còn chữ giữ chỗ", "dat": not rest, "ghi": note(rest)})
     return out

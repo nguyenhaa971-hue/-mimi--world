@@ -1,13 +1,14 @@
 """Rút quy tắc từ mẫu, đối chiếu và sửa cho hết sai rồi mới xuất tệp."""
 import io
 
-from conftest import default_answers, ok, question, wait
+from conftest import default_answers, make_template, ok, question, wait
 from docx import Document
 from test_de_thi import INFO, content, matrix, outputs, send, upload
 from test_workflow import lesson, start, upload_template
 from conftest import text_of
 
-from app import docx_engine, exam_docx, exam_mix, quy_tac
+from app.db import File, Session
+from app import chuong_trinh, docx_engine, exam_docx, exam_mix, quy_tac
 
 
 def kinds(fake):
@@ -103,23 +104,110 @@ def test_doc_mau_mot_lan_roi_nho(api, fake):
     assert {"nd": "Luôn có trò chơi khởi động", "tu": "ban"} in kept and len(kept) == 3
 
 
-def test_trai_quy_tac_thi_sua_roi_doi_chieu_lai_truoc_khi_xuat(api, fake):
-    looks = []
+def test_lech_cach_viet_chi_nho_sua_mot_luot_roi_bao_lai(api, fake):
+    """Sai cách viết: sửa được thì thôi, sửa không được thì ghi vào báo cáo. Không gọi AI sửa đi sửa lại, không bắt giáo viên trả lời."""
+    fixes = []
 
     def answers(kind, prompt, body):
         if kind == "review":
-            return {"nhan_xet_chung": "", "van_de": [], "quy_tac_sai": [{"ma": "Q1", "o_dau": "s2", "ly_do": "Thiếu gạch đầu dòng"}, {"ma": "Q99", "o_dau": "s1", "ly_do": "mã lạ"}], "muc_sua": [{"id": "s2", "noi_dung": "- Lần một"}], "phieu_sua": []}
+            return {"nhan_xet_chung": "", "van_de": [], "quy_tac_sai": [{"ma": "Q1", "o_dau": "s2", "ly_do": "Trái quy tắc Q1 ở s2"}, {"ma": "Q99", "o_dau": "s1", "ly_do": "mã lạ"}], "muc_sua": fixes, "phieu_sua": []}
         if kind == "recheck":
-            looks.append(prompt)
-            again = len(looks) == 1
-            return {"con_loi": [{"o_dau": "s2", "van_de": "Vẫn sai", "cach_sua": "Viết lại", "ma": "Q1"}] if again else [], "muc_sua": [{"id": "s2", "noi_dung": "- Lần hai"}] if again else [], "phieu_sua": []}
+            return {"con_loi": [{"o_dau": "s2", "van_de": "Mục s2 vẫn trái quy tắc Q1", "cach_sua": "Viết lại", "ma": "Q1"}], "muc_sua": [], "phieu_sua": []}
         return default_answers(kind, prompt, body)
     fake.answers = answers
     upload_template(api)
     job = wait(api, start(api))
-    assert job["status"] == "WAITING_APPROVAL" and job["version"] == 1, job["error"]
-    assert "Lần hai" in text_of(api, lesson(job)["id"]) and len(looks) == 2 and "- Lần hai" in looks[1]
-    assert all(r["dat"] for r in job["doi_chieu"]["dong"]) and not job["review"]["van_de"] and len(job["review"]["da_sua"]) == 2
+    assert job["status"] == "WAITING_APPROVAL" and kinds(fake).count("recheck") == 1
+    bad = [r for r in job["doi_chieu"]["dong"] if not r["dat"]]
+    assert len(bad) == 1 and "s2" not in bad[0]["ghi"] and "Q1" not in bad[0]["ghi"] and not job["review"]["van_de"]
+    fixes.append({"id": "s2", "noi_dung": "- Lần một"})
+    fake.calls.clear()
+    job = wait(api, start(api))
+    assert "Lần một" in text_of(api, lesson(job)["id"]) and "recheck" not in kinds(fake)
+    assert all(r["dat"] for r in job["doi_chieu"]["dong"]) and len(job["review"]["da_sua"]) == 1
+
+
+# ---------- mã năng lực số ----------
+
+def test_bang_ma_va_chuong_trinh():
+    assert len(chuong_trinh._read("nang_luc_so")["chi_bao"]) == 265
+    assert chuong_trinh.digital_level("Lớp 10") == "NC1" and chuong_trinh.digital_level("6") == "TC1"
+    assert "3.4.NC1a" in chuong_trinh.digital_codes(10) and not any(c[4:7] != "NC1" for c in chuong_trinh.digital_codes(10))
+    assert "Chủ đề F" in chuong_trinh.requirements("Tin học", "10") and chuong_trinh.requirements("Toán", "10") == ""
+
+
+def test_the_br_thanh_xuong_dong_that():
+    _, _, rules = mold()
+    out = quy_tac.tidy({"s3": "**Bước 1: Giao nhiệm vụ**<br>? Mạng là gì?<br/>**Bước 2: Làm việc**<br>- HS: đọc sách.\n| a<br>b |\n```\nx<br>y\n```"}, rules, set())["s3"]
+    assert out == "**Bước 1: Giao nhiệm vụ**\n? Mạng là gì?\n**Bước 2: Làm việc**\n- HS: đọc sách.\n| a<br>b |\n```\nx<br>y\n```"
+    assert quy_tac.unbreak("Dùng thẻ <br> để xuống dòng, “<br>” không cần đóng") == "Dùng thẻ <br> để xuống dòng, “<br>” không cần đóng"
+
+
+def test_may_tu_dien_ma_dung_cho_cua_mau():
+    _, slots, rules = mold()
+    rules["s3"]["ma_so"], rules["s3"]["ma_buoc"] = True, [2]
+    out = quy_tac.tidy({"s2": "- Nêu được mạng\n- Tả được mạng", "s3": GOOD}, rules, {"3.4.NC1a"})
+    assert out["s2"].count("(3.4.NC1a)") == 1 and "- HS: đọc sách. (3.4.NC1a)" in out["s3"] and out["s3"].count("3.4.NC1a") == 1
+    assert quy_tac.tidy(out, rules, {"3.4.NC1a"}) == out, "chạy lại không được thêm nữa"
+    assert not [f for f in quy_tac.faults({"s1": "BÀI 5. MẠNG", **out}, slots, rules, {"3.4.NC1a"}, {}) if "mã" in f["loi"]]
+
+
+def coded_lesson(api, fake, codes, plan_file=False):
+    """Mẫu có ghi mã năng lực số; trả về (việc, câu hỏi gửi lúc lập kế hoạch, lúc soát)."""
+    def answers(kind, prompt, body):
+        out = default_answers(kind, prompt, body)
+        if kind == "intake":
+            out |= {"ten_bai": "Bài 20. Câu lệnh lặp for", "mon": "Tin học", "lop": "10"}
+        if kind == "plan":
+            out["ho_so"]["nang_luc_so"] = codes
+        return out
+    fake.answers = answers
+    doc = Document(io.BytesIO(make_template()))
+    next(p for p in doc.paragraphs if p.text.startswith("- Kể") or "cây khế" in p.text).add_run(" (1.1.NC1a)")
+    out = io.BytesIO()
+    doc.save(out)
+    ok(api.post("/api/files", data={"kind": "template"}, files={"file": ("mau.docx", out.getvalue())}))
+    if plan_file:
+        plan = Document()
+        plan.add_paragraph("KẾ HOẠCH GIÁO DỤC TIN HỌC 10")
+        t = plan.add_table(rows=0, cols=4)
+        for row in (("STT", "Bài học", "Số tiết", "Năng lực số"), ("1", "Bài 19. Mạng máy tính", "2", "2.1.NC1a"), ("2", "Bài 20. Câu lệnh lặp for", "2", "3.4.NC1a"), *((str(n), f"Bài {n + 18}. Bài khác", "1", "") for n in range(3, 7))):
+            for c, text in zip(t.add_row().cells, row):
+                c.text = text
+        out = io.BytesIO()
+        plan.save(out)
+        made = ok(api.post("/api/files", data={"kind": "template"}, files={"file": ("KHGD_Tin_hoc_10.docx", out.getvalue())}))
+        assert made["kind"] == "source"
+        with Session.begin() as db:  # tệp tải lên từ bản trước vẫn nằm ở mục Mẫu
+            row = db.get(File, made["id"])
+            row.kind, row.pages, row.meta = "template", None, {}
+    job = wait(api, start(api, "Soạn bài 20 Câu lệnh lặp for Tin học 10"))
+    ask = lambda kind: next(p for k, p, _ in fake.calls if k == kind)
+    return job, ask("plan"), ask("review")
+
+
+def test_khong_co_phan_phoi_thi_chon_tu_bang_va_noi_ro(api, fake):
+    job, plan, review = coded_lesson(api, fake, ["3.4.NC1a. AI viết lại nội dung", "3.4.CB1a. sai bậc", "9.9.NC1z. bịa"])
+    assert job["status"] == "WAITING_APPROVAL", job["error"]
+    assert "BẢNG MÃ NĂNG LỰC SỐ" in plan and "3.4.NC1a" in plan and "3.4.TC1a" not in plan and "Chủ đề F" in plan
+    text = text_of(api, lesson(job)["id"])
+    assert "3.4.NC1a" in text and "3.4.CB1a" not in text and "9.9.NC1z" not in text and "1.1.NC1a" not in text
+    assert any("3.4.NC1a" in m and "MIMI chọn" in m for m in job["review"]["may_kiem"]) and "recheck" not in kinds(fake)
+
+
+def test_ma_trong_phan_phoi_chuong_trinh_duoc_uu_tien(api, fake):
+    """Kế hoạch giáo dục tải nhầm vào mục Mẫu vẫn dùng được, và không bị lấy làm mẫu giáo án."""
+    job, plan, review = coded_lesson(api, fake, ["2.1.NC1a. AI chọn khác"], plan_file=True)
+    assert job["status"] == "WAITING_APPROVAL" and job["template"]["ten"].startswith("mau"), job["error"]
+    text = text_of(api, lesson(job)["id"])
+    assert "BẢNG MÃ NĂNG LỰC SỐ" not in plan and "3.4.NC1a" in text and "2.1.NC1a" not in text
+    assert not any("MIMI chọn" in m for m in job["review"]["may_kiem"])
+
+
+def test_khong_ma_nao_hop_thi_khong_doi_ghi_ma(api, fake):
+    job, plan, review = coded_lesson(api, fake, [])
+    assert job["status"] == "WAITING_APPROVAL" and "recheck" not in kinds(fake)
+    assert "NC1" not in text_of(api, lesson(job)["id"]) and all(r["dat"] for r in job["doi_chieu"]["dong"])
 
 
 def test_sua_mai_khong_dat_thi_hoi_va_lam_theo_loi_dan(api, fake):
@@ -138,7 +226,7 @@ def test_sua_mai_khong_dat_thi_hoi_va_lam_theo_loi_dan(api, fake):
     fake.answers = answers
     upload_template(api)
     job = wait(api, start(api))
-    assert job["status"] == "WAITING_INFO" and "Sai định nghĩa" in job["question"] and not job["version"] and kinds(fake).count("recheck") == 3
+    assert job["status"] == "WAITING_INFO" and "Sai định nghĩa" in job["question"] and not job["version"] and kinds(fake).count("recheck") == 2
     ok(api.post(f"/api/jobs/{job['id']}/reply", json={"text": "sửa theo sách trang 5"}))
     job = wait(api, job["id"])
     assert job["status"] == "WAITING_APPROVAL" and fixed and "Theo sách" in text_of(api, lesson(job)["id"])

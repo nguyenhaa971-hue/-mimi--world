@@ -258,6 +258,8 @@ def _store(uid, kind, name, content, mon, lop):
         kind = "source"
         if name.lower().endswith(".docx") and exam_docx.classify(name, content)["loai"] != "khac":
             kind = "exam"
+    if kind == "template" and workflow.PLAN_FILE.search(sources.norm(name)):
+        kind = "source"  # kế hoạch giáo dục, phân phối chương trình là tài liệu để tra số tiết và mã, không phải mẫu giáo án
     if kind == "template":
         if not name.lower().endswith(".docx"):
             raise docx_engine.TemplateError("Mẫu giáo án phải là tệp .docx. Nếu là .doc, mở bằng Word rồi lưu lại thành .docx.")
