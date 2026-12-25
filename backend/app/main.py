@@ -236,7 +236,7 @@ def _own_file(db, uid, file_id) -> File:
 @app.get("/api/files")
 def list_files(uid: str = Depends(user_id)):
     with Session() as db:
-        files = [_file(f) for f in db.query(File).filter(File.user_id == uid, File.kind.notin_(("hinh", slide_flow.SCENE, kho_hinh.KIND, kho_hinh.HIDDEN))).order_by(File.created_at.desc())]
+        files = [_file(f) for f in db.query(File).filter(File.user_id == uid, File.kind.notin_(("hinh", slide_flow.SCENE, *kho_hinh.KINDS))).order_by(File.created_at.desc())]
     builtin = [{"id": f"builtin:{k}", "name": t["ten"], "meta": {"map": t}} for k, t in workflow.builtin_templates().items()]
     return {"files": files, "builtin": builtin}
 
@@ -552,8 +552,41 @@ def stock_delete(item_id: str, uid: str = Depends(user_id)):
 @app.get("/api/kho-hinh/{item_id}/anh")
 def stock_image(item_id: str, mau: str = "", uid: str = Depends(user_id)):
     with Session() as db:
-        content = _stock_item(db, uid, item_id).content
-    return Response(kho_hinh.image(content, mau), media_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
+        piece = db.query(File).filter_by(id=item_id, user_id=uid, kind=kho_hinh.PIECE).first()  # mảnh trang trí của tệp mẫu
+        content, mime = (piece.content, piece.mime) if piece else (_stock_item(db, uid, item_id).content, "image/png")
+    return Response(kho_hinh.image(content, mau), media_type=mime, headers={"Cache-Control": "private, max-age=86400"})
+
+
+@app.get("/api/mau-bo-cuc")
+def templates(uid: str = Depends(user_id)):
+    return [{k: t.get(k) for k in ("id", "ten", "so_trang")} for t in kho_hinh.templates(uid)]
+
+
+class TemplateName(BaseModel):
+    ten: str = Field(min_length=1, max_length=40)
+
+
+@app.patch("/api/mau-bo-cuc/{template_id}")
+def template_rename(template_id: str, body: TemplateName, uid: str = Depends(user_id)):
+    name = " ".join(body.ten.split())
+    if not name:
+        raise HTTPException(422, "Tên mẫu đang để trống.")
+    with Session.begin() as db:
+        rows = db.query(File).filter_by(user_id=uid, kind=kho_hinh.TEMPLATE).all()
+        f = next((f for f in rows if f.id == template_id), None)
+        if not f:
+            raise HTTPException(404, "Không tìm thấy mẫu này trong Kho.")
+        if any(f.id != template_id and sources.norm(f.meta["ten"]) == sources.norm(name) for f in rows):
+            raise HTTPException(409, f"Đã có mẫu tên “{name}”. Bạn đặt tên khác nhé.")
+        f.meta, f.name = {**f.meta, "ten": name}, f"{name}.pptx"
+    return {"ok": True}
+
+
+@app.delete("/api/mau-bo-cuc/{template_id}")
+def template_delete(template_id: str, uid: str = Depends(user_id)):
+    if not kho_hinh.drop_template(uid, template_id):
+        raise HTTPException(404, "Không tìm thấy mẫu này trong Kho.")
+    return {"ok": True}
 
 
 HEX = "^[0-9A-Fa-f]{6}$"
@@ -573,7 +606,7 @@ def _shown(ma: str, p: dict) -> dict:
 @app.get("/api/bang-mau")
 def palettes(uid: str = Depends(user_id)):
     own = [{**_shown(p["id"], slide_style.custom(p["ten"], p["chinh"], p["dam"], p["luu_y"])), "goc": {k: p[k] for k in ("ten", "chinh", "dam", "luu_y")}} for p in kho_hinh.palettes(uid)]
-    return {"co_san": [_shown(k, p) for k, p in slide_style.PALETTES.items()], "cua_ban": own, "kieu": [{"ma": k, "ten": v} for k, v in slide_style.STYLES.items()]}
+    return {"co_san": [_shown(k, p) for k, p in slide_style.PALETTES.items()], "cua_ban": own, "kieu": [*({"ma": slide_style.TEP + t["id"], "ten": t["ten"]} for t in kho_hinh.templates(uid)), *({"ma": k, "ten": v} for k, v in slide_style.STYLES.items())]}
 
 
 def _named(db, uid, body: PaletteIn, but="") -> dict:
@@ -622,7 +655,13 @@ def palette_delete(palette_id: str, uid: str = Depends(user_id)):
 
 
 def _look(uid, mau: str, kieu: str) -> dict:
-    if kieu not in slide_style.STYLES:
+    if kieu.startswith(slide_style.TEP):
+        file = next((t for t in kho_hinh.templates(uid) if slide_style.TEP + t["id"] == kieu), None)
+        if not file:
+            raise HTTPException(404, "Không tìm thấy mẫu này trong Kho.")
+        if mau == "tep":  # dùng luôn màu của tệp
+            return slide_style.change({"mau": "xanh", "kieu": "goc"}, {"kieu": kieu, "tep": file})
+    elif kieu not in slide_style.STYLES:
         raise HTTPException(400, "Không có kiểu trình bày này.")
     if mau in slide_style.PALETTES:
         return {"mau": mau, "kieu": kieu}

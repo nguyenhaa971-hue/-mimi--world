@@ -9,6 +9,8 @@ from conftest import activity, default_answers, make_book, ok, wait
 from lxml import etree
 from PIL import Image, ImageDraw
 from pptx import Presentation
+from pptx.dml.color import RGBColor
+from pptx.util import Inches, Pt
 from test_de_thi import send
 
 from app import chat, kho_hinh, khung_sach, slide_flow, slide_layout, slide_pptx, slide_style
@@ -656,7 +658,7 @@ def fill_stock(api):
     """Hai nhóm robot và một món đồ vật."""
     colors = ["#6d3fc0", "#3f78c9", "#22aa88", "#5b8def"]
     told = ok(api.post("/api/kho-hinh", files={"file": ("kho.pptx", canva_file([art(c) for c in colors]))}))
-    assert told == {"them": 4, "trung": 1, "bo": 1}
+    assert told == {"them": 4, "trung": 1, "bo": 1, "mau": None}
     rows = ok(api.get("/api/kho-hinh"))
     labels = [("Robot tím vẫy tay", "robot", "Robot tím", ["chao"], ""), ("Robot tím nghĩ", "robot", "Robot tím", ["suy_nghi", "dat_cau_hoi"], ""), ("Robot xanh", "robot", "Robot biển", ["chao"], ""), ("Ổ khóa", "do_vat", "", [], "mật khẩu")]
     for row, (ten, loai, nhom, tu_the, tu_khoa) in zip(rows, labels):
@@ -833,3 +835,113 @@ def test_hinh_da_co_de_thi_khong_chep_lai():
     pics = {"h1": {"chac": True, "chu": "Hãy biểu diễn các dãy sau bằng lệnh range\na) 1, 2, 3 b) 5, 6, 7"}, "h2": {"chac": False, "chu": ""}}
     a, b = slide_flow.fit_pictures([s("cau_hoi", "Biểu diễn dãy số", hinh="h1", y=["a) 1, 2, 3", "Làm theo cặp đôi trong hai phút"]), s("cau_hoi", "So sánh S", hinh="h2", code="S = 0")], pics)
     assert a["y"] == ["Làm theo cặp đôi trong hai phút"] and a["hinh"] == "h1" and "hinh" not in b
+
+
+# ---------- theo bố cục, trang trí của tệp giáo viên tải lên ----------
+
+def own_deck(ground="FFF6E0", ink="8A2BE2", flat=False):
+    """Bộ slide giáo viên tự làm: nền màu, sao trang trí ở góc, một ảnh minh họa của bài cũ."""
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
+
+    def text(slide, said, x, y, w, h, size, color="222222"):
+        run = slide.shapes.add_textbox(Inches(x), Inches(y), Inches(w), Inches(h)).text_frame.paragraphs[0].add_run()
+        run.text, run.font.size, run.font.color.rgb = said, Pt(size), RGBColor.from_string(color)
+    star, photo = art("#ff8800", (200, 200)), art("#118844", (500, 400), "rectangle")
+    for n in range(7):
+        slide = prs.slides.add_slide(prs.slide_layouts[6])
+        slide.background.fill.solid()
+        slide.background.fill.fore_color.rgb = RGBColor.from_string(ground)
+        if flat:
+            continue
+        slide.shapes.add_picture(io.BytesIO(star), Inches(12.3), Inches(0.1), Inches(0.9), Inches(0.9))
+        if n in (0, 6):
+            text(slide, "Bài 99. Chuyện cũ" if n == 0 else "Cảm ơn các em", 2, 2.8, 9, 1.6, 54, ink)
+            continue
+        text(slide, f"Tiêu đề cũ số {n}", 1, 0.5, 9, 0.9, 32, ink)
+        text(slide, "Nội dung cũ của bài trước, không được mang sang bài mới.", 1, 2, 6, 3, 20)
+        if n == 3:
+            slide.shapes.add_picture(io.BytesIO(photo), Inches(8), Inches(2.5), Inches(4), Inches(3.2))
+    return _bytes(prs)
+
+
+def give_template(api, name="Mẫu hè của cô.pptx", **more):
+    return ok(api.post("/api/kho-hinh", files={"file": (name, own_deck(**more))}))["mau"]
+
+
+def test_tai_tep_len_thi_co_mau_bo_cuc(api):
+    assert give_template(api)["ten"] == "Mẫu hè của cô"
+    assert give_template(api)["ten"] == "Mẫu hè của cô" and len(ok(api.get("/api/mau-bo-cuc"))) == 1  # tải lại cùng tệp thì không thêm mẫu
+    assert [f for f in ok(api.get("/api/files"))["files"]] == []  # không lẫn vào Thư viện
+    row = ok(api.get("/api/mau-bo-cuc"))[0]
+    kinds_ = ok(api.get("/api/bang-mau"))["kieu"]
+    assert row["so_trang"] >= 3 and kinds_[0] == {"ma": f"tep:{row['id']}", "ten": "Mẫu hè của cô"} and len(kinds_) == 1 + len(slide_style.STYLES)
+    seen = ok(api.post(f"/api/slide-mau?kieu=tep:{row['id']}", json={"ten": "Thử", "chinh": "6D3FC0", "dam": "", "luu_y": ""}))
+    assert "FFF6E0" in json.dumps(seen["slide"])
+    give_template(api, "Mẫu đông.pptx", ground="E0F0FF")
+    assert api.patch(f"/api/mau-bo-cuc/{row['id']}", json={"ten": "mẫu đông"}).status_code == 409
+    ok(api.patch(f"/api/mau-bo-cuc/{row['id']}", json={"ten": "Mùa hè"}))
+    assert {x["ten"] for x in ok(api.get("/api/mau-bo-cuc"))} == {"Mùa hè", "Mẫu đông"}
+
+
+def test_tep_khong_co_chu_thi_khong_lam_mau(api):
+    assert api.post("/api/kho-hinh", files={"file": ("trong.pptx", own_deck(flat=True))}).status_code == 400
+    assert ok(api.get("/api/mau-bo-cuc")) == []
+
+
+def test_lam_slide_theo_tep_cua_giao_vien(api, fake):
+    """Nền, họa tiết, màu lấy từ tệp; chữ và ảnh của bài cũ thì không."""
+    give_template(api)
+    row = ok(api.get("/api/mau-bo-cuc"))[0]
+    fake.answers = slide_answers()
+    job = slide_job(api, "làm slide bài 5 tin học 7 theo bố cục và cách trang trí của tệp mình tải lên")
+    assert job["phong_cach"]["kieu"] == f"tep:{row['id']}" and job["phong_cach"]["rieng"]["chinh"] == "8A2BE2", job["error"]
+    scenes, (prs, _) = ok(api.get(f"/api/jobs/{job['id']}/slides/1")), output(api, job)
+    content = _bytes(prs)
+    assert slide_pptx.verify(content, scenes) == [] and slide_pptx.colors(content).get("8A2BE2")
+    assert all(str(x.background.fill.fore_color.rgb) == "FFF6E0" for x in prs.slides)
+    theirs = {i["anh"] for x in scenes for i in x["khoi"] if i["loai"] == "hinh" and i.get("cua_tep")}
+    assert len(theirs) == 1  # chỉ ngôi sao, không có ảnh minh họa bài cũ
+    assert api.get(f"/api/kho-hinh/{theirs.pop()[4:].split('.')[0]}/anh?mau=goc").status_code == 200
+    said = "".join(map(words, prs.slides))
+    assert "cũ" not in said and "Bài 99" not in said and "Mẫu hè của cô" in job["review"]["kiem_dinh"][2]["chi_tiet"]
+    assert all(k["dat"] for k in job["review"]["kiem_dinh"])
+    # đổi màu vẫn giữ bố cục của tệp; đổi sang kiểu có sẵn rồi gọi lại tên mẫu; không lượt AI nào
+    calls = len(fake.calls)
+    for n, (text, kieu) in enumerate([("đổi màu cam", f"tep:{row['id']}"), ("đổi sang kiểu sổ tay", "so_tay"), ("làm theo mẫu mẫu hè của cô", f"tep:{row['id']}")], 2):
+        send(api, text)
+        job = wait(api, job["id"])
+        assert job["version"] == n and job["phong_cach"]["kieu"] == kieu
+    assert len(fake.calls) == calls
+    # xóa mẫu: bản đã làm vẫn mở được đủ hình, lần sửa sau không hỏng
+    ok(api.delete(f"/api/mau-bo-cuc/{row['id']}"))
+    for a in {a for x in drawn(api, job, 4) for a in x if a.startswith("kho:")}:
+        assert api.get(f"/api/kho-hinh/{a[4:].split('.')[0]}/anh").status_code == 200
+    send(api, "đổi màu tím")
+    job = wait(api, job["id"])
+    assert job["version"] == 5 and job["status"] == "WAITING_APPROVAL", job["error"]
+
+
+def test_doi_theo_tep_ma_kho_chua_co_thi_noi_that(api, fake):
+    fake.answers = slide_answers()
+    job = slide_job(api)
+    send(api, "theo cả bố cục và cách trang trí của tệp đi")
+    new = wait(api, job["id"])
+    assert "chưa có tệp PowerPoint" in json.dumps(new, ensure_ascii=False) and new["phong_cach"]["kieu"] in slide_style.STYLES
+
+
+FILES = [{"tep": True, "id": "a1", "ten": "Bài 17 Biến", "chinh": "25408F", "dam": "000000"}, {"tep": True, "id": "b2", "ten": "slide đẹp"}]
+
+
+@pytest.mark.parametrize("text, kieu", [
+    ("làm slide bài 20 theo mẫu slide đẹp", "tep:b2"), ("theo cả bố cục và cách trang trí của tệp đi", "tep:a1"), ("dùng mẫu trong kho slide đi", "tep:a1"), ("đổi sang kiểu bài 17 biến", "tep:a1"),
+    ("làm slide bài 17 biến và lệnh gán", None), ("đừng theo mẫu slide đẹp nữa", None), ("làm slide theo nội dung tệp mình gửi", None), ("đổi sang kiểu sổ tay", "so_tay"),
+])
+def test_goi_ten_mau_trong_kho(text, kieu):
+    assert slide_style.read(text, True, FILES).get("kieu") == kieu
+
+
+def test_khong_dan_thi_dung_xen_ke_mau_cua_giao_vien():
+    assert "chưa có tệp" in slide_style.choose("làm slide bài 5 theo bố cục của tệp mình tải lên", [], [], [])["chua_duoc"]
+    first = slide_style.choose("slide bài 5", [], [], FILES)
+    assert first["kieu"].startswith("tep:") and not slide_style.choose("slide bài 5", [], [first], FILES)["kieu"].startswith("tep:")

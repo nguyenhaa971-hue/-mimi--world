@@ -98,7 +98,7 @@ def _afresh(user_id, text, jobs, history, profile) -> dict | None:
         return None
     if not number(text):  # “làm lại slide cho ngắn hơn”: có lời dặn cụ thể về bộ đang nói tới thì là sửa bộ đó
         rest = REMAKE.sub(" ", norm(text))
-        look = slide_style.read(text, True, kho_hinh.palettes(user_id))
+        look = slide_style.read(text, True, kho_hinh.looks(user_id))
         rest = REMAKE.sub(" ", norm(look["con_lai"])) if look else rest
         if len(slide_style.SMALL.sub(" ", FILLER.sub(" ", rest)).split()) > 1:
             return None
@@ -650,7 +650,7 @@ def _recolor(user_id, text, jobs, history, profile) -> dict | None:
     if not job or job.options.get("viec") != "slide" or tri_nho.LASTING.search(norm(text)):
         return None
     dress = kho_hinh.wish(text, kho_hinh.items(user_id))
-    look = slide_style.read(dress["con_lai"] if dress else text, True, kho_hinh.palettes(user_id))
+    look = slide_style.read(dress["con_lai"] if dress else text, True, kho_hinh.looks(user_id))
     if not dress and not look or _names_other(text, job):
         return None
     if "?" in text and not dress and not {"mau", "kieu"} & set(look):  # chỉ hỏi về màu thì để MIMI trả lời

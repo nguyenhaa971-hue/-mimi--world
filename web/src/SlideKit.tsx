@@ -27,11 +27,15 @@ function StyleButtons({ data, value, onPick }: { data: Palettes; value: string; 
   return <div className="seg" role="group" aria-label="Kiểu trình bày">{data.kieu.map((k) => <button key={k.ma} type="button" aria-pressed={k.ma === value} onClick={() => onPick(k.ma)}>{k.ten}</button>)}</div>;
 }
 
+/* Kiểu lấy từ tệp PowerPoint của giáo viên có mã “tep:…”, màu “tep” là màu của chính tệp đó */
+const fromFile = (kieu: string) => kieu.startsWith("tep:");
+
 interface Draft { id: string; ten: string; chinh: string; dam: string; luu_y: string }
 const NEW: Draft = { id: "", ten: "", chinh: "E8590C", dam: "", luu_y: "" };
 
 function Colors({ turn }: { turn: number }) {
   const { data, error, reload } = useData<Palettes>("/bang-mau");
+  useEffect(() => { if (turn) reload(); }, [turn]); // vừa tải thêm tệp mẫu
   const act = useAction(), memo = useAction();
   const [mau, setMau] = useState("xanh");
   const [kieu, setKieu] = useState("goc");
@@ -52,6 +56,8 @@ function Colors({ turn }: { turn: number }) {
     return () => { on = false; clearTimeout(t); };
   }, [key, kieu, turn]);
   const mine = data?.cua_ban.find((p) => p.ma === mau), now = mine ?? data?.co_san.find((p) => p.ma === mau);
+  const style = data?.kieu.find((k) => k.ma === kieu)?.ten;
+  useEffect(() => { if (data && !style) { setKieu("goc"); setMau("xanh"); } }, [data, style]); // mẫu đang xem vừa bị xóa
   const save = (e: FormEvent) => {
     e.preventDefault();
     if (draft) act.run(async () => {
@@ -62,14 +68,14 @@ function Colors({ turn }: { turn: number }) {
     });
   };
   const always = () => memo.run(async () => {
-    const style = data!.kieu.find((k) => k.ma === kieu)!.ten;
-    await api("/ghi-nho", { body: { nd: `Từ nay slide dùng ${mine ? "bộ màu" : "màu"} ${now!.ten}, kiểu ${style}`, loai: "slide" } });
-    setKept(`MIMI đã ghi vào sổ: từ nay slide dùng màu ${now!.ten}, kiểu ${style}. Muốn thôi thì xóa dòng đó ở trang Ghi nhớ.`);
+    const what = `${now ? `${mine ? "bộ màu" : "màu"} ${now.ten}, ` : ""}kiểu ${style}`;
+    await api("/ghi-nho", { body: { nd: `Từ nay slide dùng ${what}`, loai: "slide" } });
+    setKept(`MIMI đã ghi vào sổ: từ nay slide dùng ${what}. Muốn thôi thì xóa dòng đó ở trang Ghi nhớ.`);
   });
   if (!data) return <Fault>{error?.message}</Fault>;
   return (
     <section>
-      <h2>Bộ màu</h2>
+      <h2>Bộ màu, kiểu trình bày</h2>
       <p>Bấm để xem thử. Khi giao việc hoặc sửa slide, bạn gọi đúng tên, ví dụ “đổi sang bộ màu {data.cua_ban[0]?.ten ?? "cam"}”.</p>
       {!draft && <PaletteButtons data={data} value={mau} onPick={(m) => { setMau(m); setKept(""); }} />}
       {draft && (
@@ -83,7 +89,7 @@ function Colors({ turn }: { turn: number }) {
           <Fault>{act.error}</Fault>
         </form>
       )}
-      <StyleButtons data={data} value={kieu} onPick={(k) => { setKieu(k); setKept(""); }} />
+      <StyleButtons data={data} value={kieu} onPick={(k) => { setKieu(k); setKept(""); if (fromFile(k)) setMau("tep"); else if (mau === "tep") setMau("xanh"); }} />
       <Fault>{trouble}</Fault>
       <div className="samples">{seen?.slide.map((s, n) => <Slide key={n} scene={s} label={`Slide mẫu ${n + 1}`} />)}</div>
       {!draft && <div className="row">
@@ -117,12 +123,12 @@ export function Recolor({ job, look, busy, onUse }: { job: string; look: Look; b
 
 function Try({ job, look, busy, onUse, close }: { job: string; look: Look; busy: boolean; onUse: (text: string) => void; close: () => void }) {
   const { data, error } = useData<Palettes>("/bang-mau");
-  const [mau, setMau] = useState(look.mau === "rieng" ? "" : look.mau);
+  const [mau, setMau] = useState(look.mau === "rieng" || fromFile(look.kieu) ? "" : look.mau);
   const [kieu, setKieu] = useState(look.kieu);
   const [seen, setSeen] = useState<Scene[] | null>(null);
   const [trouble, setTrouble] = useState("");
-  const own = data?.cua_ban.find((p) => p.ten === look.rieng?.ten)?.ma;
-  const pick = mau || own || "", changed = kieu !== look.kieu || !!mau && mau !== look.mau && mau !== own;
+  const own = fromFile(kieu) && kieu !== look.kieu ? undefined : data?.cua_ban.find((p) => p.ten === look.rieng?.ten)?.ma;
+  const pick = mau || own || (fromFile(kieu) ? "tep" : fromFile(look.kieu) ? "xanh" : ""), changed = kieu !== look.kieu || !!mau && mau !== look.mau && mau !== own;
   useEffect(() => {
     if (!pick || !changed) { setSeen(null); return; }
     let on = true;
@@ -140,7 +146,7 @@ function Try({ job, look, busy, onUse, close }: { job: string; look: Look; busy:
     <div className="panel">
       <h2>Đổi màu, đổi bố cục</h2>
       <PaletteButtons data={data} value={pick} onPick={setMau} />
-      <StyleButtons data={data} value={kieu} onPick={setKieu} />
+      <StyleButtons data={data} value={kieu} onPick={(k) => { setKieu(k); if (fromFile(k)) setMau(""); }} />
       <Fault>{trouble}</Fault>
       {changed && !pick && <p className="muted">Bộ màu đang dùng đã bị xóa khỏi Kho. Chọn một bộ màu ở trên để xem thử.</p>}
       {changed && seen && <div className="samples">{seen.slice(0, 6).map((s, n) => <Slide key={n} scene={s} label={`Xem thử slide ${n + 1}`} />)}</div>}
@@ -156,7 +162,8 @@ const POSES: [string, string][] = [["chao", "Chào"], ["suy_nghi", "Suy nghĩ"],
 
 function Stock({ ready, changed }: { ready: boolean; changed: () => void }) {
   const { data, error, reload: load } = useData<StockItem[]>("/kho-hinh");
-  const reload = async () => { await load(); changed(); };
+  const reload = async () => { await Promise.all([load(), plans.reload()]); changed(); };
+  const plans = useData<Template[]>("/mau-bo-cuc");
   const act = useAction();
   const input = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
@@ -168,15 +175,16 @@ function Stock({ ready, changed }: { ready: boolean; changed: () => void }) {
   const send = (files: FileList | null) => {
     if (files?.length) act.run(async () => {
       let them = 0, trung = 0, bo = 0;
+      const made: string[] = [];
       const wrong: string[] = [];
       for (const file of Array.from(files)) {
-        setTold(`Đang tách hình trong ${file.name}`);
+        setTold(`Đang đọc bố cục và tách hình trong ${file.name}, tệp nhiều slide mất khoảng 1 phút`);
         const form = new FormData();
         form.append("file", file);
-        try { const r = await api<{ them: number; trung: number; bo: number }>("/kho-hinh", { form }); them += r.them; trung += r.trung; bo += r.bo; } catch (e) { wrong.push(`${file.name}: ${(e as Error).message}`); }
+        try { const r = await api<{ them: number; trung: number; bo: number; mau: { ten: string; so_trang: number } | null }>("/kho-hinh", { form }); them += r.them; trung += r.trung; bo += r.bo; if (r.mau) made.push(`Đã lấy ${r.mau.so_trang} dáng slide của tệp làm kiểu “${r.mau.ten}”.`); } catch (e) { wrong.push(`${file.name}: ${(e as Error).message}`); }
       }
       setBad(wrong);
-      setTold([them && `Đã thêm ${them} hình.`, trung && `${trung} hình đã có sẵn.`, bo && `Bỏ qua ${bo} hình quá nhỏ hoặc là ảnh nền.`].filter(Boolean).join(" "));
+      setTold([...made, them && `Đã thêm ${them} hình.`, trung && `${trung} hình đã có sẵn.`, bo && `Bỏ qua ${bo} hình quá nhỏ, là ảnh nền hoặc ảnh chụp bài cũ.`].filter(Boolean).join(" "));
       if (input.current) input.current.value = "";
       await reload();
     });
@@ -186,15 +194,18 @@ function Stock({ ready, changed }: { ready: boolean; changed: () => void }) {
   const things = list.filter((i) => i.loai === "do_vat"), decor = list.filter((i) => i.loai === "trang_tri");
   return (
     <section>
-      <h2>Kho hình</h2>
-      <p>Tải lên tệp PowerPoint có các hình bạn thích, hoặc ảnh PNG nền trong suốt. MIMI tách từng hình ra. Mỗi bộ slide dùng một nhóm robot, đồ vật chỉ hiện khi bài nhắc tới, màu hình đổi theo màu slide.</p>
+      <h2>Tệp mẫu và hình</h2>
+      <p>Tải lên một bộ slide bạn đã làm, từ 3 slide trở lên và có chữ gõ thật: MIMI học bố cục, nền, trang trí và màu của bộ đó rồi làm bài khác theo đúng dáng ấy. Chữ, code, ảnh chụp bài trong tệp không bị chép sang. Việc đọc tệp diễn ra trên máy này, không tốn lượt AI.</p>
+      <p>Tệp chỉ có hình rời hoặc ảnh PNG nền trong suốt thì MIMI tách từng hình ra. Mỗi bộ slide dùng một nhóm robot, đồ vật chỉ hiện khi bài nhắc tới, màu hình đổi theo màu slide.</p>
       <p>Muốn tự chọn thì nhắn: “đổi sang {groups[0] ?? "Robot tím"}”, hoặc “slide 5 dùng hình {things.map((i) => i.ten).sort((a, b) => a.length - b.length)[0] ?? "Con chip"}”.</p>
       <Fault>{error?.message}</Fault>
       <div className={over ? "drop over" : "drop"} onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={(e) => { e.preventDefault(); setOver(false); send(e.dataTransfer.files); }}>
-        <button className="btn btn-soft" disabled={act.busy} onClick={() => input.current?.click()}>Tải hình lên</button>
+        <button className="btn btn-soft" disabled={act.busy} onClick={() => input.current?.click()}>Tải tệp lên</button>
         <span className="muted" role="status">{told || "hoặc kéo tệp .pptx, .png, .jpg vào đây"}</span>
         <input ref={input} type="file" hidden multiple accept=".pptx,.png,.jpg,.jpeg,.webp" onChange={(e) => send(e.target.files)} />
       </div>
+      {!!plans.data?.length && <div className="stock-group"><h3>Mẫu bố cục của bạn</h3><ul className="plans">{plans.data.map((t) => <Plan key={t.id} t={t} reload={reload} />)}</ul>
+        <p>Khi giao việc hoặc sửa slide, bạn nhắn “làm theo mẫu {plans.data[0].ten}”. Không dặn gì thì MIMI dùng xen kẽ mẫu của bạn với các kiểu có sẵn. Xem thử ở phần trên.</p></div>}
       {bad.map((b) => <Fault key={b}>{b}</Fault>)}
       <Fault>{act.error}</Fault>
       {unknown > 0 && (
@@ -208,6 +219,23 @@ function Stock({ ready, changed }: { ready: boolean; changed: () => void }) {
       {things.length > 0 && <div className="stock-group"><h3>Đồ vật</h3>{show(things)}</div>}
       {decor.length > 0 && <div className="stock-group"><h3>Trang trí, chỉ dùng khi bạn gọi tên</h3>{show(decor)}</div>}
     </section>
+  );
+}
+
+interface Template { id: string; ten: string; so_trang: number }
+
+function Plan({ t, reload }: { t: Template; reload: () => Promise<void> }) {
+  const act = useAction();
+  const [name, setName] = useState<string | null>(null);
+  const save = (e: FormEvent) => { e.preventDefault(); act.run(async () => { await api(`/mau-bo-cuc/${t.id}`, { method: "PATCH", body: { ten: name } }); await reload(); setName(null); }); };
+  return (
+    <li>
+      {name === null
+        ? <div className="row"><strong>{t.ten}</strong><span className="muted">{t.so_trang} dáng slide</span><button className="btn-text" onClick={() => setName(t.ten)}>Đổi tên</button>
+          <ConfirmButton label="Xóa mẫu" ask="Các slide đã làm vẫn mở được. Xóa?" disabled={act.busy} onYes={() => act.run(async () => { await api(`/mau-bo-cuc/${t.id}`, { method: "DELETE" }); await reload(); })} /></div>
+        : <form className="row" onSubmit={save}><input aria-label="Tên mẫu" value={name} maxLength={40} required autoFocus onChange={(e) => setName(e.target.value)} /><button className="btn" disabled={act.busy || !name.trim()}>Lưu</button><button type="button" className="btn-text" onClick={() => { setName(null); act.setError(""); }}>Thôi</button></form>}
+      <Fault>{act.error}</Fault>
+    </li>
   );
 }
 
