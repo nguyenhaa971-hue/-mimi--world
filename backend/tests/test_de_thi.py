@@ -186,7 +186,7 @@ def test_tro_chuyen_nho_cau_truoc_va_giao_viec(api, fake):
     fake.answers = answers
     first = send(api, "mai dạy bài 5 mà chưa có gì hết, cứu")
     assert first["job"] is None and first["text"] == "Bài 5 của lớp mấy ạ?"
-    second = send(api, "7")
+    second = send(api, "lớp 7, khỏi làm phiếu học tập nhé")  # chỉ đáp “7” thì máy tự ghép, xem test_phien_ghi_nho
     assert "mai dạy bài 5" in seen[1] and "Bài 5 của lớp mấy ạ?" in seen[1]
     job = wait(api, second["job"]["id"])
     assert job["status"] == "WAITING_APPROVAL", job["error"]
@@ -207,7 +207,9 @@ def test_tro_chuyen_thuong_khong_tao_viec_va_che_ten(api, fake):
     fake.fail_next = [(503, {"error": {"message": "overloaded"}})] * 9
     assert api.post("/api/chat", json={"text": "alo"}).status_code == 503
     assert len(ok(api.get("/api/chat"))) == 2  # tin gửi hỏng không bị lưu nửa vời
-    assert ok(api.delete("/api/chat")) == []
+    talk = ok(api.get("/api/chat/phien"))[0]
+    ok(api.delete(f"/api/chat/phien/{talk['id']}"))
+    assert ok(api.get("/api/chat")) == []
 
 
 def test_cau_quen_thuoc_khong_ton_luot_tro_chuyen():

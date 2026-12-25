@@ -10,8 +10,8 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func
 
-from . import agents, ai, chat, config, docx_engine, exam_docx, quy_tac, security, slide_flow, slide_layout, sources, workflow
-from .db import File, Job, JobStep, Message, Session, Setting, UsageLog, User, init_db, now
+from . import agents, ai, chat, config, docx_engine, exam_docx, hieu_y, quy_tac, security, slide_flow, slide_layout, sources, tri_nho, workflow
+from .db import Conversation, File, Job, JobStep, Memory, Message, Session, Setting, UsageLog, User, init_db, now
 
 COOKIE = "mimi_session"
 throttle = security.Throttle()
@@ -503,13 +503,36 @@ def _has_version(job):
 def reply(job_id: str, body: TextIn, uid: str = Depends(user_id)):
     def change(job):
         d, told = dict(job.data), body.text.strip()
+        asking = d.get("dang_hoi") or {}
+        if not d.get("version") and sources.norm(told) not in map(sources.norm, asking.get("chon", [])):
+            # “lớp 10 mà”: đang hỏi điều khác mà giáo viên đính chính thì sửa phiếu việc rồi làm lại từ đầu
+            if changed := hieu_y.corrections(told, job, loose=asking.get("khoa") == "nguon" and len(told.split()) <= 25 and "da hoc" not in sources.norm(told)):
+                old = {**(d.get("phieu") or {}), **(d.get("spec") or {})}
+                job.options, job.data = hieu_y.amended(job, changed, told)
+                job.question = None
+                learned.update({**old, **changed} if {"lop", "mon"} & set(changed) and (job.options.get("viec") or "giao_an") in hieu_y.LESSONS else {})
+                return
         if asked := d.pop("dang_hoi", None):
             d["y_ban"] = {**d.get("y_ban", {}), asked["khoa"]: told}
         job.data = {**d, "answers": d.get("answers", []) + [{"hoi": job.question, "dap": told}]}
         job.question = None
+    learned = {}
     _move(uid, job_id, ("WAITING_INFO",), "PLANNING", change)
+    if learned:
+        tri_nho.lesson_fact(uid, learned, body.text, job_id)
     workflow.submit(job_id)
     return {"ok": True}
+
+
+def amend(job_id: str, changed: dict, text: str, uid: str) -> None:
+    """Giáo viên đính chính lớp, môn, tên bài của việc chưa ra bản nào: làm lại đúng việc đó từ đầu."""
+    def change(job):
+        if job.data.get("version"):
+            raise HTTPException(409, "Việc này đã có bản rồi.")
+        job.options, job.data = hieu_y.amended(job, changed, text)
+        job.question = None
+    _move(uid, job_id, ("WAITING_INFO", "PAUSED", "FAILED"), "PLANNING", change)
+    workflow.submit(job_id)
 
 
 @app.post("/api/jobs/{job_id}/approve")
@@ -583,20 +606,52 @@ def team(uid: str = Depends(user_id)):
 
 # ---------- trò chuyện ----------
 
+NEW = "moi"
+
+
 class ChatIn(BaseModel):
     text: str = Field("", max_length=4000)
     files: list[str] = Field(default_factory=list, max_length=10)
+    phien: str = ""  # mã phiên; rỗng là phiên gần nhất, "moi" là mở phiên mới
+
+
+def _talk(db, uid, talk_id="") -> Conversation | None:
+    """Phiên được chọn; không nêu thì phiên dùng gần nhất. None khi chưa có phiên nào hoặc đang mở phiên mới."""
+    if talk_id == NEW:
+        return None
+    mine = db.query(Conversation).filter_by(user_id=uid)
+    if not talk_id:
+        return mine.order_by(Conversation.updated_at.desc()).first()
+    talk = mine.filter_by(id=talk_id).first()
+    if not talk:
+        raise HTTPException(404, "Phiên trò chuyện này đã bị xóa.")
+    return talk
+
+
+def _touch(db, uid, talk_id, title) -> str:
+    """Phiên để ghi tin mới vào; chưa có thì tạo, đặt tên theo tin đầu tiên."""
+    talk = db.query(Conversation).filter_by(id=talk_id, user_id=uid).first() if talk_id else None
+    if not talk:
+        name = " ".join(title.split())
+        talk = Conversation(user_id=uid, title=name if len(name) <= 60 else name[:60].rsplit(" ", 1)[0] + "…")
+        db.add(talk)
+    talk.updated_at = now()
+    db.flush()
+    return talk.id
 
 
 def _message(m: Message, jobs: dict):
     job = jobs.get(m.job_id)
-    return {"id": m.id, "role": m.role, "text": m.text, "files": m.data.get("tep", []), "goi_y": m.data.get("goi_y", []), "mau": m.data.get("mau", []), "job": {"id": job.id, "title": job.title, "status": job.status} if job else None, "created_at": _iso(m.created_at)}
+    return {"id": m.id, "phien": m.conversation_id, "role": m.role, "text": m.text, "files": m.data.get("tep", []), "goi_y": m.data.get("goi_y", []), "mau": m.data.get("mau", []), "nho": m.data.get("nho", []), "job": {"id": job.id, "title": job.title, "status": job.status} if job else None, "created_at": _iso(m.created_at)}
 
 
 @app.get("/api/chat")
-def chat_history(uid: str = Depends(user_id)):
+def chat_history(phien: str = "", uid: str = Depends(user_id)):
     with Session() as db:
-        rows = db.query(Message).filter_by(user_id=uid).order_by(Message.id.desc()).limit(80).all()[::-1]
+        talk = _talk(db, uid, phien)
+        if not talk:
+            return []
+        rows = db.query(Message).filter_by(user_id=uid, conversation_id=talk.id).order_by(Message.id.desc()).limit(200).all()[::-1]
         ids = {m.job_id for m in rows if m.job_id}
         jobs = {j.id: j for j in db.query(Job).filter(Job.user_id == uid, Job.id.in_(ids))} if ids else {}
         return [_message(m, jobs) for m in rows]
@@ -609,39 +664,110 @@ def chat_send(body: ChatIn, uid: str = Depends(user_id)):
         raise HTTPException(400, "Nhắn gì đó cho MIMI trước đã.")
     with Session() as db:
         files = [{"id": f.id, "name": f.name} for f in (_own_file(db, uid, i) for i in dict.fromkeys(body.files))]
+        talk = _talk(db, uid, body.phien)
+        talk_id = talk.id if talk else None
     try:
-        answer = chat.reply(uid, text, [f["id"] for f in files])
+        answer = chat.reply(uid, text, [f["id"] for f in files], talk_id)
     except ai.AIError as exc:  # lỗi AI thì giữ tin nhắn của giáo viên trong ô nhập để gửi lại
         raise HTTPException(503, "Máy chủ AI đang bận nên MIMI chưa đọc được tin này. Ít phút nữa bấm gửi lại nhé." if exc.kind in ("network", "output", "blocked") else str(exc).replace("Phần đã làm vẫn còn, mai bấm Tiếp tục để chạy nốt.", "Mai bạn nhắn lại nhé."))
     with Session.begin() as db:
-        db.add(Message(user_id=uid, role="user", text=text, data={"tep": files, **({"kin": True} if answer.get("kin") else {})}))
+        talk_id = _touch(db, uid, talk_id, text or files[0]["name"])
+        db.add(Message(user_id=uid, conversation_id=talk_id, role="user", text=text, data={"tep": files, **({"kin": True} if answer.get("kin") else {})}))
         db.flush()
-        db.add(Message(user_id=uid, role="mimi", text=answer["text"], job_id=answer["job"], data={k: answer[k] for k in ("goi_y", "hoi_sua", "mau", "cho", "kin", "het_kin") if answer.get(k)}))
-    return chat_history(uid)
+        db.add(Message(user_id=uid, conversation_id=talk_id, role="mimi", text=answer["text"], job_id=answer["job"], data={k: answer[k] for k in ("goi_y", "hoi_sua", "mau", "cho", "kin", "het_kin", "nho") if answer.get(k)}))
+    return chat_history(talk_id, uid)
 
 
 class GestureIn(BaseModel):
     kieu: Literal["ca", "roi"]
     ban: list[Literal["mimi", "tho", "meo", "cao", "gau"]] = Field(default_factory=list, max_length=5)
+    phien: str = ""
 
 
 @app.post("/api/chat/thuong-phat")
 def reward(body: GestureIn, uid: str = Depends(user_id)):
     """Thưởng cá hoặc quất roi từ thành phố. Quất xong MIMI hỏi cần sửa gì; tin trả lời tiếp theo thành yêu cầu sửa thật. Không gọi AI."""
-    said = chat.gesture(uid, body.kieu, body.ban)
+    with Session() as db:
+        talk = _talk(db, uid, body.phien)
+        talk_id = talk.id if talk else None
+    said = chat.gesture(uid, body.kieu, body.ban, talk_id)
     with Session.begin() as db:
-        last = db.query(Message).filter_by(user_id=uid).order_by(Message.id.desc()).first()
+        talk_id = _touch(db, uid, talk_id, "Thưởng cá cho cả đội" if body.kieu == "ca" else "Nhắc cả đội sửa bài")
+        last = db.query(Message).filter_by(user_id=uid, conversation_id=talk_id).order_by(Message.id.desc()).first()
         if last and last.role == "mimi" and last.data.get("kieu") == body.kieu:  # bấm liên tiếp thì chỉ giữ câu mới nhất
             db.delete(last)
-        db.add(Message(user_id=uid, role="mimi", text=said["text"], job_id=said["job"], data={"kieu": body.kieu, **{k: said[k] for k in ("hoi_sua", "mau") if said.get(k)}}))
-    return chat_history(uid)
+        db.add(Message(user_id=uid, conversation_id=talk_id, role="mimi", text=said["text"], job_id=said["job"], data={"kieu": body.kieu, **{k: said[k] for k in ("hoi_sua", "mau") if said.get(k)}}))
+    return chat_history(talk_id, uid)
 
 
-@app.delete("/api/chat")
-def chat_clear(uid: str = Depends(user_id)):
+@app.get("/api/chat/phien")
+def talks(uid: str = Depends(user_id)):
+    with Session() as db:
+        return [{"id": t.id, "title": t.title, "updated_at": _iso(t.updated_at)} for t in db.query(Conversation).filter_by(user_id=uid).order_by(Conversation.updated_at.desc()).limit(200)]
+
+
+class NameIn(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+
+
+@app.put("/api/chat/phien/{talk_id}")
+def rename_talk(talk_id: str, body: NameIn, uid: str = Depends(user_id)):
+    if not body.title.strip():
+        raise HTTPException(400, "Tên phiên không được để trống.")
     with Session.begin() as db:
-        db.query(Message).filter_by(user_id=uid).delete()
-    return []
+        _talk(db, uid, talk_id).title = body.title.strip()
+    return {"ok": True}
+
+
+@app.delete("/api/chat/phien/{talk_id}")
+def delete_talk(talk_id: str, uid: str = Depends(user_id)):
+    """Chỉ xóa lời trò chuyện. Công việc, tệp và sổ ghi nhớ vẫn còn."""
+    with Session.begin() as db:
+        talk = _talk(db, uid, talk_id)
+        db.query(Message).filter_by(user_id=uid, conversation_id=talk.id).delete()
+        db.delete(talk)
+    return {"ok": True}
+
+
+# ---------- sổ ghi nhớ ----------
+
+class MemoryIn(BaseModel):
+    nd: str = Field(min_length=3, max_length=300)
+    loai: Literal["chung", "giao_an", "kiem_tra", "slide", "tra_cuu"] = "chung"
+
+
+@app.get("/api/ghi-nho")
+def memories(uid: str = Depends(user_id)):
+    rows = tri_nho.rows(uid)
+    names = tri_nho.titles(uid, {r.job_id for r in rows})
+    return [{"id": r.id, "nd": r.nd, "loai": r.loai, "nguon": r.nguon, "tu": r.tu, "job": {"id": r.job_id, "title": names[r.job_id]} if r.job_id in names else None, "created_at": _iso(r.created_at)} for r in rows]
+
+
+@app.post("/api/ghi-nho")
+def add_memory(body: MemoryIn, uid: str = Depends(user_id)):
+    if not tri_nho.learn(uid, body.nd, body.loai, tu="ban"):
+        raise HTTPException(400, f"Chưa ghi được: điều này quá ngắn, đã có trong sổ, hoặc sổ đã đủ {tri_nho.LIMIT} điều.")
+    return memories(uid)
+
+
+@app.put("/api/ghi-nho/{memory_id}")
+def edit_memory(memory_id: str, body: MemoryIn, uid: str = Depends(user_id)):
+    with Session.begin() as db:
+        row = db.query(Memory).filter_by(id=memory_id, user_id=uid).first()
+        if not row:
+            raise HTTPException(404, "Điều này đã bị xóa khỏi sổ.")
+        if row.nd != body.nd.strip():
+            row.nd, row.tu = body.nd.strip(), "ban"
+        row.loai = body.loai
+        row.data = tri_nho.fact(row.nd) if row.loai == "tra_cuu" else {}
+    return memories(uid)
+
+
+@app.delete("/api/ghi-nho/{memory_id}")
+def delete_memory(memory_id: str, uid: str = Depends(user_id)):
+    with Session.begin() as db:
+        db.query(Memory).filter_by(id=memory_id, user_id=uid).delete()
+    return memories(uid)
 
 
 # ---------- giao diện ----------

@@ -4,7 +4,13 @@ export interface JobSummary { id: string; title: string; status: JobStatus; ques
 /* Một bản đã xuất: ra đời từ yêu cầu nào và đã đổi những gì */
 export interface Version { so: number; yeu_cau: string; da_doi: string[]; loi_nhan: string }
 export type Viec = "giao_an" | "de_thi" | "ma_tran" | "de_cuong" | "tron_de" | "bia" | "slide" | "anh_word";
-export interface ChatMessage { id: number; role: "user" | "mimi"; text: string; files: { id: string; name: string }[]; goi_y?: string[]; mau?: string[]; job: { id: string; title: string; status: JobStatus } | null; created_at: string }
+export interface ChatMessage { id: number; role: "user" | "mimi"; text: string; files: { id: string; name: string }[]; goi_y?: string[]; mau?: string[]; phien: string; nho?: string[]; job: { id: string; title: string; status: JobStatus } | null; created_at: string }
+/* Một phiên trò chuyện. "moi" là phiên chưa có tin nào, máy chủ tạo khi gửi tin đầu tiên */
+export interface TalkInfo { id: string; title: string; updated_at: string }
+export const NEW_TALK = "moi";
+export const currentTalk = () => localStorage.getItem("mimi-phien") ?? "";
+export type Scope = "chung" | "giao_an" | "kiem_tra" | "slide" | "tra_cuu";
+export interface MemoryItem { id: string; nd: string; loai: Scope; nguon: string; tu: "mimi" | "ban"; job: { id: string; title: string } | null; created_at: string }
 export interface Step { id: number; key: string; agent: AgentId; status: "running" | "done" | "failed"; summary: string; started_at: string; finished_at: string | null }
 export interface Slot { id: string; ten: string; kind: string }
 /* Quy tắc rút từ mẫu; "ban" là điều giáo viên tự thêm hoặc sửa */

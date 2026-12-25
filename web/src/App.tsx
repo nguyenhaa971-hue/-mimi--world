@@ -1,7 +1,8 @@
 import { Component, lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { AGENT, api, isActive, type AgentId, type ChatMessage, type JobSummary, type Settings } from "./api";
+import { AGENT, api, currentTalk, isActive, type AgentId, type ChatMessage, type JobSummary, type Settings } from "./api";
 import { Director, TEAM, type Line, type SceneData } from "./scene";
 import Library from "./Library";
+import MemoryBook from "./MemoryBook";
 import { JobList, JobView } from "./Jobs";
 import SettingsPage from "./SettingsPage";
 import Login from "./Login";
@@ -27,7 +28,7 @@ export default function App() {
   return <Main onLogout={load} user={session.user} />;
 }
 
-const NAV: [string, string][] = [["", "Thành phố"], ["viec", "Công việc"], ["thu-vien", "Thư viện"], ["doi-ngu", "Đội ngũ"], ["cai-dat", "Cài đặt"]];
+const NAV: [string, string][] = [["", "Thành phố"], ["viec", "Công việc"], ["thu-vien", "Thư viện"], ["ghi-nho", "Ghi nhớ"], ["doi-ngu", "Đội ngũ"], ["cai-dat", "Cài đặt"]];
 
 function Main({ onLogout, user }: { onLogout: () => void; user: string }) {
   const route = useRoute();
@@ -53,6 +54,7 @@ function Main({ onLogout, user }: { onLogout: () => void; user: string }) {
           {page === "viec" && route[1] && <JobView key={route[1]} id={route[1]} onChange={jobs.reload} />}
           {page === "viec" && !route[1] && <JobList jobs={jobs.data} error={jobs.error?.message} settings={settings.data} reload={jobs.reload} />}
           {page === "thu-vien" && <Library ready={!!settings.data?.ready} />}
+          {page === "ghi-nho" && <MemoryBook />}
           {page === "doi-ngu" && <Team focus={route[1] as AgentId | undefined} />}
           {page === "cai-dat" && <SettingsPage data={settings.data} reload={settings.reload} user={user} onLogout={onLogout} />}
         </main>
@@ -98,7 +100,7 @@ function Home({ jobs, settings, reload }: { jobs: JobSummary[]; settings: Settin
   const [fresh, setFresh] = useState<ChatMessage[] | null>(null);
   const [trouble, setTrouble] = useState("");
   const hit = useRef<{ who: Set<AgentId>; timer: number }>({ who: new Set(), timer: 0 });
-  const gesture = (kieu: "ca" | "roi", ban: AgentId[]) => api<ChatMessage[]>("/chat/thuong-phat", { body: { kieu, ban } }).then((rows) => { setTrouble(""); setFresh(rows); show(true); }, (e) => setTrouble(e.message));
+  const gesture = (kieu: "ca" | "roi", ban: AgentId[]) => api<ChatMessage[]>("/chat/thuong-phat", { body: { kieu, ban, phien: currentTalk() } }).then((rows) => { setTrouble(""); setFresh(rows); show(true); }, (e) => setTrouble(e.message));
   const treat = () => { setArmed(false); director.feast(); setTimeout(() => gesture("ca", []), 3600); };
   /* Quất xong một nhịp không quất nữa thì cất roi, MIMI mở khung chat hỏi cần sửa gì */
   const strike = (ids: AgentId[]) => {
