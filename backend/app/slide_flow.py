@@ -1,6 +1,7 @@
 """MIMI làm slide: đọc bài, viết nội dung từng slide, dựng PPTX, tự kiểm rồi mới giao.
 
-Thường tốn 2 lượt AI: một lượt đọc sách và viết cả bộ, một lượt Thỏ Mây đối chiếu với sách và sửa. Bố cục, hình robot,
+Một tiết thường tốn 4 đến 5 lượt AI: một lượt đọc sách và lập dàn ý, mỗi 8 slide một lượt viết, một lượt Thỏ Mây đối chiếu với sách và sửa.
+Viết được nhóm nào lưu ngay nhóm đó, hỏng thì chỉ viết lại nhóm hỏng. Bố cục, hình robot,
 tách slide quá đầy và kiểm kĩ thuật do máy làm. Còn lỗi kĩ thuật sau đó thì tốn thêm tối đa 1 lượt để sửa.
 """
 from __future__ import annotations
@@ -31,8 +32,12 @@ SLIDE = obj(
 )
 PICTURE = obj(ma=S, loai=enum("bai_tap", "doan_code", "huong_dan", "hinh_ve", "bang"), anh=I, box_2d=arr(I), nhan=S)
 CUT_RULES = """box_2d là [trên, trái, dưới, phải] thang 0 đến 1000 theo ảnh trang đó, ôm trọn khối, không cắt ngang chữ, không lấn sang khối bên cạnh, bỏ biểu tượng ở lề. Mỗi khối cao không quá nửa trang để chiếu lên còn đọc được; bài dài thì cắt thành nhiều khối, mỗi khối một slide. nhan là tên đúng như sách, ví dụ “Hoạt động 2. Cấu trúc lệnh if”, “Luyện tập, câu 1”."""
-PLAN = obj(["ten_bai_chinh_xac", "khop_nguon", "chu_de", "so_tiet_ppct", "y_chinh", "slide", "can_giao_vien_xac_nhan"], ten_bai_chinh_xac=S, khop_nguon=enum("co", "mot_phan", "khong"), chu_de=S, so_tiet_ppct=I, y_chinh=arr(S),
-           can_hoi=arr(S), can_giao_vien_xac_nhan=arr(S), slide=arr(SLIDE), hinh_sgk=arr(PICTURE))
+OUTLINE = obj(["ten_bai_chinh_xac", "khop_nguon", "chu_de", "so_tiet_ppct", "y_chinh", "dan_y", "can_giao_vien_xac_nhan"], ten_bai_chinh_xac=S, khop_nguon=enum("co", "mot_phan", "khong"), chu_de=S, so_tiet_ppct=I, y_chinh=arr(S),
+              can_hoi=arr(S), can_giao_vien_xac_nhan=arr(S), dan_y=arr(obj(["kieu", "tieu_de", "noi_dung"], kieu=enum(*slide_layout.KINDS), tieu_de=S, noi_dung=S, hinh=S)), hinh_sgk=arr(PICTURE))
+PART = obj(viet=arr(obj(so=I, slide=SLIDE)))
+PART_SIZE = 8       # viết mỗi lượt chừng này slide: model nhỏ viết cả bộ một hơi hay bị kẹt, lặp mãi một đoạn
+PART_FAILS = 4      # số lần được chia nhỏ và viết lại trước khi dừng
+PART_ROOM = 12000   # dư cho 8 slide cả phần suy nghĩ; quá mức này là đang viết lặp
 CHANGES = dict(sua=arr(obj(so=I, slide=SLIDE)), them=arr(obj(sau=I, slide=SLIDE)), xoa=arr(I))
 REVIEW = obj(nhan_xet_chung=S, van_de=arr(obj(muc_do=enum("nghiem_trong", "nen_sua"), so=I, van_de=S, cach_sua=S)), **CHANGES)
 REVISE = obj(["sua", "them", "xoa", "tra_loi"], tra_loi=S, ghi_nho=S, khong_lam_duoc={"type": "boolean"}, hinh_moi=arr(PICTURE), **CHANGES)
@@ -58,14 +63,15 @@ robot: chao, suy_nghi, giai_thich, dat_cau_hoi, lap_trinh, chuc_mung, huong_dan,
 
 # ---------- lời gọi AI ----------
 
-def write(gw, spec, texts, images, plan, lesson) -> dict:
+def outline(gw, spec, texts, images, plan, lesson) -> dict:
+    """Lượt đầu: đọc sách, chốt ý chính, khung cắt hình và mỗi slide một dòng. Câu trả lời ngắn nên ít khi hỏng."""
     periods = spec["so_tiet"]
     amount = f"{spec['so_slide']} slide, đúng như giáo viên yêu cầu" if spec.get("so_slide") else f"khoảng {max(12, 14 * periods)} đến {min(MAX_SLIDES, 20 * periods)} slide cho {periods} tiết" if periods else "khoảng 14 đến 20 slide cho mỗi tiết"
     pictures = f"""
 hinh_sgk: những khối CẮT NGUYÊN từ trang sách để dán vào slide, tối đa {MAX_CUTS}. Giáo viên muốn thấy bài của sách ngay trên slide, nên phải cắt: các hoạt động, câu hỏi củng cố, câu hỏi về đoạn code, bài Luyện tập, Vận dụng, đề nhiệm vụ thực hành, phần Hướng dẫn kèm code của nhiệm vụ; và hình vẽ, sơ đồ đáng quan sát. ma là h1, h2…; anh là thứ tự ảnh từ 1. {CUT_RULES}
 - Bài tập, câu hỏi thì dán ở slide cau_hoi hoặc nhiem_vu; phần Hướng dẫn, lời giải của sách dán ở slide hinh_sgk nhan "HƯỚNG DẪN" đứng SAU slide đề, không cắt chung với đề. Hình nào cũng phải có đúng một slide dùng tới.
 - Kiến thức, khái niệm, ví dụ mà giáo viên cần giảng từng phần thì gõ thành chữ, code, sơ đồ như các dạng khác, không dán hình.""" if images else ""
-    prompt = f"""Soạn nội dung bộ slide dạy học để chiếu trên lớp.
+    prompt = f"""Lập DÀN Ý bộ slide dạy học để chiếu trên lớp. Lượt sau mới viết nội dung từng slide, theo đúng dàn ý này.
 
 {agents.spec_text(spec)}
 Độ dài: {amount}.
@@ -85,10 +91,54 @@ Các trường chung:
 - so_tiet_ppct: số tiết theo phân phối chương trình; không có thì ước lượng, ít nhất 1.
 - y_chinh: mọi đơn vị kiến thức của bài theo nguồn, mỗi ý một dòng ngắn. Mỗi ý phải có ít nhất một slide.
 - can_hoi: tối đa 3 câu, CHỈ về điều chỉ giáo viên mới biết và đoán sai thì phải làm lại. Hầu như luôn để rỗng.
-- can_giao_vien_xac_nhan: điều bạn viết theo hiểu biết chung vì nguồn không có.{pictures}
+- can_giao_vien_xac_nhan: điều bạn viết theo hiểu biết chung vì nguồn không có.
+- dan_y: các slide theo thứ tự chiếu, đúng độ dài ở trên. Mỗi slide: kieu; tieu_de; noi_dung là MỘT câu dưới 40 từ nói slide này đưa gì (hoạt động, câu hỏi, ví dụ, đoạn code nào của sách, ở trang ảnh thứ mấy); hinh là ma của khối cắt từ SGK nếu slide dùng hình. Chưa viết nội dung, code, đáp án ở lượt này.{pictures}"""
+    return gw.json("meo", agents._system("meo", "Trong lượt này bạn làm cùng Thỏ Mây, người đọc sách."), prompt, OUTLINE, images, room=PART_ROOM)
+
+
+def write_part(gw, spec, texts, images, points, rows, numbers) -> dict[int, dict]:
+    """Viết trọn vẹn vài slide trong dàn ý. Trả về {số slide: slide}, có thể thiếu nếu AI bỏ sót."""
+    line = lambda n, r: f"{n}. [{r['kieu']}] {r['tieu_de']}: {r['noi_dung']}" + (f" (hinh: {r['hinh']})" if r.get("hinh") else "")
+    prompt = f"""Viết nội dung vài slide của một bộ slide dạy học, theo dàn ý đã chốt.
+
+{agents.spec_text(spec)}
+
+{agents._sources(texts)}
+{'Kèm theo là ảnh các trang SGK. Code, câu hỏi, số liệu phải lấy đúng từ đó.' if images else ''}
+
+CÁC Ý CHÍNH CỦA BÀI
+{chr(10).join('- ' + p for p in points)}
+
+DÀN Ý CẢ BỘ
+{chr(10).join(line(n, r) for n, r in enumerate(rows, 1))}
+
+{agents.skill('slide')}
+
+{KINDS_HELP}
+
+CHỈ VIẾT CÁC SLIDE SỐ: {', '.join(map(str, numbers))}.
+- viet: mỗi slide ở trên đúng một phần tử; so là số slide trong dàn ý; slide là nội dung trọn vẹn, đúng kieu và hinh của dàn ý. Các slide khác do người khác viết, đừng viết hộ, đừng nhắc lại nội dung của chúng.
+- Trường không dùng thì bỏ hẳn, không ghi chuỗi rỗng.
 
 Trước khi trả lời, tự chạy từng đoạn code và tự giải từng câu hỏi để ket_qua và dap_an chắc chắn đúng."""
-    return gw.json("meo", agents._system("meo", "Trong lượt này bạn làm cùng Thỏ Mây, người đọc sách."), prompt, PLAN, images)
+    answer = gw.json("meo", agents._system("meo"), prompt, PART, images, room=PART_ROOM, again=False)
+    out = {}
+    for item in answer["viet"]:
+        if item["so"] in numbers and item["so"] not in out and item["slide"]["tieu_de"].strip():
+            slide = clean(item["slide"])
+            if picture := rows[item["so"] - 1].get("hinh"):
+                slide["hinh"] = picture
+            out[item["so"]] = slide
+    return out
+
+
+def next_part(rows, pending: list[int], size: int) -> list[int]:
+    """Những slide liền nhau chưa viết, cắt ở đầu phần mới nếu được để mỗi lượt viết trọn một mạch."""
+    part = pending[:size]
+    for i in range(len(part) - 1, max(2, size // 2) - 1, -1):
+        if rows[part[i] - 1]["kieu"] == "chia_phan":
+            return part[:i]
+    return part
 
 
 def listing(slides) -> str:
@@ -312,6 +362,8 @@ class SlideRunner(Runner):
         else:
             self._set(status="RUNNING", error=None)
             if "slide" not in d:
+                if "dan_y" not in d:
+                    self.plan_slides()
                 self.write_slides()
             if "da_dung" not in d:
                 self.lay_out("Chọn hình, xếp bố cục từng slide")
@@ -367,8 +419,10 @@ class SlideRunner(Runner):
                     return f"KỊCH BẢN GIÁO ÁN ĐÃ SOẠN CHO BÀI NÀY, bộ slide đi theo đúng các hoạt động đó:\n{agents._j(job.data['script'])}"
         return ""
 
-    def write_slides(self):
+    def plan_slides(self):
         d, spec = self.data, self.data["spec"]
+        if "dan_y" not in (d.get("nhap") or {"dan_y": 1}):  # bản nháp của phiên bản trước
+            d.pop("nhap")
         with self.step("research", "tho", "Tìm bài trong Thư viện") as done:
             general = understand(d.get("y_ban", {}).get("nguon", ""), SOURCE_CHOICES) == "chung"
             self.seen, searched = [], "tra web cũng không ra"
@@ -398,8 +452,8 @@ class SlideRunner(Runner):
                     used.append("Nội dung bạn nhắn")
             d["trang"], d["van_ban"] = places, texts
             done["summary"] = "Đã mở " + "; ".join(used) if used else f"Tra web, {len(web)} nguồn" if web else "Không có nguồn khớp bài này, đang dựa vào hiểu biết chung của AI"
-        with self.step("script", "meo", "Viết nội dung từng slide") as done:
-            answer = d.get("nhap") or write(self.gw, self._told(), texts, images, plan, self._lesson(spec))
+        with self.step("script", "meo", "Lập dàn ý từng slide") as done:
+            answer = d.get("nhap") or outline(self.gw, self._told(), texts, images, plan, self._lesson(spec))
             if answer["khop_nguon"] == "khong" and (texts or images) and spec["loai"] == "bai_hoc" and not general:
                 d["nhap"], d["nham"] = answer, sorted({p[0] for p in places})
                 d.get("y_ban", {}).pop("nguon", None)
@@ -413,11 +467,11 @@ class SlideRunner(Runner):
                     answer["can_giao_vien_xac_nhan"] = [*answer["can_giao_vien_xac_nhan"], *questions]
                 else:  # câu trả lời đổi nội dung thì viết lại, đọc cùng nguồn
                     spec["yeu_cau_them"] = f"{spec['yeu_cau_them']}\nĐội hỏi: {'; '.join(questions)}\nGiáo viên trả lời: {told}".strip()
-                    answer = write(self.gw, self._told(), texts, images, plan, self._lesson(spec))
+                    answer = outline(self.gw, self._told(), texts, images, plan, self._lesson(spec))
             d.pop("nhap", None)
-            slides = [clean(s) for s in answer["slide"]][:MAX_SLIDES]
-            if len(slides) < 4:
-                raise ai.AIError("output", "AI chỉ viết được vài slide. Bấm Tiếp tục để viết lại.")
+            rows = [r for r in answer["dan_y"] if r["tieu_de"].strip()][:MAX_SLIDES]
+            if len(rows) < 4:
+                raise ai.AIError("output", "AI chỉ lập được dàn ý vài slide.")
             exact = answer["ten_bai_chinh_xac"].strip()
             if answer["khop_nguon"] == "co" and exact and len(exact) < 200:
                 spec["ten_bai"] = exact
@@ -429,8 +483,40 @@ class SlideRunner(Runner):
             d["brief"] = {"can_giao_vien_xac_nhan": answer["can_giao_vien_xac_nhan"]}
             d["y_chinh"], d["chu_de"] = answer["y_chinh"], answer["chu_de"].strip()[:140] if matched else ""
             d["hinh"] = self._cut(answer.get("hinh_sgk") or [], places) if matched else {}
-            d["slide"] = slides
-            done["summary"] = f"{len(slides)} slide: " + ", ".join(slide_layout.plain(s["tieu_de"]) for s in slides if s["kieu"] == "chia_phan")[:400]
+            d["dan_y"], d["viet"] = rows, {}
+            done["summary"] = f"Dàn ý {len(rows)} slide: " + ", ".join(slide_layout.plain(r["tieu_de"]) for r in rows if r["kieu"] == "chia_phan")[:400]
+            self._set()
+
+    def write_slides(self):
+        """Viết từng nhóm slide và lưu ngay. Nhóm nào hỏng thì chia nhỏ rồi viết lại đúng nhóm đó, phần đã viết được giữ nguyên."""
+        d, rows = self.data, self.data["dan_y"]
+        with self.step("script", "meo", "Viết nội dung từng slide") as done:
+            images, size, fails = self._pages(), PART_SIZE, 0
+            while pending := [n for n in range(1, len(rows) + 1) if str(n) not in d["viet"]]:
+                part = next_part(rows, pending, size)
+                self._note(f"Đã viết {len(rows) - len(pending)}/{len(rows)} slide, đang viết slide {part[0]}" + (f" đến {part[-1]}" if len(part) > 1 else ""))
+                try:
+                    got = write_part(self.gw, self._told(), d.get("van_ban") or [], images, d["y_chinh"], rows, part)
+                except ai.AIError as exc:
+                    if exc.kind not in ("output", "blocked"):
+                        raise
+                    got = {}
+                if got:
+                    d["viet"] = {**d["viet"], **{str(n): s for n, s in got.items()}}
+                    self._set()
+                if len(got) < len(part):
+                    fails, size = fails + 1, max(1, size // 2)
+                    if fails >= PART_FAILS:
+                        break
+            missing = [n for n in range(1, len(rows) + 1) if str(n) not in d["viet"]]
+            if len(missing) > max(1, len(rows) // 10):
+                raise ai.AIError("output", f"AI mới viết được {len(rows) - len(missing)}/{len(rows)} slide. Phần đã viết vẫn còn.")
+            d["slide"] = [d["viet"][str(n)] for n in range(1, len(rows) + 1) if n not in missing]
+            if missing:
+                d["brief"]["can_giao_vien_xac_nhan"] = [*d["brief"]["can_giao_vien_xac_nhan"], "AI chưa viết được slide: " + "; ".join(slide_layout.plain(rows[n - 1]["tieu_de"]) for n in missing)]
+            for k in ("viet", "dan_y"):
+                d.pop(k)
+            done["summary"] = f"{len(d['slide'])} slide: " + ", ".join(slide_layout.plain(s["tieu_de"]) for s in d["slide"] if s["kieu"] == "chia_phan")[:400]
             self._set()
 
     def _cut(self, wanted, places, fresh=True) -> dict:

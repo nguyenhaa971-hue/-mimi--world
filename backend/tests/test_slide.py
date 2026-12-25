@@ -35,14 +35,20 @@ def deck():
     ]
 
 
+def asked(prompt):
+    return [int(x) for x in re.search(r"CHỈ VIẾT CÁC SLIDE SỐ: ([\d, ]+)\.", prompt).group(1).split(",")]
+
+
 def slide_answers(slides=None, cuts=None, **over):
     def answers(kind, prompt, body):
         if kind in over:
             return over[kind](prompt) if callable(over[kind]) else over[kind]
         if kind == "slide_plan":
             cut = lambda ma, box, loai: {"ma": ma, "loai": loai, "anh": 1, "box_2d": box, "nhan": f"Khung {ma}"}
-            return {"ten_bai_chinh_xac": "Bài 5. An toàn thông tin", "khop_nguon": "co", "chu_de": "CHỦ ĐỀ 3: An toàn", "so_tiet_ppct": 1, "y_chinh": ["An toàn thông tin là gì"], "can_giao_vien_xac_nhan": [], "slide": copy.deepcopy(slides or deck()),
+            return {"ten_bai_chinh_xac": "Bài 5. An toàn thông tin", "khop_nguon": "co", "chu_de": "CHỦ ĐỀ 3: An toàn", "so_tiet_ppct": 1, "y_chinh": ["An toàn thông tin là gì"], "can_giao_vien_xac_nhan": [], "dan_y": [{"kieu": x["kieu"], "tieu_de": x["tieu_de"], "noi_dung": "Theo sách", "hinh": x.get("hinh", "")} for x in slides or deck()],
                     "hinh_sgk": cuts if cuts is not None else [cut("h1", [105, 90, 210, 900], "bai_tap"), cut("h2", [400, 90, 510, 900], "huong_dan")]}
+        if kind == "slide_write":
+            return {"viet": [{"so": n, "slide": copy.deepcopy((slides or deck())[n - 1])} for n in asked(prompt)]}
         if kind == "slide_review":
             return {"nhan_xet_chung": "Đúng SGK.", "van_de": [], "sua": [], "them": [], "xoa": []}
         if kind == "slide_revise":
@@ -73,7 +79,7 @@ def test_nhan_mimi_la_co_slide(api, fake):
     fake.answers = slide_answers()
     job = slide_job(api)
     assert job["status"] == "WAITING_APPROVAL", job["error"]
-    assert [k for k, *_ in fake.calls] == ["slide_plan", "slide_review"] and all(n for *_, n in fake.calls)  # hai lượt AI, lượt nào cũng có ảnh trang sách
+    assert [k for k, *_ in fake.calls] == ["slide_plan", "slide_write", "slide_write", "slide_review"] and all(n for *_, n in fake.calls)  # dàn ý, mỗi 8 slide một lượt, một lượt soát; lượt nào cũng có ảnh trang sách
     prs, f = output(api, job)
     assert f["name"] == "Slide - Bài 5. An toàn thông tin.pptx" and len(job["files"]) == 1
     slides = list(prs.slides)
@@ -152,7 +158,7 @@ def test_loi_nang_thi_sua_truoc_khi_giao(api, fake):
         return {"sua": [{"so": 6, "slide": deck()[5]}, {"so": 7, "slide": s("cau_hoi", "Mật khẩu nào mạnh?", lua_chon=["123456", "Me0-2026!"], dap_an="B")}], "them": [], "xoa": [], "tra_loi": ""}
     fake.answers = slide_answers(bad, slide_revise=repair)
     job = slide_job(api)
-    assert kinds(fake) == ["slide_plan", "slide_review", "slide_revise"], job["error"]
+    assert kinds(fake) == ["slide_plan", "slide_write", "slide_write", "slide_review", "slide_revise"], job["error"]
     assert "sai cú pháp" in asked[0] and "lộ đáp án" in asked[0]
     prs, _ = output(api, job)
     assert "(đúng)" not in "".join(map(words, prs.slides)) and all(k["dat"] for k in job["review"]["kiem_dinh"])
@@ -254,7 +260,7 @@ def test_google_ban_luc_soat_thi_hoi_chu_khong_mat_slide(api, fake):
     models = {"gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash-lite"}
 
     def answers(kind, prompt, body):
-        if kind == "slide_plan":
+        if kind == "slide_write" and 10 in asked(prompt):
             fake.busy = models  # viết xong thì Google quá tải
         return base(kind, prompt, body)
     fake.answers = answers
@@ -267,4 +273,54 @@ def test_google_ban_luc_soat_thi_hoi_chu_khong_mat_slide(api, fake):
     job = wait(api, job["id"])
     assert job["status"] == "WAITING_APPROVAL" and job["review"]["chua_soat"] and "CHƯA" in job["review"]["nhan_xet_chung"]
     assert not next(k for k in job["review"]["kiem_dinh"] if k["nhom"] == "Nội dung")["dat"]
-    assert kinds(fake) == ["slide_plan"] and len(output(api, job)[0].slides) == 11
+    assert kinds(fake) == ["slide_plan", "slide_write", "slide_write"] and len(output(api, job)[0].slides) == 11
+
+
+def test_viet_hong_thi_chia_nho_va_giu_phan_da_xong(api, fake):
+    """Model nhỏ kẹt khi viết nhiều slide một lúc: chỉ viết lại nhóm hỏng bằng nhóm nhỏ hơn, không làm lại từ đầu."""
+    base, parts = slide_answers(), []
+
+    def answers(kind, prompt, body):
+        if kind == "slide_write":
+            parts.append(asked(prompt))
+            if len(parts[-1]) > 4:
+                return {"lac": "đề"}
+            if parts[-1] == [5, 6, 7, 8]:  # bỏ sót một slide
+                return {"viet": [x for x in base(kind, prompt, body)["viet"] if x["so"] != 7]}
+        return base(kind, prompt, body)
+    fake.answers = answers
+    job = slide_job(api)
+    assert job["status"] == "WAITING_APPROVAL", job["error"]
+    assert parts[0] == [1, 2, 3, 4, 5, 6, 7, 8] and [1, 2, 3, 4] in parts and parts[-1][0] in (7, 9, 10) and sum(4 in p for p in parts[1:]) <= 3
+    assert kinds(fake).count("slide_plan") == 1 and len(output(api, job)[0].slides) == 11
+    assert "Phương án B" in list(output(api, job)[0].slides)[6].notes_slide.notes_text_frame.text
+
+
+def test_dung_giua_chung_thi_viet_tiep_tu_cho_do(api, fake, monkeypatch):
+    from app import workflow
+    base, busy = slide_answers(), {"gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"}
+
+    def answers(kind, prompt, body):
+        if kind == "slide_write" and 1 in asked(prompt):
+            fake.busy = busy  # xong nhóm đầu thì Google quá tải
+        return base(kind, prompt, body)
+    fake.answers = answers
+    job = slide_job(api)
+    assert job["status"] == "PAUSED"
+    fake.busy = set()
+    ok(api.post(f"/api/jobs/{job['id']}/resume"))
+    job = wait(api, job["id"], "WAITING_APPROVAL", "FAILED")
+    assert kinds(fake) == ["slide_plan", "slide_write", "slide_write", "slide_review"] and sum(x["key"] == "research" for x in job["steps"]) == 1
+    # không ai bấm gì, đội tự chạy tiếp
+    fake.calls.clear()
+    monkeypatch.setattr(workflow, "RETRY_LATER", (1.5,))
+    job = wait(api, send(api, "làm slide bài 5 tin học 7")["job"]["id"])
+    assert job["status"] == "PAUSED" and "tự làm tiếp" in job["error"] and "bấm Tiếp tục" not in job["error"], job["error"]
+    fake.busy = set()
+    assert wait(api, job["id"], "WAITING_APPROVAL", "FAILED")["status"] == "WAITING_APPROVAL"
+
+
+def test_chia_nhom_o_dau_phan_moi():
+    rows = [{"kieu": k} for k in ["mo_dau", "tinh_huong", "cau_hoi", "khai_niem", "vi_du", "chia_phan", "cau_hoi", "vi_du", "ghi_nho", "ket_thuc"]]
+    assert slide_flow.next_part(rows, list(range(1, 11)), 8) == [1, 2, 3, 4, 5] and slide_flow.next_part(rows, [6, 7, 8, 9, 10], 8) == [6, 7, 8, 9, 10]
+    assert slide_flow.next_part(rows, [6], 1) == [6]

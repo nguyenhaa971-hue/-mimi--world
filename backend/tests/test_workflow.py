@@ -267,6 +267,7 @@ def test_canh_thanh_pho_theo_dung_buoc_that(api, fake):
 def test_ai_viet_lap_thi_ngat_va_hoi_lai(api, fake):
     from app import ai
     assert ai.looping('{"y": ["a"]},' * 900) and ai.looping("\\n" * 9000)
+    assert ai.looping("Đoạn mở đầu. " + "".join(f"Câu {n} nói về phần {n * 3}. " for n in range(60)) * 4)  # vòng lặp dài hơn nghìn chữ
     assert not ai.looping("".join(f"Câu {n}: nội dung số {n * 7} khác nhau. " for n in range(900))) and not ai.looping("aaaa" * 20)
     wrong = []
 

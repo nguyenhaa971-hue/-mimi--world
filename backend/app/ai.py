@@ -181,14 +181,15 @@ class Gateway:
 
     # ---- sinh nội dung có cấu trúc ----
 
-    def json(self, agent: str, system: str, prompt: str, schema: dict, images: list[tuple[str, bytes]] = (), think="low", room=ROOM) -> dict:
+    def json(self, agent: str, system: str, prompt: str, schema: dict, images: list[tuple[str, bytes]] = (), think="low", room=ROOM, again=True) -> dict:
+        """again=False: câu trả lời hỏng thì báo ngay để nơi gọi chia nhỏ việc, không hỏi lại y nguyên."""
         provider = self.ai["provider"]
         if provider != "ollama" and not self.keys.get(provider):
             raise AIError("config", "Chưa có API key. Vào Cài đặt để dán key miễn phí.")
         if not self.ai["model"] and provider != "gemini":
             raise AIError("config", "Chưa chọn model AI. Vào Cài đặt để chọn.")
         if provider == "gemini":
-            return self._gemini_chain(agent, system, prompt, schema, images, think, room)
+            return self._gemini_chain(agent, system, prompt, schema, images, think, room, again)
         last = None
         for _ in range(2):
             try:
@@ -209,7 +210,7 @@ class Gateway:
         self._log(agent, provider, model, problem is None, problem or "", tin, tout)
         return (value, None) if problem is None else (None, AIError("output", f"AI trả lời sai cấu trúc ({problem})."))
 
-    def _gemini_chain(self, agent, system, prompt, schema, images, think, room):
+    def _gemini_chain(self, agent, system, prompt, schema, images, think, room, again):
         """Model nào bận thì sang ngay model kế tiếp và nhớ lại, để các bước sau không mất công gọi nó nữa."""
         models = [self.ai["model"]] if self.ai["model"] else GEMINI_CHAIN
         last: AIError | None = None
@@ -236,7 +237,7 @@ class Gateway:
                     return value
                 last = problem
             # trả lời lạc nhịp (lặp mãi một đoạn, sai cấu trúc) thì hỏi lại một vòng, thường lần sau là được
-            if last.kind not in ("network", "quota") and not (last.kind == "output" and not wait) or all(_resting.get((self.user_id, m), (0, ""))[1] == "daily" for m in models):
+            if last.kind not in ("network", "quota") and not (last.kind == "output" and not wait and again) or all(_resting.get((self.user_id, m), (0, ""))[1] == "daily" for m in models):
                 break
         raise last
 
@@ -255,7 +256,7 @@ class Gateway:
             # Mặc định model nghĩ ở mức vừa, chậm và tốn token. includeThoughts giúp dữ liệu chảy về đều nên biết kết nối còn sống.
             gen["thinkingConfig"] = {"thinkingLevel": think, "includeThoughts": True}
         body = {"systemInstruction": {"parts": [{"text": system}]}, "contents": [{"role": "user", "parts": parts + [{"text": prompt}]}], "generationConfig": gen}
-        data = self._gemini_stream(agent, model, body, timeout, room / 160)
+        data = self._gemini_stream(agent, model, body, timeout, max(90, room / 160))
         text, reason, tin, tout = _gemini_text(data)
         if reason == "MAX_TOKENS":
             self._log(agent, "gemini", model, False, "MAX_TOKENS", tin, tout)
@@ -290,9 +291,9 @@ class Gateway:
                     parts += (cand.get("content") or {}).get("parts", [])
                     if time.monotonic() - shown > 3:
                         shown = time.monotonic()
-                        if shown - began > longest or looping("".join(p.get("text", "") for p in parts[-400:])):
+                        if shown - began > longest or looping("".join(p.get("text", "") for p in parts[-1200:])):
                             self._log(agent, "gemini", model, False, "viết lặp hoặc quá lâu, đã ngắt", usage.get("promptTokenCount", 0), usage.get("candidatesTokenCount", 0) + usage.get("thoughtsTokenCount", 0))
-                            raise _TryNext(AIError("output", "AI viết lặp mãi một đoạn nên đội đã ngắt. Bấm Tiếp tục để thử lại."))
+                            raise _TryNext(AIError("output", "AI viết lặp mãi một đoạn nên đội đã ngắt."))
                         self.cancelled()
                         words = sum(len(p.get("text", "").split()) for p in parts if not p.get("thought"))
                         self.on_wait(f"Đang viết, đã được khoảng {words} chữ" if words else "Đang đọc và suy nghĩ")
@@ -367,7 +368,9 @@ class Gateway:
 def looping(text: str) -> bool:
     """Model nhỏ có lúc kẹt, viết đi viết lại một đoạn cho tới hết giới hạn."""
     tail = text[-4000:]
-    return len(tail) == 4000 and tail.count(tail[-60:]) >= 12
+    if len(tail) == 4000 and tail.count(tail[-60:]) >= 12:
+        return True
+    return len(text) > 1600 and text[-12000:].count(text[-400:]) >= 3  # chép lại cả một đoạn dài
 
 
 def _raise_auth(res, message):
