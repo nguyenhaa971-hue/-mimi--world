@@ -363,7 +363,7 @@ class Page:
     def mo_dau(self):
         dx = 7.6 if self.mirror else 0
         self.ring(0.5 if dx else 12.0, 1.6, 7.4)
-        if m := re.match(r"(?i)\s*(bài\s*\d+)\s*[.:–-]*\s*(.+)", self.s["tieu_de"], re.S):
+        if m := re.match(r"(?i)\s*(bài\s*\d+)(?!\d)\s*[.:–-]*\s*(.+)", self.s["tieu_de"], re.S):
             self.label(m[1].upper(), 0.9 + dx, 1.1, 4.4, 1.35, NAVY, 58, name="Số bài")
             if self.look == "bo_tron":
                 self.items[-2]["bo"] = 0.67

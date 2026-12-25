@@ -126,11 +126,13 @@ def api(client, fake):
     with Session.begin() as db:
         for table in reversed(Base.metadata.sorted_tables):
             db.execute(table.delete())
-    from app import ai
+    from app import ai, slide_flow, workflow
     fake.answers, fake.calls, fake.fail_next, fake.hits, fake.busy = default_answers, [], [], [], set()
     ai._resting.clear()
     ai._failures.clear()
     ai.ROUND_WAITS = (0.05, 0.05)
+    workflow.RETRY_LATER = ()
+    slide_flow.LEAST = 0
     main.throttle = type(main.throttle)()
     client.cookies.clear()
     ok(client.post("/api/setup", json={"username": "co-giao", "password": "matkhau123"}))

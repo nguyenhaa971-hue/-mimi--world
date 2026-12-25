@@ -112,14 +112,14 @@ def run(api, kind, result, Session, UsageLog, Job):
     if not said["job"]:
         return
     jid = said["job"]["id"]
-    while time.time() - began < 900:
+    while time.time() - began < 1500:
         job = api.get(f"/api/jobs/{jid}").json()
         if job["status"] == "WAITING_INFO" and seen < 4:
             pick = (job["chon"] or ["Đội tự quyết theo SGK"])[0]
             seen += 1
             print("HỎI:", job["question"][:700], "\nCHỌN:", pick, "| các nút:", job["chon"])
             api.post(f"/api/jobs/{jid}/reply", json={"text": pick})
-        elif job["status"] not in ("PLANNING", "RUNNING", "REVISING"):
+        elif job["status"] not in ("PLANNING", "RUNNING", "REVISING") and "tự làm tiếp" not in (job["error"] or ""):
             break
         time.sleep(1)
     print(f"KẾT QUẢ {job['status']} sau {time.time() - began:.0f} giây; {job['ai_calls']} lượt AI, {job['ai_failed']} lần hỏng, {job['ai_tokens']} token; lỗi: {job['error']}")
@@ -128,8 +128,9 @@ def run(api, kind, result, Session, UsageLog, Job):
     with Session() as db:
         for u in db.query(UsageLog).order_by(UsageLog.id).offset(first):
             print(f"  AI {u.created_at:%H:%M:%S} {u.agent} {u.model} {'ok' if u.ok else 'HỎNG'} {u.tokens_in}/{u.tokens_out} {u.note[:140]}")
-        if deck := db.get(Job, jid).data.get("slide"):  # hỏng giữa chừng vẫn còn nội dung để xem
-            (result / f"{kind} - nội dung.json").write_text(json.dumps(deck, ensure_ascii=False, indent=1), encoding="utf-8")
+        left = db.get(Job, jid).data
+        if kept := {k: left[k] for k in ("dan_y", "viet", "slide", "y_chinh") if left.get(k)}:  # hỏng giữa chừng vẫn còn nội dung để xem
+            (result / f"{kind} - nội dung.json").write_text(json.dumps(kept, ensure_ascii=False, indent=1), encoding="utf-8")
     print("BÁO CÁO", json.dumps(job["review"], ensure_ascii=False, indent=1)[:5000])
     print("XÁC NHẬN", job["confirm"])
     rows = (job["doi_chieu"] or {}).get("dong", [])

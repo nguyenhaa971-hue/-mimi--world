@@ -50,7 +50,7 @@ class FakeAI:
                 if isinstance(answer, tuple):  # tìm web: (chữ, nguồn)
                     cand = {"content": {"parts": [{"text": answer[0]}]}, "finishReason": "STOP", "groundingMetadata": {"groundingChunks": [{"web": {"uri": u, "title": t}} for t, u in answer[1]]}}
                 else:
-                    cand = {"content": {"parts": [{"text": json.dumps(answer, ensure_ascii=False)}]}, "finishReason": "STOP"}
+                    cand = {"content": {"parts": [{"text": answer if isinstance(answer, str) else json.dumps(answer, ensure_ascii=False)}]}, "finishReason": "STOP"}
                 usage = {"promptTokenCount": 10, "candidatesTokenCount": 20}
                 if ":streamGenerateContent" not in self.path:
                     return self._send(200, {"candidates": [cand], "usageMetadata": usage})
@@ -75,9 +75,11 @@ class FakeAI:
         keys = schema["properties"]
         if "con_loi" in keys:
             return "recheck"
+        if set(keys) == {"them"}:
+            return "slide_enrich"
         if set(keys) == {"quy_tac"}:
             return "rules"
-        for name, wanted_keys in (("photo_read", {"trang", "bo_qua"}), ("photo_check", {"nghi_loi_goc", "thieu"}), ("photo_revise", {"trinh_bay", "sua"}), ("slide_plan", {"slide", "y_chinh"}), ("slide_revise", {"them", "hinh_moi"}), ("slide_review", {"them", "van_de"}), ("bank", {"tu_do", "chi_dinh"}), ("cover", {"bia", "con_lai"}), ("fix", {"sua", "tra_loi"}), ("matrix_fix", {"dong", "tra_loi"})):
+        for name, wanted_keys in (("photo_read", {"trang", "bo_qua"}), ("photo_check", {"nghi_loi_goc", "thieu"}), ("photo_revise", {"trinh_bay", "sua"}), ("slide_plan", {"dan_y", "y_chinh"}), ("slide_write", {"viet"}), ("slide_revise", {"them", "hinh_moi"}), ("slide_review", {"them", "van_de"}), ("bank", {"tu_do", "chi_dinh"}), ("cover", {"bia", "con_lai"}), ("fix", {"sua", "tra_loi"}), ("matrix_fix", {"dong", "tra_loi"})):
             if wanted_keys <= set(keys):
                 return name
         for name, key in (("chat", "hanh_dong"), ("questions", "de"), ("outline", "tom_tat"), ("matrix", "dong"), ("review_exam", "nhan_xet_chung") if "sua" in keys else ("", " "), ("fix", "sua"), ("intake", "cau_hoi"), ("map", "slots"), ("toc", "so_trang"), ("plan", "ho_so"), ("review", "van_de")):

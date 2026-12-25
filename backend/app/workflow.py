@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 
@@ -20,6 +21,7 @@ MAX_SOURCE_CHARS = 45_000
 MAX_PICTURES = 8
 ROUNDS = 3  # số lượt đối chiếu lại tối đa trước khi phải hỏi giáo viên
 LESSON_ROUNDS = 2  # riêng giáo án: máy tự lo thể thức nên chỉ lỗi kiến thức mới cần đọc lại lượt nữa
+RETRY_LATER = (120, 300, 900)  # Google bận hay AI trả lời hỏng: tự chạy tiếp sau chừng này giây
 PLAN_FILE = re.compile(r"\b(khgd|khdh|ppct|phan phoi chuong trinh|ke hoach (giao duc|day hoc)|phu luc)\b")  # kế hoạch giáo dục, không phải mẫu giáo án
 _pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mimi")
 
@@ -70,12 +72,46 @@ def _run(job_id: str) -> None:
         pass
     except ai.AIError as exc:
         # Hết lượt, thiếu key, mất mạng: không phải lỗi của công việc, tạm dừng để chạy tiếp được
-        _finish(job_id, "PAUSED" if exc.kind in ("budget", "quota", "network", "auth", "config") else "FAILED", str(exc))
+        later = _again_later(job_id, exc)
+        _finish(job_id, "PAUSED" if later or exc.kind in ("budget", "quota", "network", "auth", "config") else "FAILED", _promise(str(exc), later) if later else str(exc))
+        if later:
+            timer = threading.Timer(later, _wake, (job_id,))
+            timer.daemon = True
+            timer.start()
     except (docx_engine.TemplateError, sources.SourceError) as exc:
         _finish(job_id, "FAILED", str(exc))
     except Exception:
         log.exception("Công việc %s lỗi", job_id)
         _finish(job_id, "FAILED", "Có lỗi trong chương trình. Bấm Tiếp tục để thử lại từ bước dở; nếu vẫn lỗi, xem nhật ký máy chủ.")
+
+
+def _promise(error: str, later: float) -> str:
+    kept = [x for x in re.split(r"(?<=[.!?])\s+", error) if "Tiếp tục" not in x and not x.startswith("Phần đã ")]
+    return " ".join([*kept, f"Phần đã làm vẫn còn, đội tự làm tiếp sau {max(1, round(later / 60))} phút. Bạn cứ để web mở, không cần bấm gì."])
+
+
+def _again_later(job_id: str, exc) -> float:
+    """Google bận hay AI trả lời hỏng thì tự chạy tiếp sau ít phút, giãn dần rồi mới chờ giáo viên bấm. Trả về số giây, 0 là không hẹn."""
+    if exc.kind not in ("network", "output") and not (exc.kind == "quota" and str(exc) == ai.MINUTE):
+        return 0
+    with Session.begin() as db:
+        job = db.get(Job, job_id)
+        steps = db.query(JobStep).filter_by(job_id=job_id, status="done").count() if job else 0
+        if not job or job.cancel_requested:
+            return 0
+        old = job.data.get("tu_chay") or {}
+        times = old.get("lan", 0) if old.get("xong") == steps else 0  # đã làm thêm được bước nào thì đếm lại từ đầu
+        if times >= (len(RETRY_LATER) if exc.kind != "output" else min(1, len(RETRY_LATER))):  # trả lời hỏng thì chỉ thử thêm một lần cho đỡ tốn lượt
+            return 0
+        job.data = {**job.data, "tu_chay": {"lan": times + 1, "xong": steps}}
+        return RETRY_LATER[times]
+
+
+def _wake(job_id: str) -> None:
+    with Session.begin() as db:  # giáo viên đã bấm Tiếp tục, hủy hay đổi việc thì thôi
+        hit = db.query(Job).filter(Job.id == job_id, Job.status == "PAUSED", Job.cancel_requested.is_(False)).update({"status": "RUNNING", "error": None})
+    if hit:
+        submit(job_id)
 
 
 def make_runner(job_id: str) -> "Runner":

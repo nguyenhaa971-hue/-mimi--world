@@ -1,6 +1,7 @@
 """MIMI làm slide: đọc bài, viết nội dung từng slide, dựng PPTX, tự kiểm rồi mới giao.
 
-Thường tốn 2 lượt AI: một lượt đọc sách và viết cả bộ, một lượt Thỏ Mây đối chiếu với sách và sửa. Bố cục, hình robot,
+Một tiết thường tốn 4 đến 5 lượt AI: một lượt đọc sách và lập dàn ý, mỗi 8 slide một lượt viết, một lượt Thỏ Mây đối chiếu với sách và sửa.
+Viết được nhóm nào lưu ngay nhóm đó, hỏng thì chỉ viết lại nhóm hỏng. Bố cục, hình robot,
 tách slide quá đầy và kiểm kĩ thuật do máy làm. Còn lỗi kĩ thuật sau đó thì tốn thêm tối đa 1 lượt để sửa.
 """
 from __future__ import annotations
@@ -12,7 +13,7 @@ import json
 import logging
 import re
 
-from . import agents, ai, docx_engine, kho_hinh, quy_tac, slide_layout, slide_pptx, slide_style, sources
+from . import agents, ai, chay_code, docx_engine, khung_sach, kho_hinh, quy_tac, slide_layout, slide_pptx, slide_style, sources
 from .agents import I, S, arr, enum, obj
 from .db import File, Job, Session
 from .sources import norm
@@ -29,10 +30,21 @@ SLIDE = obj(
     nut=arr(obj(id=S, kieu=enum("bat_dau", "xu_li", "dieu_kien", "vao_ra", "ket_thuc"), chu=S)), noi=arr(obj(["tu", "den"], tu=S, den=S, nhan=S)),
     cot=arr(S), hang=arr(arr(S)), trai=COLUMN, phai=COLUMN, canh_bao={"type": "boolean"}, hinh=S, robot=enum(*slide_layout.ROBOTS, "khong"), do_vat=enum(*slide_layout.PROPS, "khong"), dap_an=S, ghi_chu=S,
 )
-PICTURE = obj(ma=S, loai=enum("bai_tap", "doan_code", "huong_dan", "hinh_ve", "bang"), anh=I, box_2d=arr(I), nhan=S)
-CUT_RULES = """box_2d là [trên, trái, dưới, phải] thang 0 đến 1000 theo ảnh trang đó, ôm trọn khối, không cắt ngang chữ, không lấn sang khối bên cạnh, bỏ biểu tượng ở lề. Mỗi khối cao không quá nửa trang để chiếu lên còn đọc được; bài dài thì cắt thành nhiều khối, mỗi khối một slide. nhan là tên đúng như sách, ví dụ “Hoạt động 2. Cấu trúc lệnh if”, “Luyện tập, câu 1”."""
-PLAN = obj(["ten_bai_chinh_xac", "khop_nguon", "chu_de", "so_tiet_ppct", "y_chinh", "slide", "can_giao_vien_xac_nhan"], ten_bai_chinh_xac=S, khop_nguon=enum("co", "mot_phan", "khong"), chu_de=S, so_tiet_ppct=I, y_chinh=arr(S),
-           can_hoi=arr(S), can_giao_vien_xac_nhan=arr(S), slide=arr(SLIDE), hinh_sgk=arr(PICTURE))
+PICTURE = obj(ma=S, loai=enum("bai_tap", "doan_code", "huong_dan", "hinh_ve", "bang"), anh=I, box_2d=arr(I), dau=S, cuoi=S, nhan=S)
+CUT_RULES = """box_2d là [trên, trái, dưới, phải] thang 0 đến 1000 theo ảnh trang đó, ôm trọn khối, không cắt ngang chữ, không lấn sang khối bên cạnh, bỏ biểu tượng ở lề. Mỗi khối cao không quá nửa trang để chiếu lên còn đọc được; bài dài thì cắt thành nhiều khối, mỗi khối một slide. dau là 8 đến 12 từ ĐẦU TIÊN của khối, cuoi là DÒNG CHỮ CUỐI CÙNG của khối (dòng code cuối nếu khối kết thúc bằng code), cả hai chép y nguyên từ sách: máy dò theo hai dòng này để cắt cho trọn, nên phải chép đúng. nhan là tên đúng như sách, ví dụ “Hoạt động 2. Cấu trúc lệnh if”, “Luyện tập, câu 1”."""
+OUTLINE = obj(["ten_bai_chinh_xac", "khop_nguon", "chu_de", "so_tiet_ppct", "y_chinh", "dan_y", "can_giao_vien_xac_nhan"], ten_bai_chinh_xac=S, khop_nguon=enum("co", "mot_phan", "khong"), chu_de=S, so_tiet_ppct=I, y_chinh=arr(S),
+              can_hoi=arr(S), can_giao_vien_xac_nhan=arr(S), dan_y=arr(obj(["kieu", "tieu_de", "noi_dung", "nguon"], kieu=enum(*slide_layout.KINDS), tieu_de=S, noi_dung=S, hinh=S, nguon=enum("sgk", "tu_them"))), hinh_sgk=arr(PICTURE))
+ADDED = ("tinh_huong", "cau_hoi", "vi_du", "so_sanh", "chia_phan", "ghi_nho")
+ENRICH = obj(them=arr(obj(sau=I, kieu=enum(*ADDED), tieu_de=S, noi_dung=S)))
+PART = obj(viet=arr(obj(so=I, slide=SLIDE)))
+MAX_NOTE = 450
+COMMON = set("la cua va cho khong mot cac nhung duoc trong khi nay de voi co hoc sinh em cau hoi doan chuong trinh lenh lap gia tri bien lan nhu the nao cong viec huong dan ket qua dau vao tinh tong ra den tu hay so sau truoc phai chi thi vi du bai giao vien moi quan sat".split())
+LEAST = 20          # giáo viên cần bộ slide để DẠY: bóc tách từng ý, không gộp cho ngắn
+OWN = "(Câu này MIMI tự thêm để củng cố, không có trong SGK.)"
+RAN = "Máy tính thử đoạn code: "
+PART_SIZE = 8       # viết mỗi lượt chừng này slide: model nhỏ viết cả bộ một hơi hay bị kẹt, lặp mãi một đoạn
+PART_FAILS = 5      # số lần được chia nhỏ và viết lại trước khi dừng
+PART_ROOM = 12000   # dư cho 8 slide cả phần suy nghĩ; quá mức này là đang viết lặp
 CHANGES = dict(sua=arr(obj(so=I, slide=SLIDE)), them=arr(obj(sau=I, slide=SLIDE)), xoa=arr(I))
 REVIEW = obj(nhan_xet_chung=S, van_de=arr(obj(muc_do=enum("nghiem_trong", "nen_sua"), so=I, van_de=S, cach_sua=S)), **CHANGES)
 REVISE = obj(["sua", "them", "xoa", "tra_loi"], tra_loi=S, ghi_nho=S, khong_lam_duoc={"type": "boolean"}, hinh_moi=arr(PICTURE), **CHANGES)
@@ -58,14 +70,15 @@ robot: chao, suy_nghi, giai_thich, dat_cau_hoi, lap_trinh, chuc_mung, huong_dan,
 
 # ---------- lời gọi AI ----------
 
-def write(gw, spec, texts, images, plan, lesson) -> dict:
+def outline(gw, spec, texts, images, plan, lesson) -> dict:
+    """Lượt đầu: đọc sách, chốt ý chính, khung cắt hình và mỗi slide một dòng. Câu trả lời ngắn nên ít khi hỏng."""
     periods = spec["so_tiet"]
-    amount = f"{spec['so_slide']} slide, đúng như giáo viên yêu cầu" if spec.get("so_slide") else f"khoảng {max(12, 14 * periods)} đến {min(MAX_SLIDES, 20 * periods)} slide cho {periods} tiết" if periods else "khoảng 14 đến 20 slide cho mỗi tiết"
+    amount = f"{spec['so_slide']} slide, đúng như giáo viên yêu cầu" if spec.get("so_slide") else f"khoảng {min(48, LEAST + 12 * (periods - 1))} đến {min(MAX_SLIDES, 28 + 12 * (periods - 1))} slide cho {periods} tiết, không ít hơn {LEAST}" if periods else f"khoảng {LEAST} đến 28 slide cho tiết đầu, thêm khoảng 12 slide cho mỗi tiết sau; không bao giờ ít hơn {LEAST}"
     pictures = f"""
 hinh_sgk: những khối CẮT NGUYÊN từ trang sách để dán vào slide, tối đa {MAX_CUTS}. Giáo viên muốn thấy bài của sách ngay trên slide, nên phải cắt: các hoạt động, câu hỏi củng cố, câu hỏi về đoạn code, bài Luyện tập, Vận dụng, đề nhiệm vụ thực hành, phần Hướng dẫn kèm code của nhiệm vụ; và hình vẽ, sơ đồ đáng quan sát. ma là h1, h2…; anh là thứ tự ảnh từ 1. {CUT_RULES}
 - Bài tập, câu hỏi thì dán ở slide cau_hoi hoặc nhiem_vu; phần Hướng dẫn, lời giải của sách dán ở slide hinh_sgk nhan "HƯỚNG DẪN" đứng SAU slide đề, không cắt chung với đề. Hình nào cũng phải có đúng một slide dùng tới.
 - Kiến thức, khái niệm, ví dụ mà giáo viên cần giảng từng phần thì gõ thành chữ, code, sơ đồ như các dạng khác, không dán hình.""" if images else ""
-    prompt = f"""Soạn nội dung bộ slide dạy học để chiếu trên lớp.
+    prompt = f"""Lập DÀN Ý bộ slide dạy học để chiếu trên lớp. Lượt sau mới viết nội dung từng slide, theo đúng dàn ý này.
 
 {agents.spec_text(spec)}
 Độ dài: {amount}.
@@ -85,10 +98,195 @@ Các trường chung:
 - so_tiet_ppct: số tiết theo phân phối chương trình; không có thì ước lượng, ít nhất 1.
 - y_chinh: mọi đơn vị kiến thức của bài theo nguồn, mỗi ý một dòng ngắn. Mỗi ý phải có ít nhất một slide.
 - can_hoi: tối đa 3 câu, CHỈ về điều chỉ giáo viên mới biết và đoán sai thì phải làm lại. Hầu như luôn để rỗng.
-- can_giao_vien_xac_nhan: điều bạn viết theo hiểu biết chung vì nguồn không có.{pictures}
+- can_giao_vien_xac_nhan: điều bạn viết theo hiểu biết chung vì nguồn không có.
+- dan_y: các slide theo thứ tự chiếu, đúng độ dài ở trên. Mỗi slide: kieu; tieu_de; noi_dung là MỘT câu dưới 40 từ nói slide này đưa gì (hoạt động, câu hỏi, ví dụ, đoạn code nào của sách, ở trang ảnh thứ mấy); hinh là ma của khối cắt từ SGK nếu slide dùng hình. Chưa viết nội dung, code, đáp án ở lượt này. nguon: "sgk" nếu lấy từ sách, "tu_them" nếu là tình huống, câu hỏi, bài tập bạn tự nghĩ ra.{pictures}
+
+Soạn dàn ý như một giáo viên đang nghĩ xem học sinh sẽ hiểu bài qua những bước nào, vướng ở đâu, hỏi gì để các em tự tìm ra."""
+    return gw.json("meo", agents._system("meo", "Trong lượt này bạn làm cùng Thỏ Mây, người đọc sách."), prompt, OUTLINE, images, room=PART_ROOM)
+
+
+def enrich(gw, spec, points, rows, problem) -> list[dict]:
+    """Một lượt ngắn, không kèm ảnh, chỉ để nghĩ thêm câu hỏi và tình huống. Model nhỏ được giao riêng việc này thì làm, giao chung với đọc sách thì hay bỏ qua."""
+    prompt = f"""Bạn là giáo viên giỏi đang chuẩn bị DẠY bài này. Dàn ý dưới đây lấy từ SGK nhưng CHƯA ĐỦ ĐỂ DẠY: {problem}.
+Hãy tự nghĩ thêm slide để chèn vào, giúp học sinh tự hiểu ra từng ý. Không chép câu của SGK, không lặp lại slide đã có.
+
+{agents.spec_text(spec)}
+
+CÁC Ý CHÍNH CỦA BÀI
+{chr(10).join('- ' + p for p in points)}
+
+DÀN Ý HIỆN TẠI
+{chr(10).join(f"{n}. [{r['kieu']}] {r['tieu_de']}: {r['noi_dung']}" for n, r in enumerate(rows, 1))}
+
+them: từ {max(6, LEAST - len(rows))} đến 12 slide mới. sau là số slide hiện tại mà slide mới đứng ngay sau, 0 là trước tất cả. Phải có đủ:
+- Một câu hỏi khởi động (sau = 0) về chuyện đời thường, số nhỏ, em nào cũng trả lời được, mà câu trả lời dẫn thẳng vào kiến thức mới.
+- Sau MỖI khái niệm, cú pháp, sơ đồ: một câu hỏi nhanh đúng điều vừa học (dự đoán máy in ra gì, điền chỗ trống, tìm lỗi sai).
+- Ít nhất một câu trắc nghiệm 4 phương án và một câu thử thách cuối phần luyện tập.
+- Phần kiến thức nào chưa có slide "chia_phan" mở đầu thì thêm.
+noi_dung: viết rõ câu hỏi cụ thể, kèm đoạn code hoặc số liệu sẽ dùng, dưới 60 từ. Chỉ dùng kiến thức đã học tới chỗ đó.
+Mọi chữ tiếng Việt viết đủ dấu."""
+    answer = gw.json("meo", agents._system("meo"), prompt, ENRICH, room=PART_ROOM, rescue=lambda text: {"them": kept} if (kept := ai.whole_items(text, "them", ENRICH["properties"]["them"]["items"])) else None)
+    seen = [norm(r["tieu_de"]) for r in rows]
+    fresh = [x for x in answer["them"] if x["tieu_de"].strip() and not unmarked(x["tieu_de"]) and not unmarked(x["noi_dung"]) and norm(x["tieu_de"]) not in seen][:12]
+    out = []
+    for n in range(len(rows) + 1):
+        out += [rows[n - 1]] if n else []
+        out += [{"kieu": x["kieu"], "tieu_de": x["tieu_de"], "noi_dung": x["noi_dung"], "nguon": "tu_them"} for x in fresh if max(0, min(len(rows) - (rows[-1]["kieu"] == "ket_thuc"), x["sau"])) == n]
+    return out[:MAX_SLIDES]
+
+
+def apart(row: dict) -> list[dict]:
+    """“Ví dụ 1 và Ví dụ 2” trong một dòng dàn ý là hai slide: gộp thì slide chỉ chứa nổi một."""
+    m = re.search(r"(?i)\b(ví dụ|nhiệm vụ|hoạt động)\s+(\d+)\s*(?:và|,|&)\s*(?:\1\s+)?(\d+)\b", row["tieu_de"])
+    if not m or m[2] == m[3]:
+        return [row]
+    name = lambda n: f"{m[1]} {n}"
+    return [{**row, "tieu_de": (row["tieu_de"][:m.start()] + name(n) + row["tieu_de"][m.end():]).strip(), "noi_dung": f"Chỉ {name(n)}, không gộp {name(other)}. {row['noi_dung']}", "hinh": row.get("hinh", "") if not k else ""} for k, (n, other) in enumerate(((m[2], m[3]), (m[3], m[2])))]
+
+
+def fit_pictures(slides: list[dict], pictures: dict) -> list[dict]:
+    """Slide dán hình SGK: bỏ chữ chép lại đúng những gì trong hình; hình chưa dò được chắc chắn thì nhường chỗ cho code gõ sẵn."""
+    for s in slides:
+        cut = pictures.get(s.get("hinh") or "")
+        if not cut:
+            continue
+        if s["kieu"] == "vi_du" and not (s.get("code") or "").strip():
+            s["kieu"] = "hinh_sgk"
+        if s["kieu"] not in ("cau_hoi", "nhiem_vu", "hinh_sgk"):  # dạng này không có chỗ cho hình
+            s.pop("hinh")
+            continue
+        if not cut.get("chac") and s["kieu"] == "cau_hoi" and (s.get("code") or "").strip():
+            s.pop("hinh")
+            continue
+        inside = norm(cut.get("chu") or "").split()
+        if inside:
+            there = lambda x: len(w := norm(slide_layout.plain(x)).split()) > 1 and sum(t in inside for t in w) >= 0.85 * len(w)
+            s["y"] = [x for x in s.get("y") or [] if not there(x)]
+            if s.get("cau_hoi") and there(s["cau_hoi"]):
+                s["cau_hoi"] = ""
+    return slides
+
+
+def unmarked(text: str) -> bool:
+    """Tiếng Việt viết không dấu: “Lam the nao de lap lai cong viec”. Câu quá ngắn hoặc toàn code thì không kết luận."""
+    words = re.findall(r"[^\W\d_]+", re.sub(r"`[^`]*`", " ", text))
+    return len(words) >= 6 and not any(c > "\u007f" for w in words for c in w) and sum(w.lower() in COMMON for w in words) * 5 >= len(words)
+
+
+def _bare(s: dict) -> bool:
+    """Slide có ít nhất một chỗ bị viết không dấu."""
+    return any(unmarked(x) for x in (s.get("tieu_de") or "", s.get("phu") or "", s.get("cau_hoi") or "", *(s.get("y") or []), *(s.get("lua_chon") or []), s.get("ghi_chu", "").replace(OWN, "")))
+
+
+def write_part(gw, spec, texts, images, points, rows, numbers) -> dict[int, dict]:
+    """Viết trọn vẹn vài slide trong dàn ý. Trả về {số slide: slide}, có thể thiếu nếu AI bỏ sót."""
+    line = lambda n, r: f"{n}. [{r['kieu']}] {r['tieu_de']}: {r['noi_dung']}" + (f" (hinh: {r['hinh']})" if r.get("hinh") else "") + (" (tự thêm)" if r.get("nguon") == "tu_them" else "")
+    prompt = f"""Viết nội dung vài slide của một bộ slide dạy học, theo dàn ý đã chốt.
+
+{agents.spec_text(spec)}
+
+{agents._sources(texts)}
+{'Kèm theo là ảnh các trang SGK. Code, câu hỏi, số liệu phải lấy đúng từ đó.' if images else ''}
+
+CÁC Ý CHÍNH CỦA BÀI
+{chr(10).join('- ' + p for p in points)}
+
+DÀN Ý CẢ BỘ
+{chr(10).join(line(n, r) for n, r in enumerate(rows, 1))}
+
+{agents.skill('slide')}
+
+{KINDS_HELP}
+
+CHỈ VIẾT CÁC SLIDE SỐ: {', '.join(map(str, numbers))}.
+- viet: mỗi slide ở trên đúng một phần tử; so là số slide trong dàn ý; slide là nội dung trọn vẹn, đúng kieu và hinh của dàn ý. Các slide khác do người khác viết, đừng viết hộ, đừng nhắc lại nội dung của chúng.
+- Mọi chữ tiếng Việt viết đủ dấu. Trường không dùng thì bỏ hẳn, không ghi chuỗi rỗng. ket_qua chỉ ghi đúng những gì máy in ra, không ghi lời mô tả hay công thức.
+- Dàn ý nói trắc nghiệm thì ghi đủ các phương án vào lua_chon. Câu "tìm lỗi sai": code phải còn NGUYÊN lỗi, đặt code_co_loi là true, dap_an nói lỗi ở đâu và viết lại dòng đúng. Câu yêu cầu học sinh viết chương trình: chương trình mẫu để ở dap_an, không để ở code.
 
 Trước khi trả lời, tự chạy từng đoạn code và tự giải từng câu hỏi để ket_qua và dap_an chắc chắn đúng."""
-    return gw.json("meo", agents._system("meo", "Trong lượt này bạn làm cùng Thỏ Mây, người đọc sách."), prompt, PLAN, images)
+    answer = gw.json("meo", agents._system("meo"), prompt, PART, images, room=PART_ROOM, again=False, rescue=lambda text: {"viet": kept} if (kept := ai.whole_items(text, "viet", PART["properties"]["viet"]["items"])) else None)
+    out = {}
+    for item in answer["viet"]:
+        if item["so"] in numbers and item["so"] not in out and item["slide"]["tieu_de"].strip() and not _bare(item["slide"]):
+            slide = clean(item["slide"])
+            picture = rows[item["so"] - 1].get("hinh")
+            if picture:
+                slide["hinh"] = picture
+            if not picture and rows[item["so"] - 1].get("nguon") == "tu_them" and slide["kieu"] in ("cau_hoi", "nhiem_vu", "tinh_huong"):
+                slide["ghi_chu"] = f"{slide['ghi_chu'].strip()} {OWN}".strip()
+            out[item["so"]] = slide
+    return out
+
+
+def thin(rows: list[dict], spec) -> str:
+    """Dàn ý chưa đủ để dạy: quá ngắn, ít câu hỏi, hoặc nêu khái niệm xong không hỏi lại. Trả về lời nhắc để lập lại."""
+    if spec["loai"] != "bai_hoc" or spec.get("so_slide"):
+        return ""
+    asks, out = ("cau_hoi", "tinh_huong", "nhiem_vu", "vi_du"), []
+    if len(rows) < LEAST:
+        out.append(f"mới có {len(rows)} slide, cần ít nhất {LEAST}: bóc tách kĩ hơn, đừng thêm slide rỗng")
+    if sum(r["kieu"] in ("cau_hoi", "tinh_huong") for r in rows) * 5 < len(rows):
+        out.append("quá ít câu hỏi: ít nhất một phần năm số slide phải là tình huống hoặc câu hỏi cho học sinh")
+    if len(rows) > 6 and not any(r["kieu"] in ("tinh_huong", "cau_hoi") for r in rows[:3]):
+        out.append("chưa mở bài bằng một câu hỏi thật đơn giản, gần gũi")
+    if LEAST and sum(r.get("nguon") == "tu_them" for r in rows) < 4:
+        out.append("gần như chỉ chép SGK: cần ít nhất 4 tình huống, câu gợi mở, câu luyện tập nhanh tự nghĩ ra (nguon là tu_them), trong đó có câu mở bài")
+    bare = [r["tieu_de"] for n, r in enumerate(rows) if r["kieu"] == "khai_niem" and not any(x["kieu"] in asks for x in rows[n + 1:n + 3])]
+    if len(bare) > 1:
+        out.append("những khái niệm này nêu xong không có câu hỏi hay ví dụ ngay sau: " + "; ".join(bare[:5]))
+    return "; ".join(out)
+
+
+def tried(slides: list[dict]) -> list[dict]:
+    """Máy tính thử code: ket_qua sai thì thay bằng kết quả thật, câu hỏi về code thì ghi kết quả thật cạnh đáp án cho giáo viên."""
+    scenes = [s for s in slides if s["kieu"] == "tinh_huong" and re.fullmatch(r"(?i)\s*tình huống\s*\d*\s*", s.get("nhan") or "")]
+    for n, s in enumerate(scenes, 1):
+        s["nhan"] = f"Tình huống {n}" if len(scenes) > 1 else "Tình huống"
+    for s in slides:
+        if bug_hunt(s):
+            s["code_co_loi"] = True
+            if _parses(s["code"]) and re.search(r"\bthieu dau (hai cham|2 cham)\b", norm(s.get("dap_an") or "")):  # đáp án nói thiếu dấu hai chấm mà code lại đủ
+                s["code"] = re.sub(r"(?m)^(\s*(?:for|while|if|elif|else|def)\b.*?):[ \t]*$", r"\1", s["code"], count=1)
+        if s["kieu"] in ("cau_hoi", "nhiem_vu") and s.get("code") and not bug_hunt(s) and not re.search(r"\?|\.\.\.|…|_{2,}", s["code"]):
+            told = norm(" ".join([s["tieu_de"], s.get("cau_hoi") or ""]))
+            if WRITE.search(told) and not GIVEN.search(told):  # bắt học sinh viết chương trình mà in sẵn lời giải
+                if "".join(s["code"].split()) not in "".join((s.get("dap_an") or "").split()):
+                    s["dap_an"] = f"{(s.get('dap_an') or '').strip()}\n{s['code']}".strip()
+                s["code"] = ""
+        if s.get("lua_chon") and s.get("dap_an") and not re.match(r"\W*(đáp án|chọn|phương án)?\W*[A-D]\b", s["dap_an"], re.I):
+            same = [i for i, x in enumerate(s["lua_chon"][:4]) if norm(x) and re.match(re.escape(norm(x)) + r"\b", norm(s["dap_an"]))]
+            if len(same) == 1:
+                s["dap_an"] = f"{'ABCD'[same[0]]}. {s['dap_an']}"
+        if s["kieu"] == "so_do" and (kind := re.search(r"\b(for|while)\b", " ".join([s.get("nhan") or "", s["tieu_de"], *(s.get("y") or [])]))) and flow_faults(s):
+            s |= LOOPS[kind.group(1)]  # sơ đồ AI vẽ chạy sai: thay bằng sơ đồ chuẩn của lệnh lặp
+        if s["kieu"] in ("cau_hoi", "nhiem_vu") and "range(" in (s.get("dap_an") or ""):
+            lines = [x if re.match(r"\s*[a-h]\)", x) else f"{'abcdefgh'[i]}) {x}" for i, x in enumerate((s.get("y") or [])[:8])]
+            s["dap_an"] = quy_tac.right_ranges({"hoi": "\n".join([s["tieu_de"], *lines]), "dap": s["dap_an"]})["dap"]
+        code = s.get("code") or ""
+        if not code.strip() or s.get("ngon_ngu") == "khac" or "?" in re.sub(r"([\"']).*?\1", "", code):
+            continue
+        if s["kieu"] == "vi_du" and s.get("ket_qua") and (got := chay_code.run(code)) and got["in_ra"] and not got["loi"] and len(got["in_ra"]) <= 10:
+            if [x.split() for x in s["ket_qua"].split("\n") if x.strip()] != [x.split() for x in got["in_ra"] if x.strip()]:
+                s["ket_qua"] = "\n".join(got["in_ra"])
+        if s["kieu"] == "vi_du" and s.get("ket_qua") and (got := chay_code.run(code)) and not got["in_ra"] and not got["loi"]:
+            s["ket_qua"] = ""  # code không in gì: ô kết quả đang ghi lời mô tả
+        if s["kieu"] in ("cau_hoi", "nhiem_vu"):
+            answer = (s.get("dap_an") or "").split(RAN)[0].strip()
+            told = "" if bug_hunt(s) else chay_code.told(code)
+            if "báo lỗi" in told and "loi" not in norm(answer).split():  # đoạn code trích, thiếu dòng gán biến: không phải điều cần nói
+                told = ""
+            if answer:
+                s["dap_an"] = f"{answer} {RAN}{told}." if told else answer
+    return slides
+
+
+def next_part(rows, pending: list[int], size: int) -> list[int]:
+    """Những slide liền nhau chưa viết, cắt ở đầu phần mới nếu được để mỗi lượt viết trọn một mạch."""
+    part = pending[:size]
+    for i in range(len(part) - 1, max(2, size // 2) - 1, -1):
+        if rows[part[i] - 1]["kieu"] == "chia_phan":
+            return part[:i]
+    return part
 
 
 def listing(slides) -> str:
@@ -123,8 +321,11 @@ MÁY ĐÃ PHÁT HIỆN
 Kiểm tra:
 1. Nội dung: đúng kiến thức; đúng thuật ngữ, số liệu của nguồn; đủ các ý chính; code chạy đúng và ket_qua đúng là thứ chương trình in ra; tự giải lại từng câu hỏi để kiểm dap_an.
 2. Sư phạm: có dẫn dắt trước khái niệm; không gộp bước; nhiệm vụ rõ ràng; slide câu hỏi không lộ đáp án; đúng yêu cầu của giáo viên, không tự ý thêm bớt mục tiêu.
+- Ghi chú có “MIMI tự thêm” là câu hỏi, tình huống soạn thêm để củng cố, không có trong SGK là đúng ý giáo viên: vẫn phải đúng kiến thức, vừa sức và chỉ dùng điều đã học tới slide đó. “{RAN.strip()}” là kết quả máy tính thật: đáp án phải khớp với nó.
 - muc_do "nghiem_trong": sai kiến thức, sai code, sai đáp án, lộ đáp án, thiếu ý chính, sai yêu cầu. Còn lại "nen_sua", tối đa 5. so là số slide, 0 nếu là cả bộ. Không có lỗi thì để mảng rỗng, không bịa lỗi.
+- Slide "tìm lỗi sai" (code_co_loi là true) cố ý để code sai cho học sinh tìm: KHÔNG sửa đoạn code đó.
 - Sửa mọi lỗi nghiem_trong và mọi lỗi máy phát hiện. Lỗi "nen_sua" thì chỉ góp ý.
+- Mọi chữ tiếng Việt, cả trong slide sửa lại, phải viết ĐỦ DẤU. Slide đang có hinh thì giữ nguyên trường hinh.
 {HOW}"""
     return gw.json("tho", agents._system("tho"), prompt, REVIEW, images, think="high")
 
@@ -142,7 +343,7 @@ LỖI
 
 {KINDS_HELP}
 
-tra_loi để rỗng. {HOW}"""
+tra_loi để rỗng. Mọi chữ tiếng Việt viết đủ dấu. {HOW}"""
     return gw.json("meo", agents._system("meo"), prompt, REVISE)
 
 
@@ -191,6 +392,25 @@ def _label(text: str) -> str:
     return text
 
 
+INNER = re.compile(r"\b(do_vat|ghi_chu|dap_an|lua_chon|cau_hoi|code_co_loi|ket_qua|suy_nghi|giai_thich|dat_cau_hoi|lap_trinh|chuc_mung|huong_dan|thong_bao|tam_biet|may_tinh|muc_tieu|bong_den)\b", re.I)
+FIND_BUG = re.compile(r"\b(tim loi|loi sai|sai o dau|sua loi|sai cho nao|phat hien loi|chua dung o)\b")
+WRITE = re.compile(r"\bviet (mot |doan |cac )*(chuong trinh|code|cau lenh|lenh)\b|\blap trinh (de|tinh|in)\b")
+GIVEN = re.compile(r"\b(sau|tren|duoi day|nay|dien|hoan thien|hoan thanh|cho truoc doan)\b")
+
+
+def bug_hunt(s: dict) -> bool:
+    """Slide đưa code cố ý sai cho học sinh tìm lỗi."""
+    return s["kieu"] == "cau_hoi" and bool(s.get("code")) and bool(FIND_BUG.search(norm(" ".join([s.get("nhan") or "", s["tieu_de"], s.get("cau_hoi") or "", *(s.get("y") or [])]))))
+
+
+def _parses(code: str) -> bool:
+    try:
+        ast.parse(code)
+    except (SyntaxError, ValueError):
+        return False
+    return True
+
+
 def clean(s: dict) -> dict:
     """Bỏ trường thừa, chuẩn hóa những thứ AI hay viết lệch."""
     s = {k: v for k, v in s.items() if v not in (None, "khong")}
@@ -199,13 +419,25 @@ def clean(s: dict) -> dict:
             s[k] = [re.sub(r"^\s*(?:[-•*]\s+|\d+[.)]\s+)", "", x).strip() for x in s[k] if x.strip()]
     if s.get("nhan"):  # model nhỏ hay gõ sai dấu ở nhãn: “CÂU HOỎI”
         s["nhan"] = re.sub(r"^[^\d:.]+", lambda m: _label(m.group(0)), s["nhan"])
+    if len(s.get("ghi_chu") or "") > MAX_NOTE:  # lời dẫn lan man: bỏ câu lặp, giữ những câu đầu
+        kept = ""
+        for part in dict.fromkeys(re.split(r"(?<=[.!?…])\s+", s["ghi_chu"].strip())):
+            if kept and len(kept) + len(part) > MAX_NOTE:
+                break
+            kept = f"{kept} {part}".strip()
+        s["ghi_chu"] = kept[:MAX_NOTE + 200]
+    if s.get("ghi_chu"):  # tên trường, tên hình nội bộ lọt vào lời dẫn thì bỏ cả câu đó
+        s["ghi_chu"] = " ".join(x for x in re.split(r"(?<=[.!?…])\s+", s["ghi_chu"].strip()) if not INNER.search(x))
     for k in ("code", "ket_qua"):
         if s.get(k):
             s[k] = re.sub(r"^```\w*\n|\n?```\s*$", "", s[k]).replace("\r", "").strip("\n")
+    if s.get("code") and s.get("y"):  # ý chỉ chép lại một dòng của code ngay bên trên
+        have = {"".join(x.split()) for x in s["code"].split("\n")}
+        s["y"] = [x for x in s["y"] if "".join(x.replace("`", "").replace("*", "").split()) not in have]
     return s
 
 
-def apply(slides: list[dict], change: dict) -> tuple[list[dict], list[str]]:
+def apply(slides: list[dict], change: dict, pictures=()) -> tuple[list[dict], list[str]]:
     """Trả về (danh sách mới, mô tả từng thay đổi). Số thứ tự đều tính theo danh sách cũ."""
     fixed = {c["so"]: clean(c["slide"]) for c in change["sua"] if 1 <= c["so"] <= len(slides)}
     gone = {n for n in change["xoa"] if 1 <= n <= len(slides)} - set(fixed)
@@ -219,6 +451,14 @@ def apply(slides: list[dict], change: dict) -> tuple[list[dict], list[str]]:
     for n, old in enumerate([None, *slides]):
         if old is not None and n not in gone:
             new = fixed.get(n)
+            if new and OWN in old.get("ghi_chu", "") and OWN not in new["ghi_chu"]:  # sửa lời thì câu vẫn là câu tự thêm
+                new["ghi_chu"] = f"{new['ghi_chu'].strip()} {OWN}".strip()
+            if new and _bare(new) and not _bare(old):  # bản sửa làm mất dấu tiếng Việt thì thà giữ bản cũ
+                new = None
+            if new and old.get("hinh") in pictures and not new.get("hinh") and new["kieu"] in ("hinh_sgk", old["kieu"]):  # sửa lời mà quên hình
+                new["hinh"] = old["hinh"]
+            if new and bug_hunt(old) and bug_hunt(new) and not _parses(old["code"]) and _parses(new["code"]):  # người soát “sửa giúp” mất cái lỗi học sinh phải tìm
+                new["code"], new["code_co_loi"] = old["code"], True
             if new and old.get("mon"):  # hình giáo viên đã chỉ định thì sửa lời vẫn giữ
                 new["mon"] = old["mon"]
             if new and _core(new) != _core(old):
@@ -228,7 +468,7 @@ def apply(slides: list[dict], change: dict) -> tuple[list[dict], list[str]]:
                 out.append(old)
         elif old is not None:
             said.append(f"Bỏ slide {n}: {name(old)}")
-        for s in extra.get(n, []):
+        for s in (x for x in extra.get(n, []) if not _bare(x)):
             said.append(f"Thêm slide {name(s)} sau slide {n}")
             out.append(s)
     return out[:MAX_SLIDES], said
@@ -256,6 +496,12 @@ def check(slides: list[dict], layout_faults: list[dict], pictures: dict) -> list
                 add(n, "slide câu hỏi đang để lộ đáp án, chuyển sang dap_an")
             if s["kieu"] == "cau_hoi" and not (s.get("dap_an") or "").strip():
                 add(n, "câu hỏi chưa có dap_an trong ghi chú giáo viên")
+        if s["kieu"] == "cau_hoi" and not s.get("lua_chon") and not s.get("hinh") and (re.match(r"\W*(đáp án|chọn|phương án)?\W*[A-D]\s*[.:)]", s.get("dap_an") or "") or re.search(r"\b(4|bon|cac) phuong an\b|\btrac nghiem\b", norm(s["ghi_chu"]))) and not re.match(r"\W*[Aa][.)].*\b[Bb][.)]", s.get("dap_an") or "", re.S):
+            add(n, "đây là câu trắc nghiệm mà slide không có phương án nào: ghi đủ các phương án vào lua_chon")
+        if bug_hunt(s) and _parses(s["code"]) and re.search(r"\b(cu phap|dau hai cham|thut|lui dau dong|dau ngoac|syntaxerror)\b", norm(s.get("dap_an") or "")):
+            add(n, "câu tìm lỗi sai nhưng code trên slide không còn lỗi mà đáp án nói tới: viết lại code cho có đúng lỗi đó, đặt code_co_loi là true")
+        if OWN in s["ghi_chu"] and steps(s) and not any(steps(x) for x in slides if OWN not in x["ghi_chu"]) and not any(STEP.search(p.get("chu") or "") for p in pictures.values()):
+            add(n, "câu tự thêm dùng range() có bước nhảy (ba tham số) mà bài này chưa dạy: đổi sang range(stop) hoặc range(start, stop)")
         if s["kieu"] in ("khai_niem", "ghi_nho", "tinh_huong") and not any(s.get(k) for k in ("y", "code", "cau_hoi", "phu", "hinh")):
             add(n, "slide chỉ có tiêu đề, chưa có nội dung trong y")
         words = len(text.split())
@@ -263,7 +509,15 @@ def check(slides: list[dict], layout_faults: list[dict], pictures: dict) -> list
             add(n, f"có {words} chữ, quá nhiều cho một slide")
         if (s["kieu"] == "hinh_sgk" or s.get("hinh")) and s.get("hinh") not in pictures:
             add(n, "hình cắt từ SGK không dùng được, gõ nội dung đó thành chữ hoặc code và bỏ trường hinh")
+        if s["kieu"] == "cau_hoi" and s.get("code") and any(x.get("code", "").split() == s["code"].split() and x["kieu"] == "cau_hoi" for x in slides[max(0, n - 6):n - 1]):
+            add(n, "hỏi lại đúng đoạn code của một slide câu hỏi ngay trước, đổi số liệu hoặc đổi câu hỏi", False)
+        if n > 1 and (ask := _ask(s)) and any(difflib.SequenceMatcher(None, ask, x).ratio() > 0.85 for x in map(_ask, slides[max(0, n - 4):n - 1]) if x):
+            add(n, "câu hỏi lặp lại gần như y nguyên slide ngay trước, đổi thành câu khác hoặc bỏ", False)
+        if s["kieu"] in ("cau_hoi", "nhiem_vu") and re.search(r"\b(doan (code|chuong trinh|lenh)|chuong trinh|cac lenh|lenh) (tren|sau|nay|duoi day)\b|\btong nay\b", norm(text)) and not any(s.get(k) for k in ("code", "hinh")) and not any("`" in x or "=" in x for x in shown if x):
+            add(n, "câu hỏi nhắc tới đoạn code hoặc phép tính mà slide không có, chép đoạn đó vào trường code", False)
         if s["kieu"] == "so_do":
+            for text_ in flow_faults(s):
+                add(n, text_)
             for k in s.get("nut") or []:
                 marks = sorted(norm(l.get("nhan") or "") for l in s.get("noi") or [] if l["tu"] == k["id"])
                 if k["kieu"] == "dieu_kien" and marks != ["dung", "sai"]:
@@ -280,6 +534,56 @@ def check(slides: list[dict], layout_faults: list[dict], pictures: dict) -> list
     if not {"cau_hoi", "nhiem_vu"} & set(kinds):
         add(0, "chưa có slide câu hỏi hay nhiệm vụ nào cho học sinh")
     return out
+
+
+STEP = re.compile(r"range\([^(),]+,[^(),]+,[^(),]+\)")
+
+
+def steps(s) -> bool:
+    return bool(STEP.search(json.dumps({k: v for k, v in s.items() if k != "ghi_chu"}, ensure_ascii=False)))
+
+
+def _ask(s) -> str:
+    said = norm(slide_layout.plain(s.get("cau_hoi") or (s.get("tieu_de") if s["kieu"] == "cau_hoi" else "") or ""))
+    return said if len(said) > 25 and not s.get("code") and not s.get("hinh") else ""
+
+
+def _loop(test, *steps) -> dict:
+    ids = [f"k{n}" for n in range(len(steps))]
+    return {"nut": [{"id": "dk", "kieu": "dieu_kien", "chu": test}, *({"id": i, "kieu": "xu_li", "chu": t} for i, t in zip(ids, steps)), {"id": "ra", "kieu": "ket_thuc", "chu": "Kết thúc lặp"}],
+            "noi": [{"tu": "dk", "den": ids[0], "nhan": "Đúng"}, *({"tu": a, "den": b} for a, b in zip(ids, [*ids[1:], "dk"])), {"tu": "dk", "den": "ra", "nhan": "Sai"}]}
+
+
+LOOPS = {"for": _loop("Còn giá trị trong vùng giá trị?", "Biến nhận giá trị tiếp theo", "Thực hiện khối lệnh"), "while": _loop("Điều kiện đúng?", "Thực hiện khối lệnh")}
+
+
+def flow_faults(s) -> list[str]:
+    """Sơ đồ khối phải chạy được: có lối ra, và vòng lặp phải đi qua bước làm biến đổi."""
+    nodes, out = {k["id"]: k for k in s.get("nut") or []}, {}
+    for l in s.get("noi") or []:
+        out.setdefault(l["tu"], []).append(l["den"])
+    if not any(k["kieu"] == "dieu_kien" for k in nodes.values()):
+        return []
+
+    def reach(start):
+        seen, todo = set(), list(out.get(start, []))
+        while todo:
+            if (x := todo.pop()) not in seen:
+                seen.add(x)
+                todo += out.get(x, [])
+        return seen
+    work = [i for i, k in nodes.items() if re.search(r"khối lệnh|thân (vòng )?lặp|lệnh cần lặp", k["chu"].lower())]
+    say = [f"khối “{k['chu'][:30]}” là ngõ cụt: nối tiếp tới khối sau, hoặc thêm khối kết thúc" for i, k in nodes.items() if k["kieu"] != "ket_thuc" and not out.get(i)]
+    for i, k in nodes.items():
+        if k["kieu"] != "dieu_kien" or i not in (after := reach(i)):
+            continue
+        round_ = {x for x in after if i in reach(x)}
+        steps = {x for x, v in nodes.items() if re.search(r"(\w+)\s*=\s*\1\s*[-+*/]|[-+]=|\b(tăng|giảm)\b", v["chu"].lower())}
+        if steps and not steps & round_:
+            say.append(f"vòng lặp ở khối “{k['chu'][:30]}” không đi qua bước tăng, giảm biến nên lặp mãi")
+        elif work and not set(work) & round_:
+            say.append(f"vòng lặp ở khối “{k['chu'][:30]}” không đi qua khối lệnh cần lặp")
+    return say
 
 
 def code_error(code: str, slide: dict) -> str:
@@ -347,6 +651,8 @@ class SlideRunner(Runner):
         else:
             self._set(status="RUNNING", error=None)
             if "slide" not in d:
+                if "viet" not in d:
+                    self.plan_slides()
                 self.write_slides()
             if "da_dung" not in d:
                 self.lay_out("Chọn hình, xếp bố cục từng slide")
@@ -480,8 +786,10 @@ class SlideRunner(Runner):
                     return f"KỊCH BẢN GIÁO ÁN ĐÃ SOẠN CHO BÀI NÀY, bộ slide đi theo đúng các hoạt động đó:\n{agents._j(job.data['script'])}"
         return ""
 
-    def write_slides(self):
+    def plan_slides(self):
         d, spec = self.data, self.data["spec"]
+        if "dan_y" not in (d.get("nhap") or {"dan_y": 1}):  # bản nháp của phiên bản trước
+            d.pop("nhap")
         with self.step("research", "tho", "Tìm bài trong Thư viện") as done:
             general = understand(d.get("y_ban", {}).get("nguon", ""), SOURCE_CHOICES) == "chung"
             self.seen, searched = [], "tra web cũng không ra"
@@ -511,8 +819,8 @@ class SlideRunner(Runner):
                     used.append("Nội dung bạn nhắn")
             d["trang"], d["van_ban"] = places, texts
             done["summary"] = "Đã mở " + "; ".join(used) if used else f"Tra web, {len(web)} nguồn" if web else "Không có nguồn khớp bài này, đang dựa vào hiểu biết chung của AI"
-        with self.step("script", "meo", "Viết nội dung từng slide") as done:
-            answer = d.get("nhap") or write(self.gw, self._told(), texts, images, plan, self._lesson(spec))
+        with self.step("script", "meo", "Lập dàn ý từng slide") as done:
+            answer = d.get("nhap") or self._outline(texts, images, plan)
             if answer["khop_nguon"] == "khong" and (texts or images) and spec["loai"] == "bai_hoc" and not general:
                 d["nhap"], d["nham"] = answer, sorted({p[0] for p in places})
                 d.get("y_ban", {}).pop("nguon", None)
@@ -526,11 +834,11 @@ class SlideRunner(Runner):
                     answer["can_giao_vien_xac_nhan"] = [*answer["can_giao_vien_xac_nhan"], *questions]
                 else:  # câu trả lời đổi nội dung thì viết lại, đọc cùng nguồn
                     spec["yeu_cau_them"] = f"{spec['yeu_cau_them']}\nĐội hỏi: {'; '.join(questions)}\nGiáo viên trả lời: {told}".strip()
-                    answer = write(self.gw, self._told(), texts, images, plan, self._lesson(spec))
+                    answer = self._outline(texts, images, plan)
             d.pop("nhap", None)
-            slides = [clean(s) for s in answer["slide"]][:MAX_SLIDES]
-            if len(slides) < 4:
-                raise ai.AIError("output", "AI chỉ viết được vài slide. Bấm Tiếp tục để viết lại.")
+            rows = [x for r in answer["dan_y"] if r["tieu_de"].strip() for x in apart(r)][:MAX_SLIDES]
+            if len(rows) < 4:
+                raise ai.AIError("output", "AI chỉ lập được dàn ý vài slide.")
             exact = answer["ten_bai_chinh_xac"].strip()
             if answer["khop_nguon"] == "co" and exact and len(exact) < 200:
                 spec["ten_bai"] = exact
@@ -542,22 +850,77 @@ class SlideRunner(Runner):
             d["brief"] = {"can_giao_vien_xac_nhan": answer["can_giao_vien_xac_nhan"]}
             d["y_chinh"], d["chu_de"] = answer["y_chinh"], answer["chu_de"].strip()[:140] if matched else ""
             d["hinh"] = self._cut(answer.get("hinh_sgk") or [], places) if matched else {}
-            d["slide"] = slides
-            done["summary"] = f"{len(slides)} slide: " + ", ".join(slide_layout.plain(s["tieu_de"]) for s in slides if s["kieu"] == "chia_phan")[:400]
+            d["dan_y"], d["viet"] = rows, {}
+            done["summary"] = f"Dàn ý {len(rows)} slide: " + ", ".join(slide_layout.plain(r["tieu_de"]) for r in rows if r["kieu"] == "chia_phan")[:400]
+            self._set()
+
+    def _outline(self, texts, images, plan) -> dict:
+        spec = self.data["spec"]
+        first = outline(self.gw, self._told(), texts, images, plan, self._lesson(spec))
+        first["dan_y"] = [r for r in first["dan_y"] if r["tieu_de"].strip()]
+        if first["khop_nguon"] == "khong" and (texts or images) or not (problem := thin(first["dan_y"], spec)):
+            return first
+        self._note("Dàn ý còn thiên về chép sách, đang nghĩ thêm câu hỏi gợi mở")
+        try:
+            first["dan_y"] = enrich(self.gw, self._told(), first["y_chinh"], first["dan_y"], problem)
+        except ai.AIError as exc:
+            if exc.kind != "output":
+                raise
+        return first
+
+    def write_slides(self):
+        """Viết từng nhóm slide và lưu ngay. Nhóm nào hỏng thì chia nhỏ rồi viết lại đúng nhóm đó, phần đã viết được giữ nguyên."""
+        d, rows = self.data, self.data["dan_y"]
+        with self.step("script", "meo", "Viết nội dung từng slide") as done:
+            images, size, fails = self._pages(), PART_SIZE, 0
+            while pending := [n for n in range(1, len(rows) + 1) if str(n) not in d["viet"]]:
+                part = next_part(rows, pending, size)
+                self._note(f"Đã viết {len(rows) - len(pending)}/{len(rows)} slide, đang viết slide {part[0]}" + (f" đến {part[-1]}" if len(part) > 1 else ""))
+                try:
+                    got = write_part(self.gw, self._told(), d.get("van_ban") or [], images, d["y_chinh"], rows, part)
+                except ai.AIError as exc:
+                    if exc.kind not in ("output", "blocked"):
+                        raise
+                    got = {}
+                if got:
+                    d["viet"] = {**d["viet"], **{str(n): s for n, s in got.items()}}
+                    self._set()
+                    size = min(PART_SIZE, size * 2) if len(got) == len(part) else size  # viết trơn tru lại thì lại viết nhiều slide mỗi lượt
+                else:
+                    fails, size = fails + 1, max(1, size // 2)
+                    if fails >= PART_FAILS:
+                        break
+            missing = [n for n in range(1, len(rows) + 1) if str(n) not in d["viet"]]
+            if len(missing) > max(1, len(rows) // 10):
+                raise ai.AIError("output", f"AI mới viết được {len(rows) - len(missing)}/{len(rows)} slide. Phần đã viết vẫn còn.")
+            d["slide"] = [d["viet"][str(n)] for n in range(1, len(rows) + 1) if n not in missing]
+            if missing:
+                d["brief"]["can_giao_vien_xac_nhan"] = [*d["brief"]["can_giao_vien_xac_nhan"], "AI chưa viết được slide: " + "; ".join(slide_layout.plain(rows[n - 1]["tieu_de"]) for n in missing)]
+            d.pop("viet")  # dàn ý giữ lại để biết câu nào tự thêm
+            done["summary"] = f"{len(d['slide'])} slide: " + ", ".join(slide_layout.plain(s["tieu_de"]) for s in d["slide"] if s["kieu"] == "chia_phan")[:400]
             self._set()
 
     def _cut(self, wanted, places, fresh=True) -> dict:
         """Cắt từng khối theo khung AI chỉ ra; khung hỏng thì bỏ, bước kiểm sẽ báo slide thiếu hình. Hình của bản cũ được giữ lại."""
-        out = {}
+        out, exact, books = {}, {}, {}
+        for n, h in enumerate(wanted[:MAX_CUTS]):  # dò dòng chữ trước, ngoài phiên ghi: đọc một trang mất một, hai giây
+            if 1 <= h["anh"] <= len(places):
+                file_id, mime, page = places[int(h["anh"]) - 1]
+                if file_id not in books:
+                    with Session() as db:
+                        f = db.get(File, file_id)
+                        books[file_id] = f.content if f else b""
+                exact[n] = khung_sach.find(books[file_id], mime, page, h) if books[file_id] else None
         with Session.begin() as db:
             if fresh:
                 db.query(File).filter_by(job_id=self.id, kind="hinh").delete()
-            for h in wanted[:MAX_CUTS]:
+            for n, h in enumerate(wanted[:MAX_CUTS]):
                 if not 1 <= h["anh"] <= len(places) or h["ma"] in out:
                     continue
                 file_id, mime, page = places[int(h["anh"]) - 1]
+                box, inside = exact.get(n) or (h["box_2d"], "")
                 try:
-                    cut = sources.crop(db.get(File, file_id).content, mime, page, h["box_2d"], 3000)  # chiếu lên màn hình lớn nên cần nét hơn bản in
+                    cut = sources.crop(books[file_id], mime, page, box, 3000, exact=bool(exact.get(n)))  # chiếu lên màn hình lớn nên cần nét hơn bản in
                 except Exception:
                     log.exception("Không cắt được hình từ %s trang %s", file_id, page + 1)
                     continue
@@ -567,7 +930,7 @@ class SlideRunner(Runner):
                     f = File(user_id=self.user_id, kind="hinh", name=f"{h['ma'][:8]}.png", mime="image/png", size=len(cut[0]), content=cut[0], job_id=self.id, meta={"cm": cut[1]})
                     db.add(f)
                     db.flush()
-                    out[h["ma"]] = {"file_id": f.id, "nhan": h["nhan"].strip()[:160], "cm": round(cut[1], 2), "cao_rong": list(slide_layout.struct.unpack(">II", cut[0][16:24]))}
+                    out[h["ma"]] = {"file_id": f.id, "nhan": h["nhan"].strip()[:160], "cm": round(cut[1], 2), "chac": bool(inside) or h.get("loai") == "hinh_ve", "chu": inside, "cao_rong": list(slide_layout.struct.unpack(">II", cut[0][16:24]))}
         return out
 
     # ---- dựng và tự kiểm ----
@@ -578,7 +941,7 @@ class SlideRunner(Runner):
     def _compose(self):
         """Xếp bố cục và trả về mọi lỗi máy thấy được. Slide đã tách thì lưu luôn để số slide khớp với tệp."""
         d = self.data
-        slides, scenes, faults = slide_layout.compose(d["slide"], self._deck())
+        slides, scenes, faults = slide_layout.compose(fit_pictures(tried(d["slide"]), d.get("hinh") or {}), self._deck())
         d["slide"] = slides
         return scenes, check(slides, faults, d.get("hinh") or {})
 
@@ -600,7 +963,7 @@ class SlideRunner(Runner):
         with self.step("fix", "gau", f"Chỉnh {len(heavy)} chỗ chưa đạt") as done:
             before = copy.deepcopy(self.data["slide"])
             try:
-                self.data["slide"], said = apply(before, repair(self.gw, self.data["spec"], before, heavy))
+                self.data["slide"], said = apply(before, repair(self.gw, self.data["spec"], before, heavy), self.data.get("hinh") or {})
             except ai.AIError as exc:
                 if exc.kind in ("auth", "config"):
                     raise
@@ -634,10 +997,15 @@ class SlideRunner(Runner):
         d = self.data
         with self.step("review", "tho", "Đối chiếu từng slide với SGK") as done:
             _, faults = self._compose()
-            result = review(self.gw, self._told(), d["slide"], d["y_chinh"], d.get("van_ban") or [], self._pages(), [_say(f) for f in faults] + quy_tac.range_facts(listing(d["slide"])))
+            pages, facts = self._pages(), [_say(f) for f in faults] + quy_tac.range_facts(listing(d["slide"]))
+            for _ in range(2):
+                result = review(self.gw, self._told(), d["slide"], d["y_chinh"], d.get("van_ban") or [], pages, facts)
+                if not unmarked(" ".join([result["nhan_xet_chung"], *(v["van_de"] for v in result["van_de"])])):
+                    break
+                facts = [*facts, "Lần trước bạn viết tiếng Việt KHÔNG DẤU nên không dùng được. Lần này mọi chữ phải đủ dấu."]
             serious = [v for v in result["van_de"] if v["muc_do"] == "nghiem_trong"]
             place = lambda n: f"Slide {n}" if 1 <= n <= len(d["slide"]) else "Cả bộ"
-            d["slide"], said = apply(d["slide"], result)
+            d["slide"], said = apply(d["slide"], result, d.get("hinh") or {})
             touched = {c["so"] for c in result["sua"]} | set(result["xoa"]) | {c["sau"] for c in result["them"]} | {c["sau"] + 1 for c in result["them"]}
             fixed = [v for v in serious if v["so"] in touched or v["so"] == 0 and said]
             issue = lambda v: {"muc_do": v["muc_do"], "o_dau": place(v["so"]), "van_de": v["van_de"], "cach_sua": v["cach_sua"]}
@@ -668,7 +1036,7 @@ class SlideRunner(Runner):
             for _ in range(2):
                 answer = revise(self.gw, self._told(), old, d["y_chinh"], d.get("van_ban") or [], self._pages(), d.get("hinh") or {}, note_, problem)
                 cuts = self._cut(answer.get("hinh_moi") or [], d.get("trang") or [], False)
-                new, changes = apply(old, answer)
+                new, changes = apply(old, answer, d.get("hinh") or {})
                 used = {s.get("hinh") for s in new}
                 changes += [f"Cắt lại từ SGK: {v['nhan']}" for k, v in cuts.items() if k in (d.get("hinh") or {}) and k in used]
                 if changes or styled or answer.get("khong_lam_duoc"):
