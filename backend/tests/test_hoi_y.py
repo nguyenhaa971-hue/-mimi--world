@@ -155,7 +155,7 @@ def test_quat_roi_thi_mimi_hoi_va_tin_sau_thanh_ban_moi(api, fake):
     said = send(api, "câu 3 đề 1 cho dễ hơn")
     assert "bản 2" in said["text"]
     job = wait(api, job["id"])
-    assert job["version"] == 2 and kinds(fake) == ["fix"]  # không tốn lượt trò chuyện
+    assert job["version"] == 2 and kinds(fake) == ["fix", "recheck"]  # không tốn lượt trò chuyện
     assert "mớiN3" in plain_text(content(api, outputs(api, job, "de_goc")[0]))
 
 

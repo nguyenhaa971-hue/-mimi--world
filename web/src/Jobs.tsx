@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, contentUrl, isActive, type FileItem, type Job, type JobSummary, type Settings, type Viec, when } from "./api";
+import { api, type Compared, contentUrl, isActive, type FileItem, type Job, type JobSummary, type Settings, type Viec, when } from "./api";
 import Composer from "./Composer";
 import { ConfirmButton, Face, Fault, go, StatusChip, useAction, useData, Who } from "./ui";
 import { Picks } from "./Chat";
@@ -105,6 +105,7 @@ export function JobView({ id, onChange }: { id: string; onChange: () => void }) 
                 {job.review.chua_soat && <li className="warn">Bản này vừa sửa theo ý bạn, Thỏ Mây chưa soát lại.</li>}
                 {serious.length === 0 && !job.review.da_sua?.length && !job.review.chua_soat && <li className="ok">{job.viec === "tron_de" ? "Máy đã đối chiếu từng câu của mỗi mã với đề gốc, đáp án khớp." : job.viec === "ma_tran" ? "Máy đã cộng lại số câu và điểm, khớp 10 điểm." : "Thỏ Mây không còn thấy lỗi nặng về kiến thức hay đáp án. AI vẫn có thể sót, bạn đọc lại một lượt nhé."}</li>}
               </ul>
+              {job.doi_chieu && <CompareList c={job.doi_chieu} />}
               {minor.length > 0 && <details><summary>{minor.length} góp ý nhỏ của Thỏ Mây</summary><ul>{minor.map((v, i) => <li key={i}><b>{v.o_dau}:</b> {v.van_de} {v.cach_sua}</li>)}</ul></details>}
             </div>
           )}
@@ -135,6 +136,18 @@ export function JobView({ id, onChange }: { id: string; onChange: () => void }) 
         </section>
       </div>
     </>
+  );
+}
+
+/* Từng điều đã đối chiếu với mẫu. Có điều chưa đạt thì mở sẵn */
+function CompareList({ c }: { c: Compared }) {
+  const bad = c.dong.filter((r) => !r.dat).length;
+  const groups = ([["Máy đo từ tệp Word", c.dong.filter((r) => !r.tu)], ["Cách viết rút từ mẫu", c.dong.filter((r) => r.tu === "mau" || r.tu === "ban")], ["Lời dặn của bạn", c.dong.filter((r) => r.tu === "yeu_cau")]] as const).filter(([, rows]) => rows.length);
+  return (
+    <details className="compare" open={bad > 0}>
+      <summary>{bad ? `${bad} trong ${c.dong.length} điều đối chiếu chưa đạt` : `Đã đối chiếu ${c.dong.length} điều${c.mau ? ` với mẫu “${c.mau}”` : ""}, đều đạt`}</summary>
+      {groups.map(([name, rows]) => <div key={name}><b>{name}</b><ul className="checks">{rows.map((r) => <li key={r.ten} className={r.dat ? "ok" : "bad"}>{r.ten}{r.ghi && <small>{r.ghi}</small>}</li>)}</ul></div>)}
+    </details>
   );
 }
 

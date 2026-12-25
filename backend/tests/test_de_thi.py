@@ -167,7 +167,8 @@ def test_sua_de_theo_nhan_xet(api, fake):
     ok(api.post(f"/api/jobs/{job['id']}/revise", json={"text": "đổi câu 3 đề 2 dễ hơn"}))
     job = wait(api, job["id"])
     assert job["status"] == "WAITING_APPROVAL" and job["version"] == 2, job["error"]
-    assert "mớiN3" in plain_text(content(api, outputs(api, job, "de_goc")[1])) and [k for k, *_ in fake.calls] == ["fix"]
+    assert "mớiN3" in plain_text(content(api, outputs(api, job, "de_goc")[1])) and [k for k, *_ in fake.calls] == ["fix", "recheck"]
+    assert not job["review"].get("chua_soat") and "mới" in fake.calls[1][1]
 
 
 # ---------- trò chuyện ----------
