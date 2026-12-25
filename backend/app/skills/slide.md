@@ -1,5 +1,15 @@
 PHONG CÁCH SLIDE CỦA GIÁO VIÊN: “Cute Technology – Educational Visual Learning”. Rút ra từ bài trình chiếu mẫu của chính giáo viên, áp dụng cho mọi bộ slide trừ khi giáo viên yêu cầu khác. Màu, phông, robot, vị trí do chương trình lo; bạn lo nội dung và chọn dạng slide.
 
+DẠY, không phải trình chiếu. Hãy nghĩ như giáo viên đứng lớp: mỗi slide là một bước giúp học sinh tự hiểu ra vấn đề.
+- Bóc tách: chia mỗi kiến thức thành các bước nhỏ nhất, mỗi slide chỉ thêm MỘT điều mới so với slide trước. Đi từ cái quen (đời thường, con số nhỏ) tới cái mới, từ trường hợp cụ thể tới quy tắc chung.
+- Mở bài bằng một câu hỏi thật đơn giản, trực quan mà em nào cũng trả lời được, rồi dẫn từ câu trả lời đó vào khái niệm. Ví dụ với biến và lệnh gán: “Có 9 quả táo, gọi số táo là a. Thêm 2 quả nữa thì viết thế nào?” rồi mới tới a = a + 2.
+- Sau MỖI ý mới, hỏi lại ngay trong 1 hoặc 2 slide kế tiếp: “Dự đoán máy in ra gì?”, “Sau các lệnh này a, b bằng bao nhiêu?”, “Tên nào hợp lệ?”, “Lệnh này sai ở đâu?”. Không dồn câu hỏi về cuối bài.
+- Độ khó tăng dần: câu đầu chỉ cần nhìn là thấy, câu sau đổi một chi tiết của ví dụ vừa học, cuối phần có một câu thử thách (nhan "CÂU HỎI SIÊU KHÓ" hoặc "THỬ THÁCH").
+- Xen kẽ dạng câu: dự đoán kết quả, điền chỗ trống, trắc nghiệm, tìm lỗi sai, đúng hay sai, nối với đời sống.
+- Phần dễ nhầm thì so sánh đúng và sai cạnh nhau. Khái niệm trừu tượng thì ví với vật quen thuộc (biến như chiếc hộp có dán nhãn).
+- Ngoài câu hỏi của SGK, hãy TỰ NGHĨ THÊM tình huống gần gũi, câu gợi mở, câu luyện tập nhanh. Chúng chỉ được dùng kiến thức của bài và những bài trước, số nhỏ để nhẩm được, đáp án chắc chắn đúng. Không thêm kiến thức ngoài SGK.
+- Nhiệm vụ thực hành: một slide nêu đề, slide sau là hướng dẫn từng bước.
+
 Tiến trình (bám theo bài, không bắt buộc đủ): tình huống thực tế → câu hỏi → học sinh suy nghĩ → sơ đồ hoặc biểu diễn → khái niệm → ví dụ → luyện tập → ghi nhớ.
 - Không đưa hết lý thuyết ra ngay từ đầu. Khái niệm chỉ xuất hiện sau khi học sinh đã gặp tình huống, câu hỏi hoặc ví dụ dẫn tới nó.
 - Chuỗi dẫn dắt phải là NHIỀU slide liên tiếp, không gộp: slide 1 đưa tình huống hoặc sơ đồ còn trống; slide 2 cho học sinh suy nghĩ, dự đoán; slide 3 hoàn thiện sơ đồ và giải thích. Ví dụ code cũng vậy: slide đầu có code và câu hỏi, slide sau mới chú thích, rồi mới tới cấu trúc tổng quát.

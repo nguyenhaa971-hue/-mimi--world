@@ -324,3 +324,49 @@ def test_chia_nhom_o_dau_phan_moi():
     rows = [{"kieu": k} for k in ["mo_dau", "tinh_huong", "cau_hoi", "khai_niem", "vi_du", "chia_phan", "cau_hoi", "vi_du", "ghi_nho", "ket_thuc"]]
     assert slide_flow.next_part(rows, list(range(1, 11)), 8) == [1, 2, 3, 4, 5] and slide_flow.next_part(rows, [6, 7, 8, 9, 10], 8) == [6, 7, 8, 9, 10]
     assert slide_flow.next_part(rows, [6], 1) == [6]
+
+
+@pytest.mark.parametrize("code, want", [
+    ("x = 10\ny = x**2 - 1\nx = x//2 + y\nprint(x, y)", ["104 99"]),
+    (">>> a, b = 2, 3\n>>> a = a + b\n>>> b = a - b\n>>> a\n5\n>>> \"10\" + \"0\"*3", ["5", "'10000'"]),
+    ("for i in range(1, 8):\n    if i % 2 == 0:\n        continue\n    print(i, end=\" \")", ["1 3 5 7"]),
+    ("s = 0\nn = 1\nwhile True:\n    s += n\n    n += 1\n    if n > 4:\n        break\nprint(\"Tổng:\", s, sep=\"\")", ["Tổng:10"]),
+    ("A = [3, 1]\nA.append(2)\nA.sort()\nprint(A, len(A), A[0:2])", ["[1, 2, 3] 3 [1, 2]"]),
+])
+def test_may_tinh_thu_code(code, want):
+    from app import chay_code
+    assert chay_code.run(code)["in_ra"] == want
+
+
+@pytest.mark.parametrize("code", ["import os\nos.remove('a')", "open('a', 'w')", "x = input()", "__import__('os')", "().__class__", "'a'.format(1)", "x = 9**9**9", "x = 'a' * 10**9", "while True:\n    pass", "print('%999999999d' % 1)", "eval('1')", "if = 12", "x = [1]\nx[0] = x\nfor i in range(10**9):\n    pass"])
+def test_code_la_thi_may_khong_chay(code):
+    from app import chay_code
+    assert chay_code.run(code) is None
+
+
+def test_ket_qua_code_theo_may():
+    assert __import__("app.chay_code").chay_code.told("a = 5\nb = a / 2") == "a = 5; b = 2.5"
+    assert __import__("app.chay_code").chay_code.told("print(tuoi)") == "báo lỗi NameError"
+    slides = slide_flow.tried(slide_flow.tried([s("vi_du", "Vòng lặp", code="for i in range(3):\n    print(i)", ket_qua="1\n2\n3"), s("cau_hoi", "Dự đoán a", code="a = 9\na = a + 2", dap_an="a bằng 11"), s("cau_hoi", "Điền dấu", code="a = ?", dap_an="9")]))
+    assert slides[0]["ket_qua"] == "0\n1\n2" and slides[1]["dap_an"] == "a bằng 11 Máy tính thử đoạn code: a = 11." and slides[2]["dap_an"] == "9"
+
+
+def test_dan_y_so_sai_thi_boc_tach_lai(api, fake, monkeypatch):
+    monkeypatch.setattr(slide_flow, "LEAST", 12)
+    longer = [*deck()[:3], s("cau_hoi", "Tên nào an toàn hơn?", lua_chon=["123", "Me0-2026!"], dap_an="B"), s("tinh_huong", "Bạn Bình cho mượn mật khẩu", cau_hoi="Nên không?"), *deck()[3:]]
+    short, full, plans = slide_answers(), slide_answers(longer), []
+
+    def answers(kind, prompt, body):
+        if kind == "slide_plan":
+            plans.append(prompt)
+            out = (short if len(plans) == 1 else full)(kind, prompt, body)
+            if len(plans) > 1:
+                out["dan_y"][3]["nguon"] = "tu_them"
+            return out
+        return full(kind, prompt, body)
+    fake.answers = answers
+    job = slide_job(api)
+    assert job["status"] == "WAITING_APPROVAL", job["error"]
+    assert len(plans) == 2 and "mới có 10 slide, cần ít nhất 12" in plans[1]
+    prs = output(api, job)[0]
+    assert len(prs.slides) == 13 and "MIMI tự thêm" in list(prs.slides)[3].notes_slide.notes_text_frame.text and "MIMI tự thêm" not in words(list(prs.slides)[3])
