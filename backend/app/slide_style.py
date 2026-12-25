@@ -77,7 +77,7 @@ def base(look: dict) -> dict:
     return PALETTES[look["mau"]]
 
 
-STYLES = {"goc": "khung góc", "bo_tron": "thẻ bo tròn", "so_tay": "sổ tay", "toi_gian": "tối giản", "cong_nghe": "cửa sổ công nghệ"}
+STYLES = {"goc": "khung góc", "bo_tron": "thẻ bo tròn", "so_tay": "sổ tay", "toi_gian": "tối giản", "cong_nghe": "cửa sổ công nghệ", "mang_mau": "mảng màu lớn", "truyen_tranh": "truyện tranh", "o_luoi": "ô lưới"}
 DEFAULT = {"mau": "xanh", "kieu": "goc"}
 
 # ---------- đọc lời dặn ----------
@@ -108,9 +108,12 @@ STYLE_WORDS = {
     "so_tay": "sổ tay|quyển vở|trang vở|ô li|giấy kẻ|giấy note|học trò|vintage",
     "toi_gian": "tối giản|đơn giản|tinh gọn|thanh lịch|minimal|minimalist|gọn gàng|chuyên nghiệp|hiện đại|sang trọng",
     "cong_nghe": "cửa sổ công nghệ|công nghệ|lập trình viên|lập trình|mạch điện|tech|technology|viễn tưởng",
+    "mang_mau": "mảng màu lớn|mảng màu|khối màu lớn|khối màu|năng động|nổi bật|trẻ trung",
+    "truyen_tranh": "truyện tranh|comic|manga|bong bóng thoại",
+    "o_luoi": "ô lưới|lưới ô|bento|ghép ô|ô gạch",
     "goc": "khung góc|như cũ|mặc định|như mẫu|ban đầu",
 }
-OTHER = re.compile(r"(?:đổi|thay|chọn|dùng|làm|thử)(?: \S+){0,3}? (màu|mầu|phong cách|kiểu|giao diện|thiết kế)(?: \S+){0,2}? (?:khác|mới)\b|(màu|mầu|phong cách|kiểu|giao diện) (?:khác|mới)\b")
+OTHER = re.compile(r"(?:đổi|thay|chọn|dùng|làm|thử)(?: \S+){0,3}? (màu|mầu|phong cách|kiểu|giao diện|thiết kế|bố cục|cách trình bày)(?: \S+){0,2}? (?:khác|mới)\b|(màu|mầu|phong cách|kiểu|giao diện|thiết kế|bố cục|cách trình bày) (?:khác|mới)\b|(?:đổi|thay)(?: (?:lại|cả|luôn|hết|cho|mình|thêm|màu|và))* (bố cục|cách trình bày)\b|(?:vẫn|còn|lại|trông|nhìn) (?:giống|y)(?: hệt| nguyên| y| như)* (?:cái |bộ |bản |slide )*(cũ|trước)\b")
 DARK = re.compile(r"\bnền (?:màu )?(?:tối|đen)\b|\bdark ?mode\b|\btoi mau\b")
 PALE = re.compile(r"\bnền\b")
 
@@ -211,7 +214,7 @@ def read(text: str, editing=False, own=()) -> dict:
             out["kieu"] = _KIND[m["k"] or m["h"]]
         spans.append(m.span())
     for m in OTHER.finditer(t) if whole else ():
-        what = "mau" if (m[1] or m[2]) in ("màu", "mầu") else "kieu"
+        what = "mau" if (m[1] or m[2] or "") in ("màu", "mầu") else "kieu"
         if what not in out:
             out.setdefault("khac", []).append(what)
         spans.append(m.span())
@@ -230,12 +233,15 @@ def read(text: str, editing=False, own=()) -> dict:
     return out
 
 
-SMALL = re.compile(r"\b(mimi|oi|a|minh|em|toi|co|thay|muon|can|yeu cau|cho|giup|hay|doi|thay|chuyen|sua|chinh|lam|lai|dung|chon|lay|de|ra|sang|thanh|qua|bang|slides?|bo|bai|trinh chieu|power ?point|pptx?|nay|do|kia|ca|toan bo|tat ca|cac|moi|trang|mau|mau sac|sac|tong|nen|chu dao|chinh|phong cach|kieu|giao dien|thiet ke|style|theo|nhung|ma|va|voi|thi|la|san pham|ket qua|van|con|bi|khong|phai|chu|dung|dang|hon|len|xiu|chut|mot|ti|di|nhe|nha|nhe a|voi a|duoc|roi|the|vay|sao|moi|khac|dep|noi dung|giu nguyen|giu|nguyen|nhu cu|toi|mode|dark|tu|nhin|trong|co|thoi|luon|ban|mau|cu|chan|qua|xau|bao|noi|gi|ghet|thich|nua|ro rang|yeu cau)\b|[^\w\s]")
+SMALL = re.compile(r"\b(bo cuc|chi|mimi|oi|a|minh|em|toi|co|thay|muon|can|yeu cau|cho|giup|hay|doi|thay|chuyen|sua|chinh|lam|lai|dung|chon|lay|de|ra|sang|thanh|qua|bang|slides?|bo|bai|trinh chieu|power ?point|pptx?|nay|do|kia|ca|toan bo|tat ca|cac|moi|trang|mau|mau sac|sac|tong|nen|chu dao|chinh|phong cach|kieu|giao dien|thiet ke|bo cuc|cach trinh bay|trinh bay|giong|het|y|style|theo|nhung|ma|va|voi|thi|la|san pham|ket qua|van|con|bi|khong|phai|chu|dung|dang|hon|len|xiu|chut|mot|ti|di|nhe|nha|nhe a|voi a|duoc|roi|the|vay|sao|moi|khac|dep|noi dung|giu nguyen|giu|nguyen|nhu cu|toi|mode|dark|tu|nhin|trong|co|thoi|luon|ban|mau|cu|chan|qua|xau|bao|noi|gi|ghet|thich|nua|ro rang|yeu cau)\b|[^\w\s]")
 
 
 # ---------- chọn cho một bộ ----------
 
-ROTA = [("xanh", "goc"), ("ngoc", "bo_tron"), ("tim", "cong_nghe"), ("cam", "so_tay"), ("la", "toi_gian"), ("troi", "cong_nghe"), ("hong", "bo_tron"), ("xanh", "so_tay"), ("ngoc", "toi_gian"), ("tim", "goc")]
+# Kiểu và màu xoay vòng riêng: dặn cùng một màu thì bộ sau vẫn ra bố cục khác bộ trước
+KIEU = ("goc", "mang_mau", "so_tay", "truyen_tranh", "o_luoi", "bo_tron", "cong_nghe", "toi_gian")
+MAU = ("xanh", "cam", "ngoc", "tim", "la", "hong", "troi", "do")
+NHO = 12  # số bộ gần nhất cần tránh giống
 
 
 def _next(options, used):
@@ -254,8 +260,7 @@ def choose(request: str, habits: list[str], used: list[dict], own=()) -> dict:
         if "mau" in got:
             habit = {k: v for k, v in habit.items() if k == "kieu"}
         habit |= {k: v for k, v in got.items() if k in (*COLORED, "kieu")}
-    pairs = [(u.get("mau"), u.get("kieu")) for u in used]
-    mau, kieu = _next(ROTA, pairs)
+    mau, kieu = _next(MAU, [u.get("mau") for u in used]), _next(KIEU, [u.get("kieu") for u in used])
     look = {"mau": mau, "kieu": kieu, "vi": {"mau": "tu_chon", "kieu": "tu_chon"}}
     for source, why in ((habit, "ghi_nho"), (told, "yeu_cau")):
         if "mau" in source:
@@ -283,7 +288,7 @@ def change(look: dict, want: dict) -> dict:
             for k in ("phu", "nen", "rieng"):
                 new.pop(k, None)
         else:
-            order = list(STYLES)
+            order = KIEU
             new["kieu"] = order[(order.index(look["kieu"]) + 1) % len(order)]
         new["vi"][what] = "tu_chon"
     if want.get("chua_duoc"):
