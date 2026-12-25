@@ -102,7 +102,7 @@ def numbered(rules: list[dict] | None, *wishes: str) -> list[dict]:
     """Quy tắc của mẫu (Q) và lời dặn của giáo viên (Y), mỗi điều một mã để soát từng điều."""
     out = [{"ma": f"Q{n}", **r} for n, r in enumerate(rules or [], 1)]
     said = [x.strip(" -•\t") for w in wishes for x in re.split(r"\n+|;\s+|(?<=[^\d\W][.!?])\s+(?=\S)", w or "")]
-    return out + [{"ma": f"Y{n}", "nd": x[:400], "tu": "yeu_cau"} for n, x in enumerate(list(dict.fromkeys(x for x in said if len(x.split()) > 1 and not ORDER.fullmatch(norm(x))))[:15], 1)]
+    return out + [{"ma": f"Y{n}", "nd": x[:400], "tu": "yeu_cau"} for n, x in enumerate(list(dict.fromkeys(x for x in said if len(x.split()) > 1 and not ORDER.fullmatch(norm(x))))[:20], 1)]
 
 
 def for_prompt(rows: list[dict]) -> str:

@@ -33,7 +33,7 @@ PLAN = obj(["ten_bai_chinh_xac", "khop_nguon", "chu_de", "so_tiet_ppct", "y_chin
            can_hoi=arr(S), can_giao_vien_xac_nhan=arr(S), slide=arr(SLIDE), hinh_sgk=arr(PICTURE))
 CHANGES = dict(sua=arr(obj(so=I, slide=SLIDE)), them=arr(obj(sau=I, slide=SLIDE)), xoa=arr(I))
 REVIEW = obj(nhan_xet_chung=S, van_de=arr(obj(muc_do=enum("nghiem_trong", "nen_sua"), so=I, van_de=S, cach_sua=S)), **CHANGES)
-REVISE = obj(["sua", "them", "xoa", "tra_loi"], tra_loi=S, khong_lam_duoc={"type": "boolean"}, hinh_moi=arr(PICTURE), **CHANGES)
+REVISE = obj(["sua", "them", "xoa", "tra_loi"], tra_loi=S, ghi_nho=S, khong_lam_duoc={"type": "boolean"}, hinh_moi=arr(PICTURE), **CHANGES)
 
 KINDS_HELP = """CÁC DẠNG SLIDE (kieu) và trường đi kèm. Trường không dùng thì bỏ hẳn.
 - mo_dau: tieu_de là tên bài đầy đủ kèm số bài; phu là môn, lớp, bộ sách. Không có kiến thức.
@@ -169,6 +169,7 @@ YÊU CẦU CỦA GIÁO VIÊN
 - Không làm được: đổi bảng màu, phông chữ, hình robot, thêm ảnh ngoài sách, âm thanh, hoạt cảnh. Bị yêu cầu những việc này thì khong_lam_duoc là true và nói rõ; tệp PPTX sửa trực tiếp được trong PowerPoint.
 - hinh_moi: khi giáo viên muốn cắt thêm hoặc cắt lại bài tập, code, hướng dẫn từ SGK. Cắt thêm thì ma mới (chưa dùng) và có slide dùng tới; cắt lại thì giữ ma cũ. anh là thứ tự ảnh trang SGK ở trên. {CUT_RULES}
 - tra_loi: một hoặc hai câu nói với giáo viên đã đổi những gì.
+{agents.LEARN}
 {HOW}
 {problem}"""
     return gw.json("meo", agents._system("meo"), prompt, REVISE, images)
@@ -307,6 +308,11 @@ class SlideRunner(Runner):
 
     # ---- đọc nguồn, viết ----
 
+    def _told(self) -> dict:
+        """Phiếu việc kèm những điều đã ghi nhớ về slide."""
+        spec = self.data["spec"]
+        return {**spec, "yeu_cau_them": "\n".join([spec["yeu_cau_them"], *self.learned]).strip()}
+
     def _reading(self, spec):
         """Tài liệu giáo viên kẹp cùng SGK trong Thư viện. Kẹp giáo án Word thì vẫn mở thêm SGK để đối chiếu."""
         texts, images, used, _, places = self._library(spec)
@@ -363,14 +369,14 @@ class SlideRunner(Runner):
                 else:
                     notes_.append("Tra cứu web đang tắt hoặc chưa có key Gemini.")
             if not texts and not images and not d.get("nhap") and spec["loai"] == "bai_hoc":
-                code, told = self.ask("nguon", f"Thư viện chưa có “{spec['ten_bai']}” của {spec['mon']} lớp {spec['lop']}, tra web cũng không ra. Đội lấy nội dung bài từ đâu để làm slide ạ? Có thể gõ luôn nội dung chính của bài vào đây.", SOURCE_CHOICES)
+                code, told = self.ask("nguon", f"Thư viện chưa có “{spec['ten_bai']}” của {spec['mon']} lớp {spec['lop']}, {'phần tra web đang tắt' if any('đang tắt' in n for n in notes_) else 'tra web cũng không ra'}. Đội lấy nội dung bài từ đâu để làm slide ạ? Có thể gõ luôn nội dung chính của bài vào đây.", SOURCE_CHOICES)
                 if not code:
                     texts.append({"ten": "Lời dặn của giáo viên", "chu": told})
                     used.append("Nội dung bạn nhắn")
             d["trang"], d["van_ban"] = places, texts
             done["summary"] = "Đã mở " + "; ".join(used) if used else f"Tra web, {len(web)} nguồn" if web else "Không có nguồn khớp bài này, đang dựa vào hiểu biết chung của AI"
         with self.step("script", "meo", "Viết nội dung từng slide") as done:
-            answer = d.get("nhap") or write(self.gw, spec, texts, images, plan, self._lesson(spec))
+            answer = d.get("nhap") or write(self.gw, self._told(), texts, images, plan, self._lesson(spec))
             if answer["khop_nguon"] == "khong" and (texts or images) and spec["loai"] == "bai_hoc" and not general:
                 d["nhap"] = answer
                 d.get("y_ban", {}).pop("nguon", None)
@@ -384,7 +390,7 @@ class SlideRunner(Runner):
                     answer["can_giao_vien_xac_nhan"] = [*answer["can_giao_vien_xac_nhan"], *questions]
                 else:  # câu trả lời đổi nội dung thì viết lại, đọc cùng nguồn
                     spec["yeu_cau_them"] = f"{spec['yeu_cau_them']}\nĐội hỏi: {'; '.join(questions)}\nGiáo viên trả lời: {told}".strip()
-                    answer = write(self.gw, spec, texts, images, plan, self._lesson(spec))
+                    answer = write(self.gw, self._told(), texts, images, plan, self._lesson(spec))
             d.pop("nhap", None)
             slides = [clean(s) for s in answer["slide"]][:MAX_SLIDES]
             if len(slides) < 4:
@@ -477,7 +483,7 @@ class SlideRunner(Runner):
         d = self.data
         with self.step("review", "tho", "Đối chiếu từng slide với SGK") as done:
             _, faults = self._compose()
-            result = review(self.gw, d["spec"], d["slide"], d["y_chinh"], d.get("van_ban") or [], self._pages(), [_say(f) for f in faults])
+            result = review(self.gw, self._told(), d["slide"], d["y_chinh"], d.get("van_ban") or [], self._pages(), [_say(f) for f in faults])
             serious = [v for v in result["van_de"] if v["muc_do"] == "nghiem_trong"]
             place = lambda n: f"Slide {n}" if 1 <= n <= len(d["slide"]) else "Cả bộ"
             d["slide"], said = apply(d["slide"], result)
@@ -501,7 +507,7 @@ class SlideRunner(Runner):
         with self.step("revise", "meo", "Sửa slide theo lời dặn") as done:
             problem, changes, old = "", [], d["slide"]
             for _ in range(2):
-                answer = revise(self.gw, d["spec"], old, d["y_chinh"], d.get("van_ban") or [], self._pages(), d.get("hinh") or {}, note, problem)
+                answer = revise(self.gw, self._told(), old, d["y_chinh"], d.get("van_ban") or [], self._pages(), d.get("hinh") or {}, note, problem)
                 cuts = self._cut(answer.get("hinh_moi") or [], d.get("trang") or [], False)
                 new, changes = apply(old, answer)
                 used = {s.get("hinh") for s in new}
@@ -517,6 +523,7 @@ class SlideRunner(Runner):
             self.lay_out("Dựng lại các slide vừa sửa")
             faults = self._settle()
             d["review"] = {"nhan_xet_chung": "", "van_de": [], "da_sua": [], "chua_soat": True, "may_kiem": [_say(f) for f in faults]}
+        d["bai_hoc"] = answer.get("ghi_nho") or ""
         return self._revised(note, changes, answer["tra_loi"])
 
     # ---- xuất tệp ----

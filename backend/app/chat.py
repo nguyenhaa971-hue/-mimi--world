@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from datetime import timedelta
 
-from . import agents, ai, anh_flow, docx_engine, exam_bank, exam_flow, workflow
+from . import agents, ai, anh_flow, docx_engine, exam_bank, exam_flow, hieu_y, tri_nho, workflow
 from .agents import I, S, arr, enum, obj
 from .db import File, Job, Message, Session, Setting, now
 from .sources import norm
@@ -18,7 +18,7 @@ SPEC = obj(
     [], loai=enum("bai_hoc", "hoat_dong"), ten_bai=S, mon=S, lop=S, bo_sach=S, so_tiet=I, phut_moi_tiet=I, phieu_hoc_tap={"type": "boolean"}, kem_slide={"type": "boolean"}, so_slide=I,
     dot=enum("giua", "cuoi", "khac"), hoc_ki=I, ten_ki=S, pham_vi=arr(S), phut=I, so_de_goc=I, so_ma=I, ma_dau=I, dao_phuong_an={"type": "boolean"}, tron_chung={"type": "boolean"}, yeu_cau_them=S,
 )
-ANSWER = obj(["tra_loi", "hanh_dong"], tra_loi=S, goi_y=arr(S), hanh_dong=enum(*ACTIONS), viec=S, tep=arr(S), noi_dung=S, phieu=SPEC)
+ANSWER = obj(["tra_loi", "hanh_dong"], tra_loi=S, goi_y=arr(S), hanh_dong=enum(*ACTIONS), viec=S, tep=arr(S), noi_dung=S, phieu=SPEC, ghi_nho=arr(obj(nd=S, loai=enum("chung", "giao_an", "kiem_tra", "slide"))))
 STATUS = {"PLANNING": "đang nhận", "RUNNING": "đang làm", "REVISING": "đang sửa", "WAITING_INFO": "chờ giáo viên trả lời", "WAITING_APPROVAL": "đã xong, chờ duyệt", "PAUSED": "tạm dừng", "FAILED": "gặp lỗi", "COMPLETED": "đã duyệt", "CANCELLED": "đã hủy"}
 DONE = ("WAITING_APPROVAL", "COMPLETED", "PAUSED", "FAILED")  # đã có bản thì sửa được, kể cả khi lượt sửa trước bị dừng
 BUSY = ("PLANNING", "RUNNING", "REVISING")
@@ -156,12 +156,24 @@ def _numbers(text, raw) -> dict | None:
     return {**raw, "so_de_goc": int(goc[1]), "so_ma": int(ma[1] or ma[3]) if ma else raw.get("so_ma") or 0}
 
 
-def reply(user_id: str, text: str, attached: list[str]) -> dict:
-    """Trả về {"text", "job": id | None}. Mọi thay đổi đều qua cùng các hàm mà nút bấm dùng."""
+ABOUT_DOC = re.compile(r"\b(tai lieu|van ban|ban (scan|word|chuyen)|(file|tep) (word|pdf|vua|do|kia|nay)|chep|danh may|co chu|(trang|dong|cho|muc) (so )?\d+)\b|^\d{1,2} ")
+
+
+def _about_private(user_id, talk_id, text, hidden) -> bool:
+    """Vừa làm tài liệu kín ở phiên khác rồi sang phiên này nhắn tiếp về nó: vẫn phải giữ kín."""
+    with Session() as db:
+        last = db.query(Message).filter_by(user_id=user_id).order_by(Message.id.desc()).first()
+        if not last or last.conversation_id == talk_id or last.data.get("het_kin") or not (last.data.get("kin") or last.job_id in hidden):
+            return False
+    return bool(anh_flow.THAY.search(text) or is_edit(text) or ABOUT_DOC.search(norm(text)))
+
+
+def reply(user_id: str, text: str, attached: list[str], talk_id: str | None = None) -> dict:
+    """Trả về {"text", "job": id | None}. Mọi thay đổi đều qua cùng các hàm mà nút bấm dùng. talk_id: phiên trò chuyện, None là phiên mới."""
     with Session() as db:
         row = db.get(Setting, user_id)
         profile = dict(row.profile) if row else {}
-        history = db.query(Message).filter_by(user_id=user_id).order_by(Message.id.desc()).limit(MEMORY).all()[::-1]
+        history = db.query(Message).filter_by(user_id=user_id, conversation_id=talk_id).order_by(Message.id.desc()).limit(MEMORY).all()[::-1] if talk_id else []
         jobs = db.query(Job).filter_by(user_id=user_id).order_by(Job.created_at.desc()).limit(8).all()
         hidden = {j.id for j in db.query(Job).filter_by(user_id=user_id) if anh_flow.is_local(j.options)}  # mọi việc cũ, không chỉ các việc gần đây
         files = db.query(File).filter(File.user_id == user_id, File.kind.in_(("template", "source", "exam", "output"))).order_by(File.created_at.desc()).limit(120).all()
@@ -169,11 +181,13 @@ def reply(user_id: str, text: str, attached: list[str]) -> dict:
         for f in files:
             f.meta  # đọc trước khi đóng phiên
     asked = next((m for m in reversed(history) if m.role == "mimi"), None)
-    if not attached and (done := _answered(user_id, text, asked, jobs, profile)):
+    if not attached and (done := _answered(user_id, text, asked, jobs, profile, history, hidden)):
         return {**done, "kin": done["job"] in hidden}
     if done := _photos(user_id, text, attached, history):
         return done
     if not attached and asked and not asked.data.get("het_kin") and (asked.data.get("kin") or asked.job_id in hidden) and (done := _private(user_id, text, [j for j in jobs if j.id in hidden], history, profile)):
+        return done
+    if not attached and _about_private(user_id, talk_id, text, hidden) and (done := _private(user_id, text, [j for j in jobs if j.id in hidden], history, profile)):
         return done
     # từ đây có thể gọi AI: bỏ hết những gì thuộc việc đọc tại máy
     history = [m for m in history if not m.data.get("kin") and m.job_id not in hidden]
@@ -231,7 +245,57 @@ def _private(user_id, text, jobs, history, profile) -> dict | None:
     return keep("Bẩm hoàng thượng, tài liệu này được giữ kín trên máy nên nô tài không nhờ AI đọc tin về nó. Muốn sửa, hoàng thượng nhắn kiểu “sửa Lan thành Loan”, “cỡ chữ 13”. Nếu là chuyện khác thì bấm nút dưới ạ.", job.id)
 
 
-def _answered(user_id, text, asked, jobs, profile) -> dict | None:
+def _correct(user_id, text, jobs, history, profile) -> dict | None:
+    """“Nó nằm ở tin học lớp 10 nha”: đính chính việc đang nói tới, làm lại đúng việc đó. Không tốn lượt AI."""
+    if "?" in text or FRESH.search(norm(text)) or workflow.quick_spec(text, profile) or quick_slide(text, profile) or quick_exam(text, profile):
+        return None
+    shown = {m.job_id for m in history if m.job_id}
+    waiting = _waiting(jobs)
+    job = next((j for j in waiting if j.id in shown), None) or next((j for j in [_latest(jobs, history)] if j and j.id in shown), None) or (waiting[0] if len(waiting) == 1 else None)
+    if not job or not (changed := hieu_y.corrections(text, job)):
+        return None
+    return _amend(user_id, job, changed, text)
+
+
+def _amend(user_id, job, changed, text) -> dict | None:
+    from fastapi import HTTPException
+    from . import main
+    done = bool(job.data.get("version"))
+    if done and not {"lop", "mon", "ten_bai", "dot", "hoc_ki"} & set(changed) or done and job.status in BUSY:
+        return None  # đổi số tiết của bài đã có là sửa bài, không phải làm bài khác
+    what = hieu_y.describe(changed)
+    try:
+        if done or job.status in (*BUSY, "CANCELLED"):
+            if job.status in BUSY:
+                main.cancel(job.id, user_id)
+            options, data = hieu_y.amended(job, changed, text)
+            options.pop("template_id", None) if "lop" in changed else None
+            fixed = _create(user_id, f"{job.title} · {what}", job.request, options, {k: v for k, v in data.items() if k != "answers"})
+            said = f"Dạ nô tài hiểu rồi, {what} ạ. " + (f"Nô tài cho đội làm bản cho {what}, bản cũ vẫn giữ nguyên." if done else "Nô tài đã dừng việc hiểu nhầm và cho đội làm lại ngay.")
+        else:
+            main.amend(job.id, changed, text, user_id)
+            fixed, said = job.id, f"Dạ nô tài hiểu nhầm, là {what} ạ. Nô tài cho đội làm lại đúng việc này ngay."
+    except HTTPException:
+        return None
+    kept = ""
+    if not done and {"lop", "mon"} & set(changed) and (job.options.get("viec") or "giao_an") in hieu_y.LESSONS:
+        kept = tri_nho.lesson_fact(user_id, {**(job.data.get("phieu") or {}), **(job.data.get("spec") or {}), **changed}, text, fixed)
+    return {"text": said, "job": fixed, "nho": [kept] if kept else []}
+
+
+def _lesson_grade(user_id, text, asked, profile) -> dict | None:
+    """Trả lời câu “bài này của lớp mấy”: ghép với lời dặn trước rồi giao việc luôn."""
+    raw = asked.data["cho"]
+    grade = hieu_y.grade_only(text)
+    if not grade or not (hieu_y.is_pure(text) or re.fullmatch(r"\D{0,3}\d+\D{0,3}", norm(text))):
+        return None  # có dặn thêm thì để AI đọc cả câu
+    spec = hieu_y.with_changes(raw["phieu"], {"lop": grade})
+    kept = tri_nho.lesson_fact(user_id, spec, text)
+    start = start_slides(user_id, raw["loi"], spec, profile, raw["tep"], "", raw["phieu_hoc_tap"]) if raw["viec"] == "slide" else start_lesson(user_id, raw["loi"], spec, profile, raw["phieu_hoc_tap"], raw["tep"])
+    return {**start, "nho": [kept] if kept else []}
+
+
+def _answered(user_id, text, asked, jobs, profile, history=(), hidden=()) -> dict | None:
     """Tin này trả lời thẳng câu MIMI vừa hỏi thì làm luôn, không tốn lượt AI."""
     waiting = _waiting(jobs)
     if len(waiting) == 1 and norm(text) in [norm(c) for c in (waiting[0].data.get("dang_hoi") or {}).get("chon", [])]:
@@ -242,8 +306,13 @@ def _answered(user_id, text, asked, jobs, profile) -> dict | None:
         from . import main
         main.reply(waiting[0].id, main.TextIn(text=text), user_id)
         return {"text": "Tuân lệnh hoàng thượng! Nô tài điền đúng như lời hoàng thượng rồi xuất tệp ngay.", "job": waiting[0].id}
-    if asked and asked.data.get("cho") and (raw := _numbers(text, asked.data["cho"])):
+    if asked and (asked.data.get("cho") or {}).get("phieu"):
+        if done := _lesson_grade(user_id, text, asked, profile):
+            return done
+    elif asked and asked.data.get("cho") and (raw := _numbers(text, asked.data["cho"])):
         return start_exam(user_id, raw.get("yeu_cau_them") or text, raw, profile)
+    if not (asked and (asked.data.get("kin") or asked.job_id in hidden)) and (done := _correct(user_id, text, [j for j in jobs if j.id not in hidden], history, profile)):
+        return done
     if not asked or not asked.data.get("hoi_sua"):
         return None
     job = next((j for j in jobs if j.id == asked.job_id and _editable(j)), None)
@@ -305,6 +374,9 @@ HÔM NAY {today}, năm học {exam_flow.school_year()}
 HỒ SƠ GIÁO VIÊN
 {agents.profile_text(profile)}
 
+SỔ GHI NHỚ, rút ra từ các lần trước
+{docx_engine.mask_names(tri_nho.for_chat(user_id), own) or '(trống)'}
+
 THƯ VIỆN (mã: tên tệp)
 {library}
 
@@ -328,20 +400,61 @@ def act(user_id, text, attached, profile, answer, codes, names, history) -> dict
         raw["dot"] = ""
     if target := _meant(text, what, said, raw, answer, names, history):
         return _revise(user_id, target, text, (answer.get("noi_dung") or "").strip(), next((m for m in reversed(history) if m.role == "mimi"), None))
+    if what in ("sua", "khong", "tra_loi") and (job := _pending(text, what, said, answer, names, history)):
+        what, answer = "tra_loi", {**answer, "viec": next(k for k, j in names.items() if j.id == job.id), "noi_dung": text}
+        said = said if "?" not in said else ""
+    done = _do(user_id, text, attached, profile, answer, what, said, quick, raw, picked, names, history)
+    # Điều cần nhớ lấy từ chính lượt trả lời này. Lời đòi sửa thì để đội rút ra lúc sửa, khỏi ghi hai lần
+    kept = tri_nho.from_talk(user_id, text, answer.get("ghi_nho") or [])
+    return {**done, "nho": [*done.get("nho", []), *kept]}
+
+
+def _pending(text, what, said, answer, names, history):
+    """AI hiểu câu trả lời cho việc đang hỏi thành lời đòi sửa, hoặc chỉ “đã rõ” mà không làm: trả về đúng việc đang hỏi."""
+    named = names.get((answer.get("viec") or "").strip())
+    waiting = _waiting(list(names.values()))
+    if named in waiting:
+        return named if what != "khong" else None
+    shown = [m.job_id for m in history if m.job_id]
+    job = next((j for j in waiting if shown and j.id == shown[-1]), None) or (waiting[0] if len(waiting) == 1 and what != "khong" else None)
+    if what == "khong":  # tán gẫu lúc đội đang hỏi thì vẫn là tán gẫu
+        return job if job and "?" not in text and "?" not in said and re.search(r"\b(da ro|da hieu|ghi nhan|da nhan|tuan lenh|bao doi|cho doi)\b", norm(said)) else None
+    return job
+
+
+def _do(user_id, text, attached, profile, answer, what, said, quick, raw, picked, names, history) -> dict:
     wish = (raw.get("yeu_cau_them") or "").strip()
     raw["yeu_cau_them"] = wish
+    told = [text, *(m.text for m in reversed(history) if m.role == "user")][:6]
     if what in ("giao_an", "slide"):
         raw = {"loai": "bai_hoc", "ten_bai": "", "mon": "", "lop": "", "bo_sach": "", "so_tiet": 0, **raw}
         raw["mon"] = raw["mon"].strip() or (profile.get("mon") or "").strip()
-        grades = re.findall(r"\d+", raw["lop"]) or ([g] if len(set(gs := re.findall(r"\d+", profile.get("lop") or ""))) == 1 and (g := gs[0]) else [])
-        if not raw["ten_bai"].strip() or not grades:
-            return {"text": _ask(said, f"Hoàng thượng muốn {'làm slide' if what == 'slide' else 'soạn'} bài nào ạ?" if not raw["ten_bai"].strip() else f"“{raw['ten_bai']}” là của lớp mấy ạ?", history), "job": None, "goi_y": quick}
-        grade = int(grades[0])
+        if not raw["ten_bai"].strip():
+            return {"text": _ask(said, f"Hoàng thượng muốn {'làm slide' if what == 'slide' else 'soạn'} bài nào ạ?", history), "job": None, "goi_y": quick}
+        guess = "".join(re.findall(r"\d+", raw["lop"])[:1])
+        lop, maybe = hieu_y.grade_for(user_id, raw["ten_bai"], raw["mon"], guess, told, profile) if raw["loai"] == "bai_hoc" else (guess, [])
+        if raw["loai"] != "bai_hoc" and not lop:
+            maybe = sorted(set(re.findall(r"\d+", profile.get("lop") or "")), key=int)
+            lop = maybe[0] if len(maybe) == 1 else ""
+        grade = int(lop or 0)
         spec = {"loai": raw["loai"], "ten_bai": raw["ten_bai"].strip(), "mon": raw["mon"], "lop": str(grade), "cap": "tieu_hoc" if grade < 6 else "thcs" if grade < 10 else "thpt", "bo_sach": raw["bo_sach"].strip() or (profile.get("bo_sach") or "").strip(),
                 "so_tiet": raw["so_tiet"], "phut_moi_tiet": raw.get("phut_moi_tiet") or (35 if grade < 6 else 45), "yeu_cau_them": wish, "cau_hoi": ""}
+        slides = what == "slide" or bool(raw.get("kem_slide"))
+        if slides:
+            spec |= {"so_slide": raw.get("so_slide") or 0, "kem_giao_an": what == "giao_an"}
+        sheet = raw.get("phieu_hoc_tap") is not False
+        if not grade:  # lớp chỉ là AI đoán thì hỏi, và nhớ phiếu để trả lời ngắn “lớp 10” là đủ
+            asks = said if not guess and "?" in said and re.search(r"\b(lop|khoi)\b", norm(said)) else ""
+            return {"text": _ask(asks, f"Nô tài nhận {'làm slide' if what == 'slide' else 'soạn'} “{spec['ten_bai']}”. Bài này là của lớp mấy ạ?", history), "job": None, "goi_y": [f"Lớp {g}" for g in maybe], "cho": {"viec": "slide" if slides else "giao_an", "phieu": spec, "tep": picked, "phieu_hoc_tap": sheet, "loi": text}}
+        if lop != guess and re.search(rf"\blop {guess}\b", norm(said)):
+            said = ""  # câu nhận việc của AI nói sai lớp
+        if same := _asked_again(spec, "slide" if slides else "giao_an", names):
+            changed = {k: spec[k] for k in ("lop", "mon", "ten_bai") if norm(str(spec[k])) != norm(str((same.data.get("spec") or same.data.get("phieu") or {}).get(k) or ""))}
+            if done := _amend(user_id, same, changed or {"lop": lop}, text):
+                return done
         if what == "slide" or raw.get("kem_slide"):
-            return start_slides(user_id, text, {**spec, "so_slide": raw.get("so_slide") or 0, "kem_giao_an": what == "giao_an"}, profile, picked, said, raw.get("phieu_hoc_tap") is not False)
-        return start_lesson(user_id, text, spec, profile, raw.get("phieu_hoc_tap") is not False, picked, said)
+            return start_slides(user_id, text, spec, profile, picked, said, sheet)
+        return start_lesson(user_id, text, spec, profile, sheet, picked, said)
     if what == "anh_word":
         with Session() as db:
             own = {f.id: f for f in db.query(File).filter(File.user_id == user_id, File.id.in_(picked))}
@@ -350,6 +463,9 @@ def act(user_id, text, attached, profile, answer, codes, names, history) -> dict
         return start_photos(user_id, text, picked, said)
     if what in exam_flow.VIEC:
         raw |= {"viec": what, "tep": picked}
+        if raw.get("lop") and not _grounded(user_id, raw["lop"], told, profile, picked, names, history):
+            raw["lop"] = ""  # chưa ai nói lớp mấy: để MIMI hỏi, không ra đề theo lớp AI đoán
+            said = said if "?" in said else ""
         spec = exam_flow.fill_spec(raw, profile)
         question = exam_flow.missing(spec)
         if question == exam_flow.how_many(spec):
@@ -382,6 +498,35 @@ def act(user_id, text, attached, profile, answer, codes, names, history) -> dict
             return {"text": f"Việc “{job.title}” hiện {STATUS[job.status]} nên nô tài chưa làm được điều này. Hoàng thượng mở việc đó ra xem giúp ạ.", "job": job.id}
         return {"text": said or "Tuân lệnh hoàng thượng!", "job": job.id}
     return {"text": said or "Nô tài nghe đây ạ. Hoàng thượng muốn soạn giáo án, làm slide, đề cương, ma trận, đề kiểm tra, trộn đề hay chuyển ảnh, PDF thành Word?", "job": None, "goi_y": quick if "?" in said else []}
+
+
+def _asked_again(spec, viec, names):
+    """AI giao lại đúng bài mà một việc đang chờ trả lời: sửa việc đó, không mở việc thứ hai."""
+    number = lambda x: re.findall(r"\bbai (\d+)", norm(x or ""))
+    for j in _waiting(list(names.values())):
+        old = j.data.get("spec") or j.data.get("phieu") or {}
+        if (j.options.get("viec") or "giao_an") == viec and not j.data.get("version") and old.get("ten_bai") and (number(old["ten_bai"]) == number(spec["ten_bai"]) if number(old["ten_bai"]) else norm(old["ten_bai"]) == norm(spec["ten_bai"])):
+            return j
+    return None
+
+
+def _grounded(user_id, lop, told, profile, picked, names, history) -> bool:
+    """Lớp này có do giáo viên nói, hoặc thấy ở hồ sơ, tệp được chọn, việc vừa nói tới, chứ không phải AI đoán."""
+    grade = "".join(re.findall(r"\d+", str(lop))[:1])
+    known = {hieu_y.facts(x)["lop"] for x in told} | {exam_docx_grade(x) for x in told}
+    usual = set(re.findall(r"\d+", profile.get("lop") or ""))
+    shown = {m.job_id for m in history if m.job_id}
+    known |= usual if len(usual) == 1 else set()
+    known |= {str((j.data.get("spec") or j.options.get("phieu") or {}).get("lop") or "") for j in names.values() if j.id in shown}
+    if picked:
+        with Session() as db:
+            known |= {str((f.meta or {}).get("lop") or "") for f in db.query(File).filter(File.user_id == user_id, File.id.in_(picked))}
+    return grade in known
+
+
+def exam_docx_grade(text) -> str:
+    from .exam_docx import facts
+    return facts(text).get("lop", "")
 
 
 def _likely(what, names):
@@ -470,10 +615,10 @@ def question_for(job, lead) -> dict:
     return {"text": f"{lead} “{job.title}” (bản {d['version']}) cần sửa chỗ nào, và sửa thành thế nào ạ? Hoàng thượng nhắn xong là nô tài cho sửa ra bản {d['version'] + 1} ngay.", "hoi_sua": True, "mau": HINTS.get(job.options.get("viec") or "giao_an", [])}
 
 
-def gesture(user_id: str, kind: str, who: list[str]) -> dict:
+def gesture(user_id: str, kind: str, who: list[str], talk_id: str | None = None) -> dict:
     with Session() as db:
         jobs = db.query(Job).filter_by(user_id=user_id).order_by(Job.created_at.desc()).limit(8).all()
-        history = db.query(Message).filter_by(user_id=user_id).order_by(Message.id.desc()).limit(MEMORY).all()[::-1]
+        history = db.query(Message).filter_by(user_id=user_id, conversation_id=talk_id).order_by(Message.id.desc()).limit(MEMORY).all()[::-1] if talk_id else []
         for j in jobs:
             j.data, j.options
     busy = next((j for j in jobs if j.status in BUSY), None)

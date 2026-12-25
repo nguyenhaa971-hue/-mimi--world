@@ -90,11 +90,36 @@ class JobStep(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
+class Conversation(Base):
+    """Một phiên trò chuyện. Công việc và Thư viện dùng chung cho mọi phiên."""
+    __tablename__ = "conversations"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class Memory(Base):
+    """Một điều MIMI ghi nhớ cho các lần sau (xem tri_nho.py)."""
+    __tablename__ = "memories"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    nd: Mapped[str] = mapped_column(Text)
+    loai: Mapped[str] = mapped_column(String(20), default="chung")
+    nguon: Mapped[str] = mapped_column(Text, default="")  # câu nói đã dẫn tới điều này
+    tu: Mapped[str] = mapped_column(String(10), default="mimi")  # mimi rút ra | ban dặn
+    job_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    data: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
 class Message(Base):
     """Trò chuyện giữa giáo viên và MIMI."""
     __tablename__ = "messages"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    conversation_id: Mapped[str | None] = mapped_column(String(32), index=True, nullable=True)
     role: Mapped[str] = mapped_column(String(10))  # user | mimi
     text: Mapped[str] = mapped_column(Text)
     job_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
@@ -156,9 +181,22 @@ def _add_missing_columns() -> None:
                     conn.execute(table.update().values({col.name: value}))
 
 
+def _adopt_messages() -> None:
+    """Tin nhắn từ bản chưa có phiên trò chuyện được gom vào một phiên, không mất tin nào."""
+    with Session.begin() as db:
+        for (uid,) in db.query(Message.user_id).filter(Message.conversation_id.is_(None)).distinct().all():
+            loose = db.query(Message).filter_by(user_id=uid, conversation_id=None)
+            times = [m.created_at for m in loose]
+            talk = Conversation(user_id=uid, title="Trò chuyện trước đây", created_at=min(times), updated_at=max(times))
+            db.add(talk)
+            db.flush()
+            loose.update({"conversation_id": talk.id}, synchronize_session=False)
+
+
 def init_db() -> None:
     Base.metadata.create_all(engine)
     _add_missing_columns()
+    _adopt_messages()
     if engine.dialect.name == "postgresql":
         # Supabase mở sẵn API công khai cho schema public. Bật RLS mà không có policy nào
         # nghĩa là API đó không đọc được gì; chỉ máy chủ MIMI (chủ sở hữu bảng) đọc được.

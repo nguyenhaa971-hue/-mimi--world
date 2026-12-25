@@ -39,6 +39,12 @@ Khi SGK là PDF hoặc ảnh, đội cắt bài luyện, đoạn code, sơ đồ
 
 **MIMI hỏi trước, không tự bịa.** Thư viện chưa có SGK, ma trận hay phụ lục cần dùng, hoặc đề cương thiếu câu, thì đội dừng lại, nói rõ đang thiếu gì và đưa sẵn vài nút trả lời. Bấm nút hoặc gõ ý của bạn, đội làm tiếp từ chỗ đang dở.
 
+**Nhiều phiên trò chuyện.** Trong khung chat, bấm "Phiên mới" để nói chuyện khác, "Lịch sử" để mở lại, đổi tên hay xóa phiên cũ. Xóa phiên không xóa công việc và tệp. Mỗi phiên chỉ gửi cho AI lời trong phiên đó.
+
+**Trả lời và đính chính như nói thường.** Quên nói lớp thì MIMI tra mục lục SGK trong Thư viện, không chắc mới hỏi. MIMI hiểu nhầm thì nhắn `nó nằm ở tin học lớp 10 nha` hay `bài 21 cơ mà`, đội làm lại đúng việc đó.
+
+**Sổ ghi nhớ.** Khi bạn dặn dò, đính chính hay yêu cầu sửa, MIMI rút ra điều cần nhớ, báo "Đã ghi nhớ" và dùng cho mọi phiên, mọi việc sau. Mục **Ghi nhớ** cho xem, sửa, xóa, tự ghi thêm. Việc rút ghi nhớ nằm trong lượt AI sẵn có nên không tốn thêm lượt. Nội dung tài liệu đọc tại máy không bao giờ vào sổ.
+
 **Thưởng phạt.** Ở Thành phố, bấm "Thưởng cá" để cả năm bạn cùng ăn, hoặc "Cầm roi" rồi bấm vào bạn làm sai. Quất xong, MIMI hỏi cần sửa gì; tin bạn nhắn tiếp theo thành yêu cầu sửa và ra bản mới. Thưởng phạt không gọi AI và không tự duyệt bài.
 
 Trong lúc làm, các bot diễn lại đúng tiến trình thật: MIMI nhận lệnh rồi đi giao việc, từng bạn làm ở bàn của mình, chạy đi nộp bài, Thỏ Mây soát. Không có lỗi nặng thì cả nhóm được khen; có lỗi nặng thì bị phạt và về sửa. Hoạt cảnh và lời thoại không gọi AI nên không tốn lượt, và không đi vào giáo án.

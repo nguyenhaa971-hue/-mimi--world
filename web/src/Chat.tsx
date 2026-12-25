@@ -1,12 +1,15 @@
-import { useEffect, useRef, useState } from "react";
-import { api, contentUrl, isActive, isImage, type ChatMessage, type FileItem, type JobSummary, type Settings } from "./api";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { api, contentUrl, currentTalk, isActive, isImage, NEW_TALK, when, type ChatMessage, type FileItem, type JobSummary, type Settings, type TalkInfo } from "./api";
 import { ConfirmButton, Face, Fault, StatusChip, useAction, useData } from "./ui";
 
 const IDEAS = ["Làm 2 đề gốc cuối kì 1 lớp 6, trộn thành 8 mã đề", "Soạn bài 19 Tin học 10", "Làm slide bài 19 Tin học 10", "Chuyển ảnh chụp hoặc PDF này sang Word", "Lập ma trận giữa kì 2 Tin học lớp 6", "Soạn đề cương ôn tập cuối kì 1 lớp 6"];
 
 /* Khung trò chuyện với MIMI. Công việc giao từ đây hiện thành thẻ và tự cập nhật trạng thái thật. */
 export default function Chat({ jobs, settings, onSent, onClose, fresh, onFresh }: { fresh: ChatMessage[] | null; onFresh: () => void; jobs: JobSummary[]; settings: Settings | null; onSent: () => void; onClose: () => void }) {
-  const history = useData<ChatMessage[]>("/chat");
+  const [talk, setTalk] = useState(currentTalk);
+  const history = useData<ChatMessage[]>(`/chat?phien=${encodeURIComponent(talk)}`);
+  const talks = useData<TalkInfo[]>("/chat/phien");
+  const [browsing, setBrowsing] = useState(false);
   const [list, setList] = useState<ChatMessage[] | null>(null);
   const [text, setText] = useState("");
   const [pending, setPending] = useState<{ text: string; files: Attached[] } | null>(null);
@@ -15,18 +18,24 @@ export default function Chat({ jobs, settings, onSent, onClose, fresh, onFresh }
   const [over, setOver] = useState(false);
   const act = useAction();
   const end = useRef<HTMLDivElement>(null), picker = useRef<HTMLInputElement>(null), box = useRef<HTMLTextAreaElement>(null);
-  const rows = list ?? history.data;
-  useEffect(() => { end.current?.scrollTo({ top: end.current.scrollHeight }); }, [rows?.length, pending, jobs.map((j) => `${j.version}${j.status}`).join()]);
+  /* Đổi phiên thì dữ liệu của phiên cũ còn đó một nhịp, không được hiện nhầm */
+  const loaded = history.data && (!talk || !history.data.length || history.data[0].phien === talk) ? history.data : null;
+  const rows = list ?? (talk === NEW_TALK ? [] : loaded);
+  const here = talk || rows?.[0]?.phien || "";
+  const enter = (id: string) => { localStorage.setItem("mimi-phien", id); setTalk(id); setList(null); setBrowsing(false); act.setError(""); };
+  const receive = (got: ChatMessage[]) => { const id = got.at(-1)?.phien ?? ""; localStorage.setItem("mimi-phien", id); setTalk(id); setList(got); setBrowsing(false); talks.reload(); };
+  useEffect(() => { if (talk && history.error?.status === 404) enter(""); }, [history.error]);
+  useEffect(() => { end.current?.scrollTo({ top: end.current.scrollHeight }); }, [rows?.length, here, browsing, pending, jobs.map((j) => `${j.version}${j.status}`).join()]);
 
   /* Vừa thưởng hay phạt ngoài thành phố: hiện câu của MIMI, và nếu MIMI đang hỏi thì đặt sẵn con trỏ để trả lời */
-  useEffect(() => { if (fresh) { setList(fresh); onFresh(); if (fresh.at(-1)?.mau?.length) box.current?.focus(); } }, [fresh]);
+  useEffect(() => { if (fresh) { receive(fresh); onFresh(); if (fresh.at(-1)?.mau?.length) box.current?.focus(); } }, [fresh]);
   const hint = (words: string) => { setText(words); box.current?.focus(); };
 
   const send = async (words: string) => {
     const mine = { text: words.trim(), files };
     if (act.busy || uploading || (!mine.text && !files.length)) return;
     setPending(mine); setText(""); setFiles([]);
-    const ok = await act.run(async () => { setList(await api<ChatMessage[]>("/chat", { body: { text: mine.text, files: files.map((f) => f.id) } })); });
+    const ok = await act.run(async () => { receive(await api<ChatMessage[]>("/chat", { body: { text: mine.text, files: files.map((f) => f.id), phien: here } })); });
     setPending(null);
     if (ok) onSent();
     else { setText((now) => now || mine.text); setFiles((now) => (now.length ? now : mine.files)); }
@@ -54,11 +63,12 @@ export default function Chat({ jobs, settings, onSent, onClose, fresh, onFresh }
       onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); setOver(true); } }}
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false); }}
       onDrop={(e) => { e.preventDefault(); setOver(false); if (!uploading) attach(e.dataTransfer.files); }}>
-      <header><Face id="mimi" small /><h2>MIMI</h2>
-        {!!rows?.length && <ConfirmButton label="Xóa trò chuyện" ask="Xóa hết tin nhắn?" disabled={act.busy} onYes={() => act.run(async () => { setList(await api("/chat", { method: "DELETE" })); })} />}
-        <button className="btn-text" onClick={onClose}>Thu gọn</button></header>
-      <div className="chat-log" ref={end} tabIndex={0} aria-live="polite">
-        <Fault>{history.error?.message}</Fault>
+      <header><Face id="mimi" small /><h2>{browsing ? "Các phiên trò chuyện" : talks.data?.find((t) => t.id === here)?.title ?? "Phiên mới"}</h2>
+        <button className="btn-text" onClick={onClose}>Thu gọn</button>
+        <div className="chat-acts"><button className="btn-text" disabled={act.busy || (!browsing && rows?.length === 0)} onClick={() => { enter(NEW_TALK); setTimeout(() => box.current?.focus()); }}>Phiên mới</button>
+        {(browsing || !!talks.data?.length) && <button className="btn-text" aria-expanded={browsing} disabled={act.busy} onClick={() => { talks.reload(); setBrowsing(!browsing); }}>{browsing ? "Quay lại" : "Lịch sử"}</button>}</div></header>
+      {browsing ? <Talks list={talks.data} error={talks.error?.message} here={here} onOpen={enter} reload={talks.reload} onGone={(id) => { if (id === here) { localStorage.setItem("mimi-phien", ""); setTalk(""); setList(null); if (!talk) history.reload(); } }} /> : <><div className="chat-log" ref={end} tabIndex={0} aria-live="polite">
+        <Fault>{history.error?.status !== 404 && history.error?.message}</Fault>
         {rows?.length === 0 && !pending && (
           <div className="chat-start"><p>Khởi bẩm hoàng thượng, cứ nói tự nhiên, nô tài hiểu ạ. Hoàng thượng cũng có thể kẹp, dán hay kéo thả tệp Word, PDF, ảnh chụp vào đây. Ảnh và bản scan cần chuyển sang Word được đọc ngay trên máy, không gửi đi đâu ạ.</p>
             {IDEAS.map((i) => <button key={i} onClick={() => { setText(i); box.current?.focus(); }}>{i}</button>)}</div>
@@ -77,8 +87,36 @@ export default function Chat({ jobs, settings, onSent, onClose, fresh, onFresh }
         <div className="chat-tools"><button type="button" className="btn-text" disabled={!!uploading} onClick={() => picker.current?.click()}>Kẹp tệp</button>
           <input ref={picker} type="file" hidden multiple accept=".docx,.pdf,.txt,.md,image/*" onChange={(e) => attach(e.target.files)} />
           <button className="btn" disabled={act.busy || !!uploading || (!text.trim() && !files.length)}>Gửi</button></div>
-      </form>
+      </form></>}
     </section>
+  );
+}
+
+/* Lịch sử: mở lại, đổi tên hay xóa từng phiên. Xóa phiên không đụng tới công việc và tệp đã làm. */
+function Talks({ list, error, here, onOpen, reload, onGone }: { list: TalkInfo[] | null; error?: string; here: string; onOpen: (id: string) => void; reload: () => Promise<void>; onGone: (id: string) => void }) {
+  const act = useAction();
+  const [find, setFind] = useState("");
+  const [naming, setNaming] = useState<{ id: string; title: string } | null>(null);
+  const plain = (s: string) => s.toLowerCase().normalize("NFC");
+  const shown = list?.filter((t) => plain(t.title).includes(plain(find.trim())));
+  const rename = (e: FormEvent) => { e.preventDefault(); act.run(async () => { await api(`/chat/phien/${naming!.id}`, { method: "PUT", body: { title: naming!.title } }); await reload(); setNaming(null); }); };
+  return (
+    <div className="talks">
+      <Fault>{error || act.error}</Fault>
+      {(list?.length ?? 0) > 6 && <input type="search" placeholder="Tìm theo tên phiên" aria-label="Tìm theo tên phiên" value={find} onChange={(e) => setFind(e.target.value)} />}
+      {list?.length === 0 && <p className="empty">Chưa có phiên nào. Nhắn cho MIMI là phiên đầu tiên được lưu.</p>}
+      {!!list?.length && !shown?.length && <p className="empty">Không có phiên nào tên như vậy.</p>}
+      <ul>{shown?.map((t) => <li key={t.id}>
+        {naming?.id === t.id ? (
+          <form onSubmit={rename}><input autoFocus aria-label="Tên phiên" maxLength={200} value={naming.title} onChange={(e) => setNaming({ ...naming, title: e.target.value })} />
+            <button className="btn-text" disabled={act.busy || !naming.title.trim()}>Lưu</button><button type="button" className="btn-text" onClick={() => setNaming(null)}>Thôi</button></form>
+        ) : <>
+          <button className="talk-open" aria-current={t.id === here || undefined} onClick={() => onOpen(t.id)}><b>{t.title}</b><time dateTime={t.updated_at}>{when(t.updated_at)}</time></button>
+          <span className="talk-tools"><button className="btn-text" onClick={() => setNaming({ id: t.id, title: t.title })}>Đổi tên</button>
+            <ConfirmButton label="Xóa" ask="Xóa lời trò chuyện này? Công việc và tệp vẫn còn." disabled={act.busy} onYes={() => act.run(async () => { await api(`/chat/phien/${t.id}`, { method: "DELETE" }); onGone(t.id); await reload(); })} /></span>
+        </>}
+      </li>)}</ul>
+    </div>
   );
 }
 
@@ -104,6 +142,7 @@ function Row({ m, job, last, send, hint, open, busy }: { m: ChatMessage; last: b
   return (
     <>
       <Bubble text={m.text} files={m.files} mine={m.role === "user"} />
+      {!!m.nho?.length && <p className="noted">Đã ghi nhớ: {m.nho.join(" ")} <a href="#/ghi-nho">Xem hoặc sửa</a></p>}
       {job && (
         <a className="job-card" href={`#/viec/${job.id}`}>
           <b>{job.title}{(job.version ?? 0) > 1 && last && `, bản ${job.version}`}</b><StatusChip status={job.status} />

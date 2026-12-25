@@ -9,7 +9,7 @@ from contextlib import contextmanager
 
 from sqlalchemy.orm.attributes import flag_modified
 
-from . import agents, ai, config, docx_engine, quy_tac, sources, worksheet
+from . import agents, ai, config, docx_engine, hieu_y, quy_tac, sources, tri_nho, worksheet
 from .db import File, Job, JobStep, Session, Setting, now
 
 log = logging.getLogger("mimi")
@@ -111,6 +111,9 @@ class Runner:
             self.user_id, self.request, self.options, self.data = job.user_id, job.request, dict(job.options), dict(job.data)
             row = db.get(Setting, self.user_id)
             self.profile = dict(row.profile) if row else {}
+        self.learned = tri_nho.wishes(self.user_id, self.options.get("viec") or "giao_an")
+        if self.learned:  # sổ ghi nhớ đi cùng yêu cầu riêng của giáo viên, nên vừa được làm theo vừa được soát
+            self.profile["so_thich"] = "\n".join([self.profile.get("so_thich") or "", *self.learned]).strip()
         self.step_id = None
         self.gw = ai.Gateway(self.user_id, job_id, on_wait=self._note, cancelled=self._check)
 
@@ -212,10 +215,18 @@ class Runner:
         with self.step("intake", "mimi", "Đọc yêu cầu") as done:
             answers = self.data.get("answers", [])
             ready = dict(self.data["phieu"]) if self.data.get("phieu") else None  # phiếu việc MIMI đã điền khi trò chuyện
-            spec = (None if answers else ready or quick_spec(self.request, self.profile)) or agents.intake(self.gw, self.request, answers, self.profile)
+            spec = (ready if self.data.get("da_ro") else None if answers else ready or quick_spec(self.request, self.profile)) or agents.intake(self.gw, self.request, answers, self.profile)
             question = spec.pop("cau_hoi").strip()
             if spec["loai"] == "khac":
                 question = question or "Nô tài chưa rõ việc cần làm. Hoàng thượng muốn soạn bài hoặc hoạt động nào, cho lớp mấy ạ?"
+            if not question and not ready and spec["loai"] == "bai_hoc":
+                said = [*(a["dap"] for a in reversed(answers)), self.request]
+                if answers and "lớp mấy" in (answers[-1]["hoi"] or "") and (told := hieu_y.grade_only(said[0])):
+                    said[0] = f"lớp {told}"
+                spec["lop"], maybe = hieu_y.grade_for(self.user_id, spec["ten_bai"], spec["mon"], spec["lop"], said, self.profile)
+                if not spec["lop"]:
+                    question = f"“{spec['ten_bai']}” là của lớp mấy ạ?"
+                    self.data["dang_hoi"] = {"khoa": "lop", "chon": [f"Lớp {g}" for g in maybe]}
             if not question and not spec["lop"].strip():
                 question = "Bạn soạn cho lớp mấy?"
             if not question and spec["loai"] == "bai_hoc" and not spec["mon"].strip():
@@ -290,7 +301,10 @@ class Runner:
                 else:
                     notes.append("Tra cứu web đang tắt hoặc chưa có key Gemini.")
             if not texts and not images and not draft and spec["loai"] == "bai_hoc":
-                code, told = self.ask("nguon", f"Thư viện chưa có “{spec['ten_bai']}” của {spec['mon']} lớp {spec['lop']}, tra web cũng không ra. Đội lấy nội dung bài từ đâu ạ? Có thể gõ luôn nội dung chính của bài vào đây.", SOURCE_CHOICES)
+                code, told = self.ask("nguon", f"Thư viện chưa có “{spec['ten_bai']}” của {spec['mon']} lớp {spec['lop']}, {'phần tra web đang tắt' if any('đang tắt' in n for n in notes) else 'tra web cũng không ra'}. Đội lấy nội dung bài từ đâu ạ? Có thể gõ luôn nội dung chính của bài vào đây.", SOURCE_CHOICES)
+                if not code and len(told.split()) < 8:  # quá ngắn để là nội dung bài, đừng soạn dựa trên nó
+                    self.data["y_ban"].pop("nguon")
+                    self.ask("nguon", f"Nô tài chưa ghép được “{told}” với nội dung của “{spec['ten_bai']}” ({spec['mon']} lớp {spec['lop']}). Nếu nhầm lớp, nhầm bài thì hoàng thượng nói lại lớp hoặc số bài. Không thì tải SGK lên, hoặc gõ vài dòng nội dung chính của bài.", SOURCE_CHOICES)
                 if not code:
                     texts.append({"ten": "Lời dặn của giáo viên", "chu": told})
                     used.append("Nội dung bạn nhắn")
@@ -592,7 +606,7 @@ class Runner:
         self._set()
 
     def _rule_list(self) -> list[dict]:
-        return quy_tac.numbered(self.data.get("quy_tac"), self.profile.get("so_thich") or "", self.data["spec"]["yeu_cau_them"])
+        return quy_tac.numbered(self.data.get("quy_tac"), self.data["spec"]["yeu_cau_them"], self.profile.get("so_thich") or "")
 
     def _guide(self) -> str:
         return quy_tac.for_prompt(self._rule_list())
@@ -769,6 +783,7 @@ class Runner:
         if sheet:
             self._sheet(sheet, "Sửa phiếu học tập")
             d["worksheet"] = sheet
+        d["bai_hoc"] = answer.get("ghi_nho") or ""
         before = self._machine()
         d["slots"] = merged
         if changes:
@@ -788,8 +803,11 @@ class Runner:
         d = self.data
         for key in ("revision", "applied", "sheet_done", "phan_hoi"):
             d.pop(key, None)
+        lesson = d.pop("bai_hoc", "")
         if changes and quy_tac.remember(self.user_id, d.get("quy_tac_tep"), note):
             said = f"{said.strip()} Lời dặn này đã ghi vào quy tắc của mẫu, các bài sau đội tự làm theo.".strip()
+        elif changes and (kept := tri_nho.from_revision(self.user_id, self.id, self.options.get("viec") or "giao_an", note, lesson)):
+            said = f"{said.strip()} MIMI đã ghi nhớ cho lần sau: {kept}".strip()
         if changes:
             d["dang_sua"] = {"yeu_cau": note, "da_doi": changes, "loi_nhan": said.strip()}
         else:

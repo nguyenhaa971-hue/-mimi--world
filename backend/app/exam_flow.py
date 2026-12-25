@@ -208,6 +208,8 @@ class ExamRunner(Runner):
             spec = fill_spec(self.options["phieu"], self.profile)
             if spec["viec"] == "tron_de":
                 spec["so_ma"] = spec["so_ma"] or 4
+            if spec["viec"] == "de_thi" and not exam_bank.wants(spec["yeu_cau_them"]) and (habit := next((w for w in self.learned if exam_bank.wants(w)), "")):
+                spec["yeu_cau_them"] = f"{spec['yeu_cau_them']}\n{habit}".strip()  # đã dặn từ trước là lấy câu trong đề cương
             self.data["spec"] = spec
             what = {"de_thi": f"{spec['so_de_goc']} đề gốc" + (f", trộn {spec['so_ma']} mã đề" if spec["so_ma"] else ""), "ma_tran": "Ma trận và bản đặc tả", "de_cuong": "Đề cương ôn tập", "tron_de": f"Trộn {spec['so_ma']} mã đề", "bia": "Bìa đề, đáp án kiểm tra"}[spec["viec"]]
             place = " ".join(x for x in (spec["mon"], f"lớp {spec['lop']}" if spec["lop"] else "") if x)
@@ -354,6 +356,7 @@ class ExamRunner(Runner):
 {('Bộ sách: ' + spec['bo_sach']) if spec['bo_sach'] else ''}
 Phạm vi giáo viên nêu: {'; '.join(spec['pham_vi']) or 'chưa nêu, tự xác định theo phân phối chương trình'}
 Yêu cầu của giáo viên: {spec['yeu_cau_them'] or 'không'}
+{('Giáo viên đã dặn từ trước: ' + '; '.join(self.learned)) if self.learned else ''}
 
 PHÂN PHỐI CHƯƠNG TRÌNH
 <nguon ten="phân phối chương trình">
@@ -1233,12 +1236,14 @@ NHẬN XÉT CỦA GIÁO VIÊN
 - Giáo viên nêu hướng chung như "đề dễ quá" thì chọn những câu cần nhất và viết lại theo hướng đó.
 - Muốn sửa đúng mà phải biết điều chỉ giáo viên mới biết (câu nào, số liệu nào, theo tài liệu nào) thì KHÔNG tự nghĩ ra: khong_lam_duoc là true và tra_loi là một câu hỏi ngắn hỏi đúng điều đó.
 {how}
-- tra_loi: một hoặc hai câu nói với giáo viên đã đổi những gì, giọng bình thường. khong_lam_duoc là true khi không sửa được gì; khi đó tra_loi nói rõ vì sao. Không đổi được phông chữ, cỡ chữ, lề: phần này theo đề mẫu trong Thư viện."""
+- tra_loi: một hoặc hai câu nói với giáo viên đã đổi những gì, giọng bình thường. khong_lam_duoc là true khi không sửa được gì; khi đó tra_loi nói rõ vì sao. Không đổi được phông chữ, cỡ chữ, lề: phần này theo đề mẫu trong Thư viện.
+{agents.LEARN}"""
         schema = obj(["sua", "tra_loi"], sua=obj([], **fix_shape(plan)), **agents.REVISED, **extra)
         good, problem, broken, changes, said = {}, "", [], [], ""
         for attempt in range(2):
             answer = agents_json_step(self, "Sửa theo nhận xét của bạn" if not attempt else "Làm lại phần sửa chưa đạt", base + problem, schema)
             said = answer["tra_loi"].strip()
+            self.data["bai_hoc"] = answer.get("ghi_nho") or ""
             if answer.get("doi_ma_tran") and not outline:
                 more, said = self._reshape(note)
                 return more, said
@@ -1344,12 +1349,14 @@ NHẬN XÉT
 {note}
 
 Trả về TOÀN BỘ ma trận sau khi sửa. Mỗi mảng đúng 3 số nguyên. Tổng điểm là 10. Phần không được nhắc tới thì giữ nguyên, tên bài chép y như cũ.
-tra_loi: một câu nói với giáo viên đã đổi gì. Không sửa được thì khong_lam_duoc là true và tra_loi nói rõ vì sao."""
+tra_loi: một câu nói với giáo viên đã đổi gì. Không sửa được thì khong_lam_duoc là true và tra_loi nói rõ vì sao.
+{agents.LEARN}"""
         answer = agents_json_step(self, "Sửa ma trận theo nhận xét của bạn", prompt, schema)
         mx = {"dong": [{"chu_de": r["chu_de"], "bai": r["bai"], "ycd": r["ycd"], "nl": r["nl"], "ti_le": 0, "cau": {k: [max(0, int(x)) for x in (r[k] + [0, 0, 0])[:3]] for k in KINDS}} for r in answer["dong"]], "diem": answer["diem"]}
         if not mx["dong"] or not sum(exam_docx.total(mx, k) for k in KINDS):
             raise ai.AIError("output", "AI trả về ma trận trống. Bấm Tiếp tục để thử lại.")
         exam_docx.settle(mx)
+        self.data["bai_hoc"] = answer.get("ghi_nho") or ""
         if changes := matrix_changes(old, mx):
             d["matran"], d["ke_hoach"] = mx, exam_docx.items(mx)
         return changes, answer["tra_loi"]
