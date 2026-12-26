@@ -5,39 +5,39 @@ import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 
 const SIZE = 1000;
-const canvas = document.createElement("canvas");
-const gl = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, preserveDrawingBuffer: true });
+export const canvas = document.createElement("canvas");
+export const gl = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, preserveDrawingBuffer: true });
 gl.setSize(SIZE, SIZE, false);
 gl.setClearColor(0, 0);
 gl.toneMapping = THREE.NeutralToneMapping;
 gl.toneMappingExposure = 0.92;
 gl.shadowMap.enabled = true;
 gl.shadowMap.type = THREE.PCFSoftShadowMap;
-const env = new THREE.PMREMGenerator(gl).fromScene(new RoomEnvironment(), 0.05).texture;
+export const env = new THREE.PMREMGenerator(gl).fromScene(new RoomEnvironment(), 0.05).texture;
 
-const paint = (color, more = {}) => new THREE.MeshPhysicalMaterial({ color, roughness: 0.32, clearcoat: 0.7, clearcoatRoughness: 0.25, envMapIntensity: 0.42, ...more });
-const M = {
+export const paint = (color, more = {}) => new THREE.MeshPhysicalMaterial({ color, roughness: 0.32, clearcoat: 0.7, clearcoatRoughness: 0.25, envMapIntensity: 0.42, ...more });
+export const M = {
   trang: paint("#eef3fc"), xanh: paint("#1f6fe0"), dam: paint("#004aad"), navy: paint("#0f0d4a", { roughness: 0.18 }), xam: paint("#c3d0e4"),
   sang: new THREE.MeshBasicMaterial({ color: "#53ecff", toneMapped: false }), hong: paint("#ff9db4"), vang: paint("#ffc93d"), do: paint("#c4233a"), la: paint("#0a8a48"), kem: paint("#fff3c9"), cam: paint("#ff9140"),
   man: paint("#101a4d", { roughness: 0.2 }),
 };
-const add = (to, geo, mat, at = [0, 0, 0], turn = [0, 0, 0], scale = [1, 1, 1]) => {
+export const add = (to, geo, mat, at = [0, 0, 0], turn = [0, 0, 0], scale = [1, 1, 1]) => {
   const m = new THREE.Mesh(geo, mat);
   m.position.set(...at); m.rotation.set(...turn); m.scale.set(...scale);
   m.castShadow = m.receiveShadow = !(mat instanceof THREE.MeshBasicMaterial);
   to.add(m);
   return m;
 };
-const ball = (r) => new THREE.SphereGeometry(r, 48, 32);
-const box = (w, h, d, r = 0.08) => new RoundedBoxGeometry(w, h, d, 6, r);
-const rod = (r, l) => new THREE.CapsuleGeometry(r, l, 12, 24);
-const disc = (r, h) => new THREE.CylinderGeometry(r, r, h, 56);
-const group = (to, at = [0, 0, 0], turn = [0, 0, 0], s = 1) => { const g = new THREE.Group(); g.position.set(...at); g.rotation.set(...turn); g.scale.setScalar(s); to.add(g); return g; };
+export const ball = (r) => new THREE.SphereGeometry(r, 48, 32);
+export const box = (w, h, d, r = 0.08) => new RoundedBoxGeometry(w, h, d, 6, r);
+export const rod = (r, l) => new THREE.CapsuleGeometry(r, l, 12, 24);
+export const disc = (r, h) => new THREE.CylinderGeometry(r, r, h, 56);
+export const group = (to, at = [0, 0, 0], turn = [0, 0, 0], s = 1) => { const g = new THREE.Group(); g.position.set(...at); g.rotation.set(...turn); g.scale.setScalar(s); to.add(g); return g; };
 const curve = (points, r) => new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(...p))), 40, r, 14);
 
 /* ---- đồ vật ---- */
 
-const T = {
+export const T = {
   hoi(to, mat, s = 1, at = [0, 0, 0], turn = [0, 0, 0]) {
     const g = group(to, at, turn, s);
     add(g, curve([[-0.26, 0.3, 0], [-0.2, 0.52, 0], [0.04, 0.6, 0], [0.26, 0.45, 0], [0.2, 0.2, 0], [0.02, 0.04, 0], [0, -0.14, 0]], 0.085), mat);
@@ -106,7 +106,7 @@ const T = {
 
 /* ---- robot ---- */
 
-function robot(to, p) {
+export function robot(to, p) {
   const r = group(to, [0, 0, 0], [0, p.xoay ?? 0, p.nghieng ?? 0]);
   add(r, ball(0.72), M.trang, [0, -0.42, 0], [0, 0, 0], [1, 1.12, 0.88]);
   add(r, ball(0.5), M.xanh, [0, -0.5, 0.27], [0, 0, 0], [1, 0.95, 0.8]);
