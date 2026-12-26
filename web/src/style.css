@@ -258,7 +258,7 @@ details ul { padding-left: 20px; margin-top: 8px; display: grid; gap: 6px; }
 .slide .mono { font-family: Consolas, "DejaVu Sans Mono", Menlo, monospace; }
 .slides > .slide { border: 1px solid var(--line); border-radius: 6px; }
 .slide-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.slide-bar .btn:last-child { margin-left: auto; }
+.slide-bar span + .btn + * { margin-left: auto; }
 .slide-strip { display: flex; gap: 8px; overflow-x: auto; padding: 4px; }
 .slide-strip button { position: relative; flex: 0 0 148px; padding: 0; border: 2px solid var(--line); border-radius: 6px; overflow: hidden; background: #fff; cursor: pointer; }
 .slide-strip button[aria-current="true"] { border-color: var(--violet); box-shadow: 0 0 0 2px var(--violet); }
@@ -266,6 +266,24 @@ details ul { padding-left: 20px; margin-top: 8px; display: grid; gap: 6px; }
 .slide-note p { white-space: pre-wrap; }
 .show { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: #000; cursor: pointer; outline: 0; }
 .show .slide { width: min(100vw, 177.78vh); }
+
+.slide g[data-id] { transform-box: fill-box; transform-origin: center; }
+
+/* ---- kho hoạt cảnh ---- */
+.page > p + .seg { margin-top: 12px; }
+.clips-page { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 24px; align-items: start; margin-top: 16px; }
+.clips-page nav { display: grid; gap: 2px; }
+.clips-page nav a { display: grid; grid-template-columns: 56px 1fr; padding: 7px 10px; border-radius: 8px; color: inherit; text-decoration: none; }
+.clips-page nav a:hover { background: #fff; }
+.clips-page nav a[aria-current=page] { background: var(--violet); color: #fff; }
+.clips-page section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.clips-page section h2, .clips-page section p { margin: 0; }
+.clips-page .palettes button { padding: 6px 12px; }
+@media (max-width: 860px) {
+  .clips-page { grid-template-columns: minmax(0, 1fr); }
+  .clips-page nav { display: flex; overflow-x: auto; }
+  .clips-page nav a { flex: 0 0 auto; grid-template-columns: auto; max-width: 190px; }
+}
 
 /* ---- kho slide ---- */
 .palettes { display: flex; flex-wrap: wrap; gap: 8px; }

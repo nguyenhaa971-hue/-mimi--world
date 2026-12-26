@@ -84,6 +84,7 @@ Nhắn `làm slide bài 19 tin học 10`, thêm số slide nếu muốn (`làm 2
 - **Theo tệp PowerPoint của bạn**: tải lên trang Kho slide một bộ slide đã làm (khổ 16:9, từ 3 slide, có chữ gõ thật). Máy đọc nền, khung, họa tiết, màu, chỗ đặt tiêu đề và nội dung của từng slide thành một kiểu riêng; chữ, code, ảnh chụp bài của tệp không được mang theo (hình có chữ được nhận ra bằng bộ đọc chữ trên máy). Nhắn `làm theo mẫu <tên tệp>` hoặc `theo bố cục của tệp mình tải lên`; không dặn thì MIMI dùng xen kẽ với các kiểu có sẵn. Không tốn lượt AI, tệp nằm trong `data/`.
 - **Kho hình** cũng ở trang đó: tải tệp PowerPoint hoặc ảnh lên, máy tách từng hình. Mỗi bộ slide dùng một nhóm robot, đồ vật chỉ hiện khi bài nhắc tới, màu hình đổi theo màu slide. Nhắn `đổi robot khác`, `slide 5 dùng hình Con chip SOC` để tự chọn, không tốn lượt AI. Hình nằm trong `data/`, không lên GitHub.
 - Đã có giáo án của bài đó thì slide đi theo đúng kịch bản của giáo án.
+- **Hoạt cảnh**: trang Hoạt cảnh có 65 slide hiệu ứng cho Tin học 10, Bài 17 đến 32, chia theo lớp rồi theo bài, xem thử và tải PowerPoint ngay tại đó. Bấm tới đâu máy chạy tới dòng code đó. Làm slide đúng bài trong Kho thì MIMI tự chèn tối đa 3 hoạt cảnh sau slide giảng điều đó, trừ khi bạn đã dặn số slide; nhắn `thêm hoạt cảnh`, `bỏ hoạt cảnh ở slide 12` để đổi, không tốn lượt AI.
 - Tệp PowerPoint 16:9 sửa được: chữ, bảng, khối sơ đồ, mũi tên và hình là đối tượng riêng, phông Quicksand nhúng sẵn. Đáp án và lời dẫn nằm trong ghi chú của giáo viên.
 - Xem trước và bấm **Trình chiếu** ngay trên web: phím mũi tên để chuyển, Esc để thoát.
 - Trước khi giao, máy kiểm chữ tràn, hình đè, code sai cú pháp, câu hỏi lộ đáp án, sơ đồ thiếu nhánh Đúng/Sai. Chỗ nào còn vướng thì ghi rõ ở mục **Trước khi duyệt**.
@@ -152,6 +153,8 @@ npm run dev                           # cần máy chủ đang chạy ở cổng
 Kiểm thử dùng một máy chủ AI giả, không tốn lượt và không gọi ra ngoài. Chỉ chạy một tiến trình máy chủ, vì hàng đợi công việc nằm trong tiến trình đó.
 
 Robot trong slide do dự án tự dựng bằng three.js: `web/robot/robot.js` là mô hình, `web/robot/ve.mjs` vẽ ra các tư thế trong `backend/app/slide_assets`. Phông Quicksand (giấy phép OFL) được chuyển sang dạng nhúng bằng `backend/scripts/make_slide_font.py`. Xem trước trên web và tệp PowerPoint cùng vẽ từ một danh sách khối của `slide_layout.compose`.
+
+Hoạt cảnh: danh mục từng bài ở `backend/app/hoat_canh_bai.py` (mỗi cảnh chỉ là một đoạn code kèm kiểu cảnh), `dien_code.py` chạy code từng bước không dùng exec, `hoat_canh.py` dựng hình và hiệu ứng, `hoat_canh_ghep.py` chèn vào bộ slide. Mảnh 3D vẽ bằng `web/robot/ve_canh.mjs`. Thêm lớp mới thì thêm một mục vào `KHO`.
 
 ## Chưa có trong bản này
 

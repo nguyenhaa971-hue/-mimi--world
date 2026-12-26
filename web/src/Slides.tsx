@@ -1,5 +1,5 @@
 /* Xem và trình chiếu slide ngay trên web. Vẽ từ chính các khối đã dùng để dựng tệp PowerPoint nên hai nơi giống nhau. */
-import { type CSSProperties, Fragment, type ReactNode, useEffect, useRef, useState } from "react";
+import { type CSSProperties, Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { contentUrl } from "./api";
 import { Fault, useData } from "./ui";
 
@@ -8,9 +8,11 @@ interface Item {
   loai: "khoi" | "chu" | "hinh" | "noi" | "bang"; x: number; y: number; w: number; h: number; ten: string;
   nen: string | null | string[]; vien: string | null; day: number; dang: string; dut: boolean; bo: number;
   le: number; co: number; dong: number; cach: number; can: "l" | "c" | "r"; neo: "m" | "t"; dam: boolean; doan: Run[][][];
-  anh: string; diem: [number, number][]; mau: string; cot: number[]; hang: number[]; o: Run[][][][]; dau: boolean;
+  id?: number; anh: string; diem: [number, number][]; mau: string; cot: number[]; hang: number[]; o: Run[][][][]; dau: boolean;
 }
-export interface Scene { kieu: string; tieu_de: string; ghi_chu: string; khoi: Item[]; nen?: Item[] }
+/* Hiệu ứng của hoạt cảnh: [khối, kiểu, trễ, dài, đường đi…], trùng với hiệu ứng ghi trong tệp PowerPoint */
+type Effect = [number, "hien" | "an" | "mo" | "mo_di" | "phong" | "chay", number, number, ...[number, number][]];
+export interface Scene { kieu: string; tieu_de: string; ghi_chu: string; khoi: Item[]; nen?: Item[]; dien?: Effect[][] }
 
 const U = 72; // cảnh đo bằng inch, vẽ bằng point để cỡ chữ dùng được ngay
 const BLUE = "#004AAD", PALE = "#F3F7FD"; // bộ slide làm trước khi có nhiều bảng màu
@@ -81,9 +83,60 @@ function Table({ i }: { i: Item }) {
   })}</>;
 }
 
-export function Slide({ scene, label }: { scene: Scene; label?: string }) {
+interface Pose { on: boolean | null; fade: number; size: number; x: number; y: number }
+
+/* Dáng của từng khối sau số cú bấm đã xong, cộng ms mili giây của cú bấm đang chạy */
+function poses(dien: Effect[][], done: number, ms: number) {
+  const out = new Map<number, Pose>();
+  for (const [id, kind] of dien.flat()) { // hiệu ứng đầu tiên là hiện ra thì lúc đầu khối đang ẩn
+    const p = out.get(id) ?? { on: null, fade: 1, size: 1, x: 0, y: 0 };
+    if (kind !== "chay") p.on ??= kind === "an" || kind === "mo_di";
+    out.set(id, p);
+  }
+  dien.slice(0, done + 1).forEach((click, n) => [...click].sort((a, b) => a[2] - b[2]).forEach(([id, kind, wait, long, from, to]) => {
+    const t = n < done ? 1 : (ms - wait) / long;
+    if (t < 0) return;
+    const p = out.get(id)!, part = Math.min(1, t);
+    if (kind === "chay") { p.x = from[0] + (to[0] - from[0]) * part; p.y = from[1] + (to[1] - from[1]) * part; }
+    else if (kind === "an") p.on = false;
+    else if (kind === "mo_di") { p.fade = 1 - part; if (part === 1) p.on = false; }
+    else { p.on = true; p.fade = kind === "mo" ? part : 1; p.size = kind === "phong" ? part : 1; }
+  }));
+  return out;
+}
+
+/* step: đã bấm mấy lần. Bấm tới thì diễn cú bấm vừa rồi, lùi lại hoặc không đưa step thì đứng yên ở kết quả. */
+function useActing(scene: Scene, step?: number) {
+  const box = useRef<SVGSVGElement>(null), before = useRef<{ scene: Scene; step: number } | null>(null);
+  useLayoutEffect(() => {
+    const dien = scene.dien;
+    if (!dien || !box.current) return;
+    const at = step ?? dien.length, parts = new Map([...box.current.querySelectorAll<SVGGElement>("[data-id]")].map((g) => [Number(g.dataset.id), g]));
+    const draw = (done: number, ms: number) => poses(dien, done, ms).forEach((p, id) => {
+      const g = parts.get(id);
+      if (!g) return;
+      g.style.visibility = p.on === false ? "hidden" : "visible";
+      g.style.opacity = String(p.fade);
+      g.style.transform = `translate(${p.x * 20 * U}px, ${p.y * 11.25 * U}px) scale(${p.size})`;
+    });
+    const last = before.current;
+    before.current = { scene, step: at };
+    if (step === undefined || !at || last?.scene !== scene || last.step !== at - 1 || matchMedia("(prefers-reduced-motion: reduce)").matches) { draw(at, -1); return; }
+    const long = Math.max(...dien[at - 1].map((e) => e[2] + e[3])), start = performance.now();
+    let frame = 0;
+    const tick = (now: number) => { const ms = now - start; draw(at - 1, ms); if (ms < long) frame = requestAnimationFrame(tick); else draw(at, -1); };
+    draw(at - 1, 0);
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [scene, step]);
+  return box;
+}
+
+export function Slide({ scene, label, step }: { scene: Scene; label?: string; step?: number }) {
+  const box = useActing(scene, step);
+  const part = (i: Item, n: number, body: ReactNode) => i.id === undefined ? <Fragment key={n}>{body}</Fragment> : <g key={n} data-id={i.id}>{body}</g>;
   return (
-    <svg className="slide" viewBox={`0 0 ${20 * U} ${11.25 * U}`} role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
+    <svg ref={box} className="slide" viewBox={`0 0 ${20 * U} ${11.25 * U}`} role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
       <rect width="100%" height="100%" fill="#fff" />
       {scene.nen ? scene.nen.map((i, n) => <Block key={`nen-${n}`} i={i} />) : <>
       <circle cx={18.7 * U} cy={0.5 * U} r={4.1 * U} fill={PALE} />
@@ -91,11 +144,11 @@ export function Slide({ scene, label }: { scene: Scene; label?: string }) {
       {DOTS.map(([x, y]) => <circle key={`${x}-${y}`} cx={(x + 0.045) * U} cy={(y + 0.045) * U} r={0.045 * U} fill="#B9CCEB" />)}
       </>}
       {scene.khoi.map((i, n) => {
-        if (i.loai === "khoi") return <Block key={n} i={i} />;
-        if (i.loai === "hinh") return <image key={n} href={picture(i.anh)} x={i.x * U} y={i.y * U} width={i.w * U} height={i.h * U} />;
-        if (i.loai === "noi") return <Arrow key={n} i={i} />;
-        if (i.loai === "bang") return <Table key={n} i={i} />;
-        return <Lines key={n} paras={i.doan} x={(i.x + i.le) * U} y={(i.y + i.le) * U} w={(i.w - 2 * i.le) * U} h={(i.h - 2 * i.le) * U} size={i.co} line={i.dong} gap={i.cach} align={i.can} middle={i.neo === "m"} bold={i.dam} />;
+        if (i.loai === "khoi") return part(i, n, <Block i={i} />);
+        if (i.loai === "hinh") return part(i, n, <image href={picture(i.anh)} x={i.x * U} y={i.y * U} width={i.w * U} height={i.h * U} />);
+        if (i.loai === "noi") return part(i, n, <Arrow i={i} />);
+        if (i.loai === "bang") return part(i, n, <Table i={i} />);
+        return part(i, n, <Lines paras={i.doan} x={(i.x + i.le) * U} y={(i.y + i.le) * U} w={(i.w - 2 * i.le) * U} h={(i.h - 2 * i.le) * U} size={i.co} line={i.dong} gap={i.cach} align={i.can} middle={i.neo === "m"} bold={i.dam} />);
       })}
     </svg>
   );
@@ -103,12 +156,24 @@ export function Slide({ scene, label }: { scene: Scene; label?: string }) {
 
 export default function Slides({ job, version }: { job: string; version: number }) {
   const { data: scenes, error } = useData<Scene[]>(`/jobs/${job}/slides/${version}`);
-  const [picked, setPicked] = useState(0);
+  if (error) return <Fault>{error.message}</Fault>;
+  if (!scenes) return <p className="muted">Đang mở slide…</p>;
+  return <Deck scenes={scenes} />;
+}
+
+export function Deck({ scenes, extra }: { scenes: Scene[]; extra?: ReactNode }) {
+  const [{ picked, step }, setPlace] = useState({ picked: 0, step: 0 });
+  const setPicked = (n: number) => setPlace({ picked: n, step: 0 });
   const [showing, setShowing] = useState(false);
   const stage = useRef<HTMLDivElement>(null);
   const strip = useRef<HTMLDivElement>(null);
-  const last = (scenes?.length ?? 1) - 1, at = Math.min(picked, last);
-  const move = (by: number) => setPicked(Math.max(0, Math.min(last, at + by)));
+  const last = scenes.length - 1, at = Math.min(picked, last);
+  const clicks = (n: number) => scenes[n].dien?.length ?? 0;
+  /* Như PowerPoint: hoạt cảnh diễn hết các bước rồi mới sang slide sau, lùi về hoạt cảnh thì thấy kết quả cuối */
+  const move = (by: number) => {
+    if (step + by >= 0 && step + by <= clicks(at)) setPlace({ picked: at, step: step + by });
+    else if (at + by >= 0 && at + by <= last) setPlace({ picked: at + by, step: by < 0 ? clicks(at - 1) : 0 });
+  };
 
   useEffect(() => {
     if (!showing) return;
@@ -121,10 +186,8 @@ export default function Slides({ job, version }: { job: string; version: number 
   useEffect(() => {
     const box = strip.current, now = box?.children[at] as HTMLElement | undefined;
     if (box && now) box.scrollLeft = now.offsetLeft - box.offsetLeft - (box.clientWidth - now.clientWidth) / 2;
-  }, [at, !!scenes]);
+  }, [at]);
 
-  if (error) return <Fault>{error.message}</Fault>;
-  if (!scenes) return <p className="muted">Đang mở slide…</p>;
   const scene = scenes[at];
   const keys = (e: React.KeyboardEvent) => {
     const by = ["ArrowRight", "ArrowDown", "PageDown", " ", "Enter"].includes(e.key) ? 1 : ["ArrowLeft", "ArrowUp", "PageUp", "Backspace"].includes(e.key) ? -1 : 0;
@@ -136,17 +199,18 @@ export default function Slides({ job, version }: { job: string; version: number 
   return (
     <div className="slides">
       <div className="slide-bar">
-        <button className="btn btn-soft" onClick={() => move(-1)} disabled={at === 0}>Trước</button>
-        <span aria-live="polite">Slide {at + 1}/{scenes.length}</span>
-        <button className="btn btn-soft" onClick={() => move(1)} disabled={at === last}>Sau</button>
+        <button className="btn btn-soft" onClick={() => move(-1)} disabled={at === 0 && step === 0}>Trước</button>
+        <span aria-live="polite">{[scenes.length > 1 && `Slide ${at + 1}/${scenes.length}`, clicks(at) > 0 && `Bước ${step}/${clicks(at)}`].filter(Boolean).join(", ")}</span>
+        <button className="btn btn-soft" onClick={() => move(1)} disabled={at === last && step === clicks(at)}>Sau</button>
+        {extra}
         <button className="btn" onClick={() => setShowing(true)}>Trình chiếu</button>
       </div>
-      <Slide scene={scene} label={`Slide ${at + 1}: ${scene.tieu_de}`} />
-      <div className="slide-strip" ref={strip}>
+      <Slide scene={scene} step={showing ? undefined : step} label={`Slide ${at + 1}: ${scene.tieu_de}`} />
+      {scenes.length > 1 && <div className="slide-strip" ref={strip}>
         {scenes.map((s, n) => <button key={n} aria-current={n === at} aria-label={`Slide ${n + 1}: ${s.tieu_de}`} onClick={() => setPicked(n)} style={{ "--n": `"${n + 1}"` } as CSSProperties}><Slide scene={s} /></button>)}
-      </div>
+      </div>}
       {scene.ghi_chu && <details className="slide-note" open><summary>Ghi chú cho giáo viên</summary><p>{scene.ghi_chu}</p></details>}
-      {showing && <div className="show" ref={stage} tabIndex={-1} role="dialog" aria-label="Trình chiếu, bấm mũi tên để chuyển slide, Esc để thoát" onKeyDown={keys} onClick={(e) => move(e.clientX < window.innerWidth / 4 ? -1 : 1)}><Slide scene={scene} label={`Slide ${at + 1}: ${scene.tieu_de}`} /></div>}
+      {showing && <div className="show" ref={stage} tabIndex={-1} role="dialog" aria-label="Trình chiếu, bấm mũi tên để chuyển slide, Esc để thoát" onKeyDown={keys} onClick={(e) => move(e.clientX < window.innerWidth / 4 ? -1 : 1)}><Slide scene={scene} step={step} label={`Slide ${at + 1}: ${scene.tieu_de}`} /></div>}
     </div>
   );
 }

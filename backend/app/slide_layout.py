@@ -802,7 +802,7 @@ def ink(i) -> tuple[float, float, float, float]:
 
 # ---------- tô màu code ----------
 
-TOKENS = re.compile(r"(?P<prompt>^(?:>>>|\.\.\.)(?= |$))|(?P<note>#.*)|(?P<str>\"[^\"]*\"|'[^']*'|“[^”]*”)|(?P<hole><[^<>=\d][^<>]*>|\.\.\.+|_{3,})|(?P<word>[A-Za-z_]\w*)|(?P<num>\d+(?:\.\d+)?)|(?P<rest>\s+|.)")
+TOKENS = re.compile(r"(?P<prompt>^(?:>>>|\.\.\.)(?= |$))|(?P<note>#.*)|(?P<str>\"[^\"]*\"|'[^']*'|“[^”]*”)|(?P<hole><[^<>=\d\s][^<>]*>|\.\.\.+|_{3,})|(?P<word>[A-Za-z_]\w*)|(?P<num>\d+(?:\.\d+)?)|(?P<rest>\s+|.)")
 WORDS = set("and as assert break class continue def del elif else except finally for from global if import in is lambda None not or pass raise return True False try while with yield".split())
 
 
@@ -941,7 +941,8 @@ def asset_size(name: str) -> tuple[int, int]:
 
 def tidy(slides: list[dict], deck: dict) -> list[dict]:
     """Bổ sung slide mở đầu, kết thúc; chọn robot vừa phải; đánh số phần. Không đổi nội dung kiến thức."""
-    out = [copy.deepcopy(s) for s in slides if s.get("kieu") in KINDS and (s.get("tieu_de") or "").strip()]
+    from . import hoat_canh, hoat_canh_bai
+    out = [copy.deepcopy(s) for s in slides if (s.get("kieu") in KINDS or s.get("kieu") == hoat_canh.KIEU and hoat_canh_bai.find(s.get("ma"))) and (s.get("tieu_de") or "").strip()]
     if not any(s["kieu"] == "mo_dau" for s in out[:4]):  # câu hỏi khởi động có thể đứng trước tên bài
         out.insert(0, {"kieu": "mo_dau", "tieu_de": deck.get("ten_bai") or "Bài học", "ghi_chu": ""})
     if out[-1]["kieu"] != "ket_thuc":
@@ -1048,6 +1049,7 @@ def _bare(slide: dict) -> dict:
 
 def compose(slides: list[dict], deck: dict) -> tuple[list[dict], list[dict], list[dict]]:
     """Trả về (nội dung sau khi tách, cảnh của từng slide, lỗi bố cục còn lại)."""
+    from . import hoat_canh, hoat_canh_bai
     from .slide_dang import DANG
     look = deck.get("phong_cach") or slide_style.DEFAULT
     if deck.get("mau_tep"):  # theo bố cục, trang trí của tệp giáo viên tải lên
@@ -1062,9 +1064,15 @@ def compose(slides: list[dict], deck: dict) -> tuple[list[dict], list[dict], lis
         form = (s["kieu"], bool(s.get("lua_chon")), bool(s.get("code"))) if s["kieu"] == "cau_hoi" else s["kieu"]
         s["_lan"] = seen[form] = seen.get(form, -1) + 1
     if deck.get("gan_hinh"):  # kho_hinh.dress: chọn hình trong Kho của giáo viên cho từng slide
-        deck["gan_hinh"]([s for s, _ in todo])
+        deck["gan_hinh"]([s for s, _ in todo if s["kieu"] != hoat_canh.KIEU])
     while todo:
         s, depth = todo.pop(0)
+        if s["kieu"] == hoat_canh.KIEU:  # hoạt cảnh dựng sẵn trong Kho, chỉ đổi màu theo bộ slide
+            scene = hoat_canh.scene(hoat_canh_bai.find(s["ma"]), look)
+            done.append({k: v for k, v in s.items() if k != "_lan"})
+            faults += [{"so": len(done), "loi": f} for f in scene.pop("loi")]
+            scenes.append(scene)
+            continue
         page = draw(s)
         if page.faults and deck.get("mau_tep") and depth < 3 and s["kieu"] != "bang" and (parts := split(s)):  # tách đôi còn hơn rời khỏi dáng của tệp
             todo[:0] = [(p, depth + 1) for p in parts]
