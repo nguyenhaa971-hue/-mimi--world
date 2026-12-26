@@ -390,10 +390,10 @@ def dye(items: list[dict], look: dict | None) -> list[dict]:
     return [turn(i) for i in items]
 
 
-TINTED = ("robot_", "do_may_tinh", "do_sach")  # hình có phần xanh dương, đổi theo bảng màu; dấu Đúng, Sai thì giữ
+TINTED = ("robot_", "do_may_tinh", "do_sach", "hc_")  # hình có phần xanh dương, đổi theo bảng màu; dấu Đúng, Sai thì giữ
 
 
-@lru_cache(64)
+@lru_cache(160)
 def picture(folder, name: str) -> bytes:
     """Hình minh họa; “robot_chao.cam” là robot có phần xanh đổi sang màu của bảng."""
     base, _, mau = name.partition(".")

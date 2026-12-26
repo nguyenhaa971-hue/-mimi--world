@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import itertools
 import re
 
 from lxml import etree
@@ -74,7 +75,7 @@ def _master(prs, p, backdrop):
 
 def _slide(prs, layout, scene, pictures):
     slide = prs.slides.add_slide(layout)
-    named, moved = {}, []
+    named, moved, acting = {}, [], {}
     for item in scene["khoi"]:
         kind = item["loai"]
         if item.get("lam_nen"):
@@ -93,6 +94,8 @@ def _slide(prs, layout, scene, pictures):
         else:
             sp = _arrow(slide, item)
             moved.append((sp, item))
+        if "id" in item:
+            acting[item["id"]] = sp
     for sp, item in moved:  # mũi tên dính vào khối: kéo khối thì mũi tên chạy theo
         for tag, end in (("a:stCxn", item["tu"]), ("a:endCxn", item["den"])):
             if end and end[0] in named and sp._element.tag == qn("p:cxnSp"):
@@ -104,6 +107,52 @@ def _slide(prs, layout, scene, pictures):
             sp.name = f"Khối {name[4:]}"
     if scene["ghi_chu"]:
         slide.notes_slide.notes_text_frame.text = scene["ghi_chu"]
+    if scene.get("dien"):
+        slide._element.set("showMasterSp", "0")  # hoạt cảnh kín cả trang, họa tiết nền của bộ slide chỉ làm rối
+        slide._element.append(_timing(scene["dien"], acting))
+
+
+def _timing(clicks, acting):
+    """Hiệu ứng của hoạt cảnh (hoat_canh.py): mỗi cú bấm một nhóm, các hiệu ứng trong nhóm chạy theo độ trễ."""
+    ids, uses, builds, out = itertools.count(3), {}, [], []
+
+    def one(who, kind, delay, dur, *move, first):
+        sp = acting[who]
+        sid, a, b, group = sp.shape_id, next(ids), next(ids), ""
+        if sp._element.tag == qn("p:sp"):  # chữ và khối: mỗi lần dùng phải khai một nhóm riêng
+            n = uses[sid] = uses.get(sid, -1) + 1
+            group = f' grpId="{n}"'
+            builds.append(f'<p:bldP spid="{sid}" grpId="{n}"' + ("" if sp._element.nvSpPr.cNvSpPr.get("txBox") else ' animBg="1"') + "/>")
+        target = f'<p:tgtEl><p:spTgt spid="{sid}"/></p:tgtEl>'
+        switch = lambda value, wait=0: f'<p:set><p:cBhvr><p:cTn id="{b}" dur="1" fill="hold"><p:stCondLst><p:cond delay="{wait}"/></p:stCondLst></p:cTn>{target}<p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="{value}"/></p:to></p:set>'
+        fade = lambda way: f'<p:animEffect transition="{way}" filter="fade"><p:cBhvr><p:cTn id="{next(ids)}" dur="{dur}"/>{target}</p:cBhvr></p:animEffect>'
+        if kind == "hien":
+            preset, body = 'presetID="1" presetClass="entr" presetSubtype="0"', switch("visible")
+        elif kind == "an":
+            preset, body = 'presetID="1" presetClass="exit" presetSubtype="0"', switch("hidden")
+        elif kind == "mo":
+            preset, body = 'presetID="10" presetClass="entr" presetSubtype="0"', switch("visible") + fade("in")
+        elif kind == "mo_di":
+            preset, body = 'presetID="10" presetClass="exit" presetSubtype="0"', fade("out") + switch("hidden", max(0, dur - 1))
+        elif kind == "phong":
+            preset, body = 'presetID="23" presetClass="entr" presetSubtype="16"', switch("visible")
+            for side in ("ppt_w", "ppt_h"):
+                body += (f'<p:anim calcmode="lin" valueType="num"><p:cBhvr><p:cTn id="{next(ids)}" dur="{dur}" fill="hold"/>{target}<p:attrNameLst><p:attrName>{side}</p:attrName></p:attrNameLst></p:cBhvr>'
+                         f'<p:tavLst><p:tav tm="0"><p:val><p:fltVal val="0"/></p:val></p:tav><p:tav tm="100000"><p:val><p:strVal val="#{side}"/></p:val></p:tav></p:tavLst></p:anim>')
+        else:  # chay: hai đầu đường đi đều tính từ chỗ đặt ban đầu của hình
+            (x1, y1), (x2, y2) = move
+            preset = 'presetID="0" presetClass="path" presetSubtype="0" accel="0" decel="0"'
+            body = (f'<p:animMotion origin="layout" path="M {x1:.5f} {y1:.5f} L {x2:.5f} {y2:.5f}" pathEditMode="relative" rAng="0" ptsTypes="AA"><p:cBhvr><p:cTn id="{b}" dur="{dur}" fill="hold"/>{target}'
+                    '<p:attrNameLst><p:attrName>ppt_x</p:attrName><p:attrName>ppt_y</p:attrName></p:attrNameLst></p:cBhvr></p:animMotion>')
+        return f'<p:par><p:cTn id="{a}" {preset} fill="hold"{group} nodeType="{"clickEffect" if first else "withEffect"}"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst><p:childTnLst>{body}</p:childTnLst></p:cTn></p:par>'
+
+    for effects in clicks:
+        a, b = next(ids), next(ids)
+        inner = "".join(one(*e, first=n == 0) for n, e in enumerate(sorted(effects, key=lambda e: e[2])))
+        out.append(f'<p:par><p:cTn id="{a}" fill="hold"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst><p:childTnLst><p:par><p:cTn id="{b}" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>{inner}</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>')
+    turn = lambda tag, event: f'<p:{tag}><p:cond evt="{event}" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:{tag}>'
+    return parse_xml(f'<p:timing {nsdecls("p")}><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst><p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst>{"".join(out)}</p:childTnLst></p:cTn>'
+                     f'{turn("prevCondLst", "onPrev")}{turn("nextCondLst", "onNext")}</p:seq></p:childTnLst></p:cTn></p:par></p:tnLst>' + (f'<p:bldLst>{"".join(builds)}</p:bldLst>' if builds else "") + "</p:timing>")
 
 
 def _ground(slide, item, pictures):

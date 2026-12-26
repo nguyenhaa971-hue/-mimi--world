@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from datetime import timedelta
 
-from . import agents, ai, anh_flow, docx_engine, exam_bank, exam_flow, hieu_y, kho_hinh, slide_style, tri_nho, workflow
+from . import agents, ai, anh_flow, docx_engine, exam_bank, exam_flow, hieu_y, hoat_canh_ghep, kho_hinh, slide_style, tri_nho, workflow
 from .agents import I, S, arr, enum, obj
 from .db import File, Job, Message, Session, Setting, now
 from .sources import norm
@@ -651,9 +651,10 @@ def _recolor(user_id, text, jobs, history, profile) -> dict | None:
         return None
     dress = kho_hinh.wish(text, kho_hinh.items(user_id))
     look = slide_style.read(dress["con_lai"] if dress else text, True, kho_hinh.looks(user_id))
-    if not dress and not look or _names_other(text, job):
+    play = hoat_canh_ghep.wish(text) if "?" not in text else None  # “thêm hoạt cảnh”
+    if not dress and not look and not play or _names_other(text, job):
         return None
-    if "?" in text and not dress and not {"mau", "kieu"} & set(look):  # chỉ hỏi về màu thì để MIMI trả lời
+    if "?" in text and not dress and not {"mau", "kieu"} & set(look or {}):  # chỉ hỏi về màu thì để MIMI trả lời
         return None
     if _editable(job):
         return None if quick_slide(text, profile) or remake(text) else _revise(user_id, job, text, "")  # “làm slide bài 20 màu cam” là làm bộ mới
@@ -662,7 +663,7 @@ def _recolor(user_id, text, jobs, history, profile) -> dict | None:
     with Session.begin() as db:
         row = db.get(Job, job.id)
         row.options = {**row.options, "loi_mau": text}
-    rest = " Phần còn lại của lời dặn, xong bản này hoàng thượng nhắn lại giúp nô tài ạ." if (look["con_lai"] if look else dress["con_lai"]) else ""
+    rest = " Phần còn lại của lời dặn, xong bản này hoàng thượng nhắn lại giúp nô tài ạ." if (look or dress or play)["con_lai"] and not (play and (look or dress)) else ""
     return {"text": f"Tuân lệnh hoàng thượng! Bộ “{job.title}” khi xuất tệp sẽ theo đúng màu, kiểu, hình hoàng thượng vừa dặn.{rest}", "job": job.id}
 
 

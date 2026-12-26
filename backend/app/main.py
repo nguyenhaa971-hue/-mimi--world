@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func
 
-from . import agents, ai, chat, config, docx_engine, exam_docx, hieu_y, kho_hinh, quy_tac, security, slide_flow, slide_layout, slide_style, sources, tri_nho, workflow
+from . import agents, ai, chat, config, docx_engine, exam_docx, hieu_y, hoat_canh, hoat_canh_bai, kho_hinh, quy_tac, security, slide_flow, slide_layout, slide_pptx, slide_style, sources, tri_nho, workflow
 from .db import Conversation, File, Job, JobStep, Memory, Message, Palette, Session, Setting, UsageLog, User, init_db, now
 
 COOKIE = "mimi_session"
@@ -482,7 +482,7 @@ def slide_asset(name: str):
     if style := {"quicksand-regular.ttf": "Regular", "quicksand-bold.ttf": "Bold"}.get(name):
         return Response(slide_layout.font_bytes(style), media_type="font/ttf")
     base, _, color = name.removesuffix(".png").partition(".")
-    known = {f"robot_{r}" for r in slide_layout.ROBOTS} | {f"do_{p}" for p in slide_layout.PROPS}
+    known = {f"robot_{r}" for r in slide_layout.ROBOTS} | {f"do_{p}" for p in slide_layout.PROPS} | hoat_canh.PIECES
     if not name.endswith(".png") or base not in known or color and (color not in slide_style.PALETTES and not re.fullmatch("[0-9A-F]{6}", color) or not base.startswith(slide_style.TINTED)):
         raise HTTPException(404, "Không có hình này.")
     return Response(slide_style.picture(slide_layout.ASSETS, name.removesuffix(".png")), media_type="image/png")
@@ -681,6 +681,38 @@ def sample_draft(body: PaletteIn, kieu: str = "goc", uid: str = Depends(user_id)
     _look(uid, "xanh", kieu)
     own = body.model_dump()
     return {"slide": slide_flow.sample(uid, {"mau": "rieng", "rieng": own, "kieu": kieu}), "bang": _shown("", slide_style.custom(**own))}
+
+
+# ---------- kho hoạt cảnh ----------
+
+@app.get("/api/hoat-canh")
+def animations(uid: str = Depends(user_id)):
+    """Kho hoạt cảnh chia theo lớp, rồi theo bài."""
+    return [{"lop": lop, "bai": [{"bai": b["bai"], "ten": b["ten"], "canh": [{"ma": c["ma"], "ten": c["ten"], "y": c["y"]} for c in b["canh"]]} for b in hoat_canh_bai.lessons(lop)]} for lop in sorted(hoat_canh_bai.KHO)]
+
+
+@app.get("/api/hoat-canh/{ma}")
+def animation(ma: str, mau: str = "xanh", uid: str = Depends(user_id)):
+    """Một hoạt cảnh để xem thử, trình chiếu trên web."""
+    if not (spec := hoat_canh_bai.find(ma)):
+        raise HTTPException(404, "Kho không có hoạt cảnh này.")
+    return hoat_canh.scene(spec, _look(uid, mau, "goc"))
+
+
+@app.get("/api/hoat-canh/tep/{lop}/{bai}")
+def animation_file(lop: int, bai: int, ma: str = "", mau: str = "xanh", uid: str = Depends(user_id)):
+    """Tệp PowerPoint của cả bài, hoặc của một hoạt cảnh khi có ma. Mỗi hoạt cảnh một slide."""
+    lesson = next((b for b in hoat_canh_bai.lessons(lop) if b["bai"] == bai), None)
+    specs = [c for c in lesson["canh"] if ma in ("", c["ma"])] if lesson else []
+    if not specs:
+        raise HTTPException(404, "Kho không có hoạt cảnh này.")
+    look = _look(uid, mau, "goc")
+    scenes = [hoat_canh.scene(c, look) for c in specs]
+    pictures = {i["anh"]: slide_style.picture(slide_layout.ASSETS, i["anh"]) for s in scenes for i in s["khoi"] if i["loai"] == "hinh"}
+    title = f"Bài {bai}. {lesson['ten']}" + (f" - {specs[0]['ten']}" if ma else "")
+    content = slide_pptx.build(scenes, title, pictures, look)
+    name = "Hoạt cảnh " + re.sub(r'[\\/:*?"<>|]+', " ", title).strip()
+    return Response(content, media_type=slide_pptx.MIME, headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}.pptx"})
 
 
 @app.get("/api/jobs/{job_id}/xem-mau")

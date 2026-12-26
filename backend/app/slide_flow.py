@@ -13,7 +13,7 @@ import json
 import logging
 import re
 
-from . import agents, ai, chay_code, docx_engine, khung_sach, kho_hinh, quy_tac, slide_layout, slide_pptx, slide_style, sources
+from . import agents, ai, chay_code, docx_engine, hoat_canh_ghep, khung_sach, kho_hinh, quy_tac, slide_layout, slide_pptx, slide_style, sources
 from .agents import I, S, arr, enum, obj
 from .db import File, Job, Session
 from .sources import norm
@@ -395,6 +395,7 @@ YÊU CẦU CỦA GIÁO VIÊN
 - Không làm được: đổi phông chữ, đổi màu riêng một slide hay một chữ, thêm ảnh ngoài sách và ngoài Kho hình (giáo viên tải hình lên ở trang Kho slide rồi nhắn “slide 5 dùng hình …”), âm thanh, hoạt cảnh. Bị yêu cầu những việc này thì khong_lam_duoc là true và nói rõ; tệp PPTX sửa trực tiếp được trong PowerPoint.
 - hinh_moi: khi giáo viên muốn cắt thêm hoặc cắt lại bài tập, code, hướng dẫn từ SGK. Cắt thêm thì ma mới (chưa dùng) và có slide dùng tới; cắt lại thì giữ ma cũ. anh là thứ tự ảnh trang SGK ở trên. {CUT_RULES}
 - tra_loi: một hoặc hai câu nói với giáo viên đã đổi những gì.
+- Slide kieu "hoat_canh" là hoạt cảnh dựng sẵn: không sửa được bên trong, không tự viết thêm; chỉ xoa khi giáo viên bảo bỏ.
 {agents.LEARN}
 {HOW}
 {problem}"""
@@ -461,7 +462,7 @@ def clean(s: dict) -> dict:
 
 def apply(slides: list[dict], change: dict, pictures=()) -> tuple[list[dict], list[str]]:
     """Trả về (danh sách mới, mô tả từng thay đổi). Số thứ tự đều tính theo danh sách cũ."""
-    fixed = {c["so"]: clean(c["slide"]) for c in change["sua"] if 1 <= c["so"] <= len(slides)}
+    fixed = {c["so"]: clean(c["slide"]) for c in change["sua"] if 1 <= c["so"] <= len(slides) and slides[c["so"] - 1]["kieu"] != hoat_canh_ghep.KIEU}
     gone = {n for n in change["xoa"] if 1 <= n <= len(slides)} - set(fixed)
     if len(gone) == len(slides):
         gone = set()
@@ -511,6 +512,8 @@ def check(slides: list[dict], layout_faults: list[dict], pictures: dict) -> list
     out = [{**f, "nang": True} for f in layout_faults]
     add = lambda n, text, heavy=True: out.append({"so": n, "loi": text, "nang": heavy})
     for n, s in enumerate(slides, 1):
+        if s["kieu"] == hoat_canh_ghep.KIEU:
+            continue
         shown = [s.get("tieu_de"), s.get("nhan"), s.get("cau_hoi"), *(s.get("y") or []), *(s.get("lua_chon") or [])]
         text = slide_layout.plain(" ".join(x for x in shown if x))
         if s["kieu"] in ("cau_hoi", "nhiem_vu"):
@@ -687,6 +690,8 @@ class SlideRunner(Runner):
                 self._set()
             if "review" not in d:
                 self.review_or_ask()
+            if "hoat_canh" not in d:
+                self.animate()
         self._check()
         self.publish()
         self._set(status="WAITING_APPROVAL", error=None)
@@ -712,6 +717,19 @@ class SlideRunner(Runner):
             used = [j.data["robot"] for j in db.query(Job).filter(Job.user_id == self.user_id, Job.id != self.id).order_by(Job.created_at.desc()).limit(40) if j.data.get("robot")]
         return kho_hinh.next_set(stock, used)
 
+    def animate(self):
+        """Bài có trong Kho hoạt cảnh thì chèn vài cảnh ngay sau slide giảng đúng điều đó. Không gọi AI."""
+        d, spec = self.data, self.data["spec"]
+        asked = f"{spec['yeu_cau_them']}. {self.request}"
+        want, found = hoat_canh_ghep.wish(asked), hoat_canh_ghep.lesson(spec)
+        room = MAX_SLIDES - len(d["slide"])
+        if found and room > 0 and not (want and want["bo"]) and (want or not spec.get("so_slide")):  # đã dặn đúng số slide thì không tự thêm
+            with self.step("worksheet", "gau", "Thêm hoạt cảnh từ Kho") as done:
+                d["slide"], added = hoat_canh_ghep.insert(d["slide"], found["canh"], found["canh"], min(room, hoat_canh_ghep.MOST))
+                done["summary"] = f"Thêm {len(added)} hoạt cảnh: " + "; ".join(c["ten"] for c in added)
+        d["hoat_canh"] = True
+        self._set()
+
     def _late_wish(self):
         """Giáo viên nhắn đổi màu trong lúc đội đang làm: áp dụng ngay trước khi xuất tệp."""
         with Session.begin() as db:
@@ -721,6 +739,7 @@ class SlideRunner(Runner):
                 job.options = {k: v for k, v in job.options.items() if k != "loi_mau"}
         if wish:
             _, _, rest = self._redress(wish)
+            self.data["slide"], _, _, rest = hoat_canh_ghep.follow(rest, self.data["slide"], self.data["spec"])
             if want := slide_style.read(rest, True, kho_hinh.looks(self.user_id)):
                 self.data["phong_cach"] = slide_style.change(self.data["phong_cach"], want, kho_hinh.templates(self.user_id))
             self._set()
@@ -1058,8 +1077,9 @@ class SlideRunner(Runner):
             d["robot"] = self._first_robot()  # bộ làm trước khi có Kho hình: từ bản này dùng robot của giáo viên
             if d["robot"] != kho_hinh.MIMI:
                 dressed.append(f"Dùng robot trong Kho slide của bạn, nhóm “{d['robot']}”")
+        d["slide"], played, answer_, rest = hoat_canh_ghep.follow(rest, d["slide"], d["spec"]) if rest else (d["slide"], [], "", "")
         styled, said, more = self._restyle(rest) if rest else ([], "", False)
-        styled, said, note_ = dressed + styled, " ".join(x for x in (told, said) if x), rest or note
+        styled, said, note_ = dressed + played + styled, " ".join(x for x in (told, answer_, said) if x), rest or note
         if not more:  # chỉ đổi màu, kiểu: nội dung giữ nguyên nên không tốn lượt AI, không phải soát lại
             if styled:
                 self.lay_out(styled[0])
