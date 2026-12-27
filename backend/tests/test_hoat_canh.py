@@ -1,6 +1,8 @@
 """Kho hoạt cảnh: chạy code từng bước, mọi cảnh xếp vừa khung, hiệu ứng trong PPTX hợp lệ, ghép vào bộ slide, trang Kho."""
 import contextlib
 import io
+import math
+import sqlite3
 
 import pytest
 from conftest import make_book, ok, wait
@@ -9,13 +11,15 @@ from pptx import Presentation
 from test_de_thi import send
 from test_slide import deck, s, slide_answers
 
-from app import dien_code, hoat_canh, hoat_canh_bai, hoat_canh_ghep, slide_layout, slide_pptx, slide_style
+from app import dien_code, hoat_canh, hoat_canh_bai, hoat_canh_ghep, hoat_canh_sql, slide_layout, slide_pptx, slide_style
 
 ALL = [(lop, bai, c) for lop, book in hoat_canh_bai.KHO.items() for bai, (_, scenes) in book.items() for c in scenes]
+PYTHON = [c for _, _, c in ALL if c["kieu"] not in hoat_canh_sql.STAGES]
+SQL = [c for _, _, c in ALL if c["kieu"] in ("sql_chon", "sql_noi", "sql_sua")]
 P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
 
 
-@pytest.mark.parametrize("spec", [c for _, _, c in ALL], ids=lambda c: c["ma"])
+@pytest.mark.parametrize("spec", PYTHON, ids=lambda c: c["ma"])
 def test_may_dien_ra_dung_ket_qua_cua_python(spec):
     """Chính Python chạy đoạn code đó: màn hình, giá trị cuối của biến và tên lỗi phải trùng với hoạt cảnh."""
     runs = spec.get("nhap") or [[]]
@@ -38,10 +42,57 @@ def test_may_dien_ra_dung_ket_qua_cua_python(spec):
         assert all(room[k] == v for k, v in last["bien"].items() if not error)
 
 
+def _stands(scene):
+    """Các chữ còn hiện sau cú bấm cuối: (x, y, chữ), tính cả quãng đường đã đi."""
+    on, moved = {}, {}
+    for click in scene["dien"]:
+        for e in sorted(click, key=lambda e: e[2]):
+            if e[1] == "chay":
+                moved[e[0]] = e[5]
+            else:
+                on.setdefault(e[0], []).append(e[1] in ("hien", "mo", "phong"))
+    out = []
+    for i in scene["khoi"]:
+        seen = on.get(i.get("id"))
+        if i["loai"] == "chu" and (seen is None or seen[-1]):
+            dx, dy = moved.get(i.get("id"), (0, 0))
+            out.append((round(i["x"] + dx * slide_layout.W, 1), round(i["y"] + dy * slide_layout.H, 1), "".join(r["t"] for p in i["doan"] for l in p for r in l)))
+    return out
+
+
+@pytest.mark.parametrize("spec", SQL, ids=lambda c: c["ma"])
+def test_bang_ket_qua_dung_nhu_sqlite_chay_that(spec):
+    """Đọc lại chữ nằm trong bảng cuối cảnh, từng hàng từ trên xuống, so với sqlite3."""
+    base = sqlite3.connect(":memory:")
+    for name, (cols, rows) in spec["bang"].items():
+        base.execute(f"CREATE TABLE {name} ({', '.join(cols)})")
+        base.executemany(f"INSERT INTO {name} VALUES ({', '.join('?' * len(cols))})", rows)
+    got = base.execute(spec["code"])
+    if spec["kieu"] == "sql_sua":
+        got = base.execute(f"SELECT * FROM {next(iter(spec['bang']))}")
+    heads, want = [c[0] for c in got.description], [[str(v) for v in row] for row in got]
+    if "ORDER" not in spec["code"]:
+        want.sort()
+    texts = _stands(hoat_canh.scene(spec))
+    top = max(y for x, y, t in texts if t == heads[0] and x > 7)
+    lines = {}
+    for x, y, t in sorted(texts):
+        if y > top + 0.1 and 7 < x < 14.4:
+            lines.setdefault(y, []).append(t)
+    shown = [lines[y] for y in sorted(lines)]
+    assert (shown if "ORDER" in spec["code"] else sorted(shown)) == want
+
+
+def test_du_lieu_bay_cham_du_de_quan_sat():
+    for spec in SQL:
+        flights = [e for c in hoat_canh.scene(spec)["dien"] for e in c if e[1] == "chay" and e[3] > 1 and math.dist(e[4], e[5]) > 0.07]
+        assert flights and all(e[3] >= 1300 for e in flights)
+
+
 def test_ma_canh_khong_trung():
     codes = [c["ma"] for _, _, c in ALL]
     assert len(codes) == len(set(codes)) and all(ma.startswith(f"{lop}-{bai}-") for (lop, bai, _), ma in zip(ALL, codes))
-    assert set(hoat_canh_bai.KHO[10]) == set(range(17, 33))
+    assert set(hoat_canh_bai.KHO[10]) == set(range(17, 33)) and set(hoat_canh_bai.KHO[11]) == {13, 14}
 
 
 @pytest.mark.parametrize("spec", [c for _, _, c in ALL], ids=lambda c: c["ma"])
@@ -77,6 +128,10 @@ def test_bai_lay_tu_dung_ten_khong_chi_so_bai():
     assert hoat_canh_ghep.lesson(spec("Bài 21. Mạng máy tính")) is None  # sách khác đánh số khác
     assert hoat_canh_ghep.lesson(spec("Bài 21. Câu lệnh lặp while", "11")) is None
     assert hoat_canh_ghep.lesson(spec("Hàm trong Python", mon="Toán")) is None
+    assert hoat_canh_ghep.lesson(spec("Bài 13. Cơ sở dữ liệu quan hệ", "11"))["bai"] == 13
+    assert hoat_canh_ghep.lesson(spec("Bài 14. SQL - Ngôn ngữ truy vấn có cấu trúc", "11"))["bai"] == 14
+    for other in ("Bài 11. Cơ sở dữ liệu", "Bài 12. Hệ quản trị cơ sở dữ liệu và hệ cơ sở dữ liệu", "Bài 15. Bảo mật và an toàn hệ cơ sở dữ liệu", "Bài 17. Quản trị cơ sở dữ liệu trên máy tính"):
+        assert hoat_canh_ghep.lesson(spec(other, "11")) is None
 
 
 WHILE = [
@@ -151,7 +206,7 @@ def test_mimi_tu_chen_roi_bo_theo_loi_nhan(api, fake):
 
 def test_trang_kho(api):
     data = ok(api.get("/api/hoat-canh"))
-    assert [x["lop"] for x in data] == [10] and [b["bai"] for b in data[0]["bai"]] == list(range(17, 33))
+    assert [x["lop"] for x in data] == [10, 11] and [b["bai"] for b in data[0]["bai"]] == list(range(17, 33))
     one = ok(api.get("/api/hoat-canh/10-21-while?mau=cam"))
     assert len(one["dien"]) > 5 and api.get("/api/hoat-canh/khong-co").status_code == 404
     name = next(i["anh"] for i in one["khoi"] if i["loai"] == "hinh")
@@ -159,4 +214,5 @@ def test_trang_kho(api):
     for url, count in (("/api/hoat-canh/tep/10/21", 4), ("/api/hoat-canh/tep/10/21?ma=10-21-break", 1)):
         got = api.get(url)
         assert got.status_code == 200 and len(Presentation(io.BytesIO(got.content)).slides) == count
+    assert len(Presentation(io.BytesIO(api.get("/api/hoat-canh/tep/11/14").content)).slides) == 10
     assert api.get("/api/hoat-canh/tep/10/2").status_code == 404

@@ -4,9 +4,12 @@ Mỗi cảnh: ma (không đổi, vì bộ slide đã làm ghi lại mã này), k
   nhap: chữ học sinh gõ cho input(); danh sách trong danh sách là chạy nhiều lần
   chi: chỉ hiện các biến này; day: tên danh sách, xâu xếp thành hàng khối; cot, dung_o: cột và dòng đặt điểm dừng của bảng theo dõi
   loi: lời giải thích soạn riêng cho một dòng code, {x} là giá trị của x lúc đó
+  bang: các bảng dữ liệu {tên: (các trường, các hàng)}, cho cảnh cơ sở dữ liệu và SQL (hoat_canh_sql.py). Cảnh khái niệm thì code là các ý ở cột trái
   hoi, dap: câu hỏi gợi ý và trả lời, nằm trong ghi chú của giáo viên
 """
 from __future__ import annotations
+
+from .bang_mau import BAN_NHAC, CA_SI, NHAC_SI
 
 
 def _canh(ma, kieu, ten, y, code, **more) -> dict:
@@ -378,7 +381,88 @@ for k in A:
 print(lon)""", day=["A"], hoi="Muốn tìm số nhỏ nhất thì sửa dòng nào?", dap="Dòng 4, đổi dấu > thành dấu <."),
     ]),
 }
-KHO = {10: LOP_10}
+
+_rows = lambda table, *which: (table[0], [table[1][n] for n in which])
+
+LOP_11 = {  # chỉ các bài lý thuyết cần hình động
+    13: ("Cơ sở dữ liệu quan hệ", [
+        _canh("11-13-ban-ghi", "ban_ghi", "Bản ghi và trường", "Hàng là bản ghi, cột là trường.", """
+1. Mỗi hàng là một bản ghi
+2. Mỗi cột là một trường
+3. Mỗi ô là một giá trị""", bang={"Nhạc sĩ": NHAC_SI}, hoi="Bảng Bản nhạc có các trường Mid, Aid, TenBN và 6 hàng. Bảng có mấy trường, mấy bản ghi?", dap="3 trường, 6 bản ghi."),
+        _canh("11-13-khoa-chinh", "khoa_chinh", "Khóa chính", "Mỗi giá trị khóa chỉ ứng với một hàng.", """
+1. Aid có làm khóa được không?
+2. Mid có làm khóa được không?
+3. Tìm bản nhạc theo khóa
+4. Thêm một hàng trùng khóa""", bang={"Bản nhạc": BAN_NHAC}, them=("0002", 3, "Bài ca mới"), hoi="Trong bảng này TenBN cũng không trùng. Vì sao vẫn nên chọn Mid làm khóa chính?", dap="Sau này có thể có hai bản nhạc trùng tên, còn mã Mid thì mỗi bản nhạc một mã, lại ngắn gọn."),
+        _canh("11-13-khoa-ngoai", "khoa_ngoai", "Khóa ngoài", "Khóa ngoài chỉ đường sang bảng khác.", """
+1. Hai bảng cùng có Aid
+2. Tìm bản nhạc cần hỏi
+3. Mang Aid sang bảng Nhạc sĩ
+4. Lấy tên nhạc sĩ""", bang={"Bản nhạc": BAN_NHAC, "Nhạc sĩ": NHAC_SI}, hoi_ve="Xa khơi", hoi="Bảng Bản thu âm có hai trường Mid và Sid. Hai trường này là khóa ngoài chỉ sang bảng nào?", dap="Mid chỉ sang bảng Bản nhạc, Sid chỉ sang bảng Ca sĩ."),
+        _canh("11-13-lien-ket", "lien_ket", "Liên kết theo khóa", "Hai hàng trùng khóa ghép thành một.", """
+1. Tìm trường chung là Sid
+2. Dò hàng trùng khóa
+3. Ghép hai hàng thành một""", bang={"Bản thu âm": (("Mid", "Sid"), [("0001", "TK"), ("0001", "LD"), ("0005", "TK"), ("0005", "TN")]), "Ca sĩ": CA_SI}, khoa="Sid", lay=["Mid", "Sid", "TenCS"], dong=(1, 2, 3), hoi="Muốn biết thêm tên bản nhạc của mỗi bản thu âm thì liên kết tiếp với bảng nào, theo trường nào?", dap="Liên kết với bảng Bản nhạc theo trường Mid."),
+        _canh("11-13-du-thua", "du_thua", "Vì sao tách nhiều bảng?", "Mỗi thông tin chỉ nên lưu một chỗ.", """
+1. Một bảng chung: tên lặp lại
+2. Sửa sót thì dữ liệu mâu thuẫn
+3. Tách bảng: tên ghi một lần
+4. Sửa một chỗ là đủ""", bang={"Một bảng chung": (("TenBN", "TenNS"), [("Trường ca sông Lô", "Văn Cao"), ("Tình ca", "Hoàng Việt"), ("Tiến về Hà Nội", "Văn Cao")]), "Bản nhạc": _rows(BAN_NHAC, 1, 2, 5), "Nhạc sĩ": _rows(NHAC_SI, 1, 2)},
+              doi=("Văn Cao", "Nguyễn Văn Cao"), hoi="Nếu nhạc sĩ có 100 bản nhạc thì mỗi cách phải sửa bao nhiêu chỗ?", dap="Một bảng chung phải sửa 100 chỗ, tách bảng chỉ sửa 1 chỗ."),
+    ]),
+    14: ("SQL – Ngôn ngữ truy vấn có cấu trúc", [
+        _canh("11-14-tao-bang", "sql_tao", "Tạo bảng và khóa chính", "Khai báo từng trường và kiểu dữ liệu.", """
+CREATE TABLE bannhac (
+  Mid CHAR(4),
+  Aid INT,
+  TenBN VARCHAR(128)
+);
+ALTER TABLE bannhac
+  ADD PRIMARY KEY (Mid);""", kieu_cot={"Mid": "Trường `Mid` kiểu `CHAR(4)`: xâu có độ dài cố định 4 kí tự, ví dụ '0001'.", "Aid": "Trường `Aid` kiểu `INT`: số nguyên.", "TenBN": "Trường `TenBN` kiểu `VARCHAR(128)`: xâu dài ngắn tùy ý, tối đa 128 kí tự."},
+              hoi="Vì sao TenBN dùng VARCHAR mà không dùng CHAR?", dap="Tên bản nhạc dài ngắn khác nhau. CHAR luôn chiếm đủ 128 kí tự nên lãng phí."),
+        _canh("11-14-select", "sql_chon", "SELECT … FROM: chọn cột", "Lấy đúng những cột cần xem.", """
+SELECT Mid, TenBN
+FROM bannhac;""", bang={"bannhac": BAN_NHAC}, hoi="Muốn lấy tất cả các cột thì viết thế nào?", dap="SELECT * FROM bannhac;"),
+        _canh("11-14-where", "sql_chon", "WHERE: lọc hàng", "Chỉ giữ hàng thỏa mãn điều kiện.", """
+SELECT TenBN
+FROM bannhac
+WHERE Aid = 1;""", bang={"bannhac": BAN_NHAC}, hoi="Đổi điều kiện thành Aid = 5 thì kết quả có mấy hàng?", dap="Không có hàng nào, vì trong bảng không có bản nhạc có Aid bằng 5."),
+        _canh("11-14-order", "sql_chon", "ORDER BY: sắp xếp", "Kết quả xếp tăng dần theo cột đã chọn.", """
+SELECT hoten, diem
+FROM bangdiem
+ORDER BY diem;""", bang={"bangdiem": (("sbd", "hoten", "diem"), [(1, "An", 6.25), (2, "Bình", 8.5), (3, "Chi", 9.5), (4, "Dũng", 7.75), (5, "Hà", 7.25)])}, hoi="Muốn điểm cao đứng trước thì thêm từ khóa gì?", dap="Thêm DESC: ORDER BY diem DESC."),
+        _canh("11-14-day-du", "sql_chon", "Một câu truy vấn đầy đủ", "Lọc hàng, chọn cột rồi sắp xếp.", """
+SELECT Mid, TenBN
+FROM bannhac
+WHERE Aid = 2
+ORDER BY TenBN;""", bang={"bannhac": BAN_NHAC}, hoi="Bỏ dòng ORDER BY thì kết quả khác gì?", dap="Vẫn đúng hai bản nhạc đó nhưng thứ tự không được bảo đảm theo tên."),
+        _canh("11-14-join", "sql_noi", "INNER JOIN: liên kết hai bảng", "Ghép hàng có cùng giá trị Aid.", """
+SELECT bannhac.TenBN,
+       nhacsi.TenNS
+FROM bannhac
+INNER JOIN nhacsi
+ON bannhac.Aid
+   = nhacsi.Aid;""", bang={"bannhac": _rows(BAN_NHAC, 0, 1, 4, 5), "nhacsi": _rows(NHAC_SI, 0, 1, 2)}, khoa="Aid", lay=["TenBN", "TenNS"], dong=(4, 5, 1), chay=True, hoi="Vì sao Hoàng Việt không có trong kết quả?", dap="Trong bảng bannhac của ví dụ không có hàng nào có Aid = 3."),
+        _canh("11-14-insert", "sql_sua", "INSERT INTO: thêm hàng", "Hàng mới được thêm vào bảng.", """
+INSERT INTO nhacsi VALUES
+  (5, 'Phú Quang'),
+  (6, 'Phan Huỳnh Điểu');""", bang={"nhacsi": NHAC_SI}, hoi="Aid là khóa chính. Thêm (4, 'Phú Quang') thì có được không?", dap="Không, vì Aid = 4 đã có trong bảng."),
+        _canh("11-14-update", "sql_sua", "UPDATE: sửa dữ liệu", "Tìm đúng hàng rồi thay giá trị mới.", """
+UPDATE nhacsi
+SET TenNS = 'Hoàng Hiệp'
+WHERE Aid = 6;""", bang={"nhacsi": (NHAC_SI[0], [*NHAC_SI[1], (5, "Phú Quang"), (6, "Phan Huỳnh Điểu")])}, hoi="Nếu bỏ dòng WHERE thì bảng nhacsi sẽ thế nào?", dap="Cả 6 hàng đều có TenNS là Hoàng Hiệp."),
+        _canh("11-14-delete", "sql_sua", "DELETE: xóa hàng", "Chỉ xóa hàng thỏa mãn điều kiện.", """
+DELETE FROM bannhac
+WHERE Mid = '0005';""", bang={"bannhac": BAN_NHAC}, hoi="Đổi điều kiện thành Aid = 2 thì mấy hàng bị xóa?", dap="Hai hàng: 0002 và 0006."),
+        _canh("11-14-avg", "sql_chon", "AVG: tính trung bình cộng", "Nhiều hàng gộp lại thành một giá trị.", """
+SELECT AVG(tb)
+FROM diemtoan_11A;""", bang={"diemtoan_11A": (("hoten", "tb"), [("An", 8), ("Bình", 6.5), ("Chi", 9), ("Dũng", 7.5)])}, hoi="Kết quả của câu này có mấy hàng, mấy cột?", dap="Một hàng, một cột."),
+    ]),
+}
+KHO = {10: LOP_10, 11: LOP_11}
+# Bài chưa có cảnh nhưng tên gần giống bài có cảnh: nhận ra để không chèn nhầm
+CHUA_CO = {11: ["Lưu trữ dữ liệu và khai thác thông tin phục vụ quản lí", "Cơ sở dữ liệu", "Hệ quản trị cơ sở dữ liệu và hệ cơ sở dữ liệu", "Bảo mật và an toàn hệ cơ sở dữ liệu"]}
 
 
 def lessons(lop: int) -> list[dict]:
