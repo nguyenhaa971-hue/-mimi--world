@@ -25,8 +25,11 @@ def lesson(spec: dict) -> dict | None:
     if not grade or "tin" not in norm(spec.get("mon") or "").split():
         return None
     name = set(norm(re.sub(r"(?i)^\s*bài\s*\d+\s*[.:]?", "", spec.get("ten_bai") or "")).split())
-    best = max(hoat_canh_bai.lessons(int(grade[0])), key=lambda b: _alike(name, b["ten"]), default=None)
-    return best if best and _alike(name, best["ten"]) >= 0.6 else None
+    near = lambda b: _alike(name, b["ten"])
+    best = max(hoat_canh_bai.lessons(int(grade[0])), key=near, default=None)
+    if not best or near(best) < 0.6 or any(_alike(name, other) > near(best) for other in hoat_canh_bai.CHUA_CO.get(int(grade[0]), [])):
+        return None
+    return best
 
 
 def _alike(name: set, title: str) -> float:

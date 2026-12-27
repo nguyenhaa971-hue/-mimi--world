@@ -46,18 +46,26 @@ class Canh(L.Page):
     """Sân khấu chung: cột trái và dòng thời gian. Mỗi kiểu cảnh là một lớp con vẽ phần bên phải."""
     LINES = 9
     ROW = 0.52    # bề cao một dòng trên màn hình
+    MONO = True
 
     def __init__(self, spec: dict):
         super().__init__({"kieu": KIEU, "tieu_de": spec["ten"]}, {}, 1)
-        self.spec = spec
-        runs = spec.get("nhap") or [[]]
-        runs = runs if isinstance(runs[0], list) else [runs]
-        self.runs = [play(spec["code"], typed) for typed in runs]
-        if not all(self.runs):
-            raise ValueError(f"Máy không diễn được đoạn code của “{spec['ten']}”")
+        self.spec, self.runs = spec, []
+        self.record()
         self.steps = [s for run in self.runs for s in run]
         self.clicks, self.end, self.c, self.slots, self.kept, self.names = [], 0, 0, {}, {}, {}
         self.prev, self.hidden = {}, []
+
+    def record(self):
+        """Chạy thử đoạn code, ghi lại từng bước để diễn."""
+        runs = self.spec.get("nhap") or [[]]
+        runs = runs if isinstance(runs[0], list) else [runs]
+        self.runs = [play(self.spec["code"], typed) for typed in runs]
+        if not all(self.runs):
+            raise ValueError(f"Máy không diễn được đoạn code của “{self.spec['ten']}”")
+
+    def colored(self, line) -> list:
+        return L.paint(line)
 
     # ---- khối có tên, có lớp ----
 
@@ -148,7 +156,7 @@ class Canh(L.Page):
             self.rows.append(y + step / 2)
             self.mark.append(self.new(0.5, lambda: self.box(LEFT + 0.15, y + 0.02, WIDE - 0.3, step - 0.04, "FFE08A", kind="round", r=0.12, name=f"Vạch sáng dòng {n + 1}")))
         for n, line in enumerate(lines):
-            self.new(0.7, lambda: self.text([L.paint(line)], LEFT + 0.25, top + 0.18 + n * step, WIDE - 0.45, step, size, 12, anchor="m", mono=True, name=f"Code dòng {n + 1}"))
+            self.new(0.7, lambda: self.text([self.colored(line)], LEFT + 0.25, top + 0.18 + n * step, WIDE - 0.45, step, size, 12, anchor="m", mono=self.MONO, name=f"Code dòng {n + 1}"))
         self.console = top + high + 0.2
         if shown:
             self.box(LEFT, self.console, WIDE, out, L.NAVY, kind="round", r=0.25, name="Khung màn hình")
@@ -264,9 +272,7 @@ class Canh(L.Page):
 
     # ---- diễn ----
 
-    def draw(self):
-        self.column()
-        self.stage()
+    def perform(self):
         for n, run in enumerate(self.runs):
             self.prev = {}
             run = [s for k, s in enumerate(run) if not (s["loai"] == "goi_xong" and k and run[k - 1]["loai"] == "tra_ve")]  # “hàm chạy xong” chỉ nói một lần
@@ -284,6 +290,11 @@ class Canh(L.Page):
                 self.say(self.told(step), max(0, min(self.c, 900)))
                 self.prev = {"in_ra": step["in_ra"], "bien": step["bien"], "ham_bien": (step["ham"] or {}).get("bien"), "buoc": step}
         self.finish()
+
+    def draw(self):
+        self.column()
+        self.stage()
+        self.perform()
         self.items.sort(key=lambda i: i.get("_lop", 0))
         used = {e[0] for c in self.clicks for e in c}
         shown = {e[0] for c in self.clicks for e in c if e[1] in ("hien", "mo", "phong")}
@@ -994,7 +1005,9 @@ class BangTheoDoi(DoVat):
             self.robot("vui", 8.6, 9.7, 0.95, self.c + 900)
 
 
-STAGES = {"hop": HopBien, "vong": VongLap, "re": ReNhanh, "day": DayKhoi, "ham": HaiPhong, "bang": BangTheoDoi}
+from .hoat_canh_sql import STAGES as BANG_DU_LIEU  # noqa: E402  dựng trên các lớp ở trên nên nạp sau
+
+STAGES = {**BANG_DU_LIEU, "hop": HopBien, "vong": VongLap, "re": ReNhanh, "day": DayKhoi, "ham": HaiPhong, "bang": BangTheoDoi}
 
 
 def notes(spec: dict, clicks: int) -> str:
