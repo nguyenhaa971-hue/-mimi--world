@@ -21,6 +21,9 @@ ASKS = {
     "giao_an": "soạn giáo án tin học 10, bài 20 câu lệnh lặp for, sách kết nối tri thức, khởi động bằng câu hỏi gợi mở về xách xô nước",
     "slide": "làm slide bài 20 câu lệnh lặp for tin học 10",
     "de_thi": "ra 1 đề luyện tập 45 phút tin học 10 bài 17 biến và lệnh gán, bài 18 các lệnh vào ra đơn giản, 12 câu trắc nghiệm, 2 câu đúng sai, 1 câu tự luận, tự lập ma trận",
+    "toan": "soạn giáo án toán 10, bài 16 hàm số bậc hai, sách kết nối tri thức",
+    "dia": "làm 10 slide địa lí 12, bài 2 thiên nhiên nhiệt đới ẩm gió mùa, sách kết nối tri thức. Có bản đồ và một biểu đồ kết hợp nhiệt độ, lượng mưa của Trạm A (số liệu ví dụ do giáo viên đưa), "
+           "tháng 1 đến 12: nhiệt độ 16, 17, 20, 24, 27, 29, 29, 28, 27, 25, 21, 18 độ C; lượng mưa 20, 25, 45, 90, 190, 240, 290, 320, 260, 130, 45, 25 mm",
 }
 SECRET = re.compile(r"\b(de|kiem tra|ma tran|dac ta|de cuong|cuoi ki|giua ki|dap an)\b")
 
@@ -60,12 +63,14 @@ def look(name: str, content: bytes) -> list[str]:
         from pptx import Presentation
         slides = Presentation(io.BytesIO(content)).slides
         text = "\n".join(sh.text_frame.text for s in slides for sh in s.shapes if sh.has_text_frame)
-        out = [f"{len(slides)} slide, {sum(sh.shape_type == 13 for s in slides for sh in s.shapes)} hình"]
+        kinds = [sh.shape_type for s in slides for sh in s.shapes]
+        out = [f"{len(slides)} slide, {kinds.count(13)} hình, {kinds.count(3)} biểu đồ, {kinds.count(6)} nhóm hình (bản đồ)"]
     else:
         from app import docx_engine
+        from app.cong_cu import word
         text = "\n".join(b.text for b in docx_engine.list_blocks(docx_engine.open_docx(content)))
-        out = [f"{len(text.split())} chữ, {content.count(b'word/media/')} mục hình", "số lần có Bước 1-4: " + "/".join(str(len(re.findall(rf"Bước {n}\b", text))) for n in range(1, 5))]
-    return out + [f"chữ <br>: {len(re.findall(r'<br', text, re.I))}", f"mã [[h..]] sót: {text.count('[[h')}", f"mã năng lực số: {sorted(set(re.findall(r'[0-9][.][0-9][.][A-Z]{2}[0-9][a-z]?', text)))}"]
+        out = [f"{len(text.split())} chữ, {content.count(b'word/media/')} mục hình", "số lần có Bước 1-4: " + "/".join(str(len(re.findall(rf"Bước {n}\b", text))) for n in range(1, 5)), f"công cụ: {word.dem(content)}"]
+    return out + [f"chữ <br>: {len(re.findall(r'<br', text, re.I))}", f"mã [[h..]] sót: {len(re.findall(r'\[\[[a-z]+\d', text))}, dấu $ sót: {text.count('$')}", f"mã năng lực số: {sorted(set(re.findall(r'[0-9][.][0-9][.][A-Z]{2}[0-9][a-z]?', text)))}"]
 
 
 def main():
@@ -129,7 +134,7 @@ def run(api, kind, result, Session, UsageLog, Job):
         for u in db.query(UsageLog).order_by(UsageLog.id).offset(first):
             print(f"  AI {u.created_at:%H:%M:%S} {u.agent} {u.model} {'ok' if u.ok else 'HỎNG'} {u.tokens_in}/{u.tokens_out} {u.note[:140]}")
         left = db.get(Job, jid).data
-        if kept := {k: left[k] for k in ("dan_y", "viet", "slide", "y_chinh") if left.get(k)}:  # hỏng giữa chừng vẫn còn nội dung để xem
+        if kept := {k: left[k] for k in ("dan_y", "viet", "slide", "y_chinh", "slots", "hinh", "cong_cu_loi", "nhac") if left.get(k)}:  # hỏng giữa chừng vẫn còn nội dung để xem
             (result / f"{kind} - nội dung.json").write_text(json.dumps(kept, ensure_ascii=False, indent=1), encoding="utf-8")
     print("BÁO CÁO", json.dumps(job["review"], ensure_ascii=False, indent=1)[:5000])
     print("XÁC NHẬN", job["confirm"])
