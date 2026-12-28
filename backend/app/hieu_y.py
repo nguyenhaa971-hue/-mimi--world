@@ -64,6 +64,34 @@ def _title(text: str, number: str) -> str:
     return f"Bài {number}" + (f". {rest[0].upper()}{rest[1:]}" if len(rest.split()) > 1 else "")
 
 
+NOT_TITLE = r"(?:theo|có|kèm|trong|sách|bộ|sgk|lớp|khối|môn|tin|toán|với|và|slide|màu|kiểu|phong|khoảng|gồm|đúng|nhanh|gấp|giúp|để|thật|nhiều|ngắn|thêm|dùng|bằng|kết nối|đi|cho|của|là|này|đó|ở|từ|nhé|\d+)"
+
+
+def named(text: str, name: str) -> str:
+    """Tên bài giáo viên đã gõ ngay sau số bài trong lời nhờ; không gõ thì rỗng."""
+    number = _one(re.findall(r"\bbai (\d+)", norm(name)))
+    title = _title(re.split(r"(?i)\s+(?:sách|theo|kèm|khoảng|màu|\d+\s+(?:tiết|slide))\b", text)[0], number) if number else ""
+    return title if ". " in title and not re.match(rf"(?i){NOT_TITLE}\b", title.split(". ", 1)[1]) else ""
+
+
+def only_said(name: str, told: list[str]) -> str:
+    """AI đọc lời nhờ hay tự điền thêm tên bài. Giáo viên chỉ nói “bài 19” thì chỉ giữ “Bài 19”."""
+    number, title = sources._lesson_key(name)
+    have = set(norm(" ".join(told)).split())
+    words = title.split()
+    return f"Bài {number}" if number and words and sum(w in have for w in words) < 0.7 * len(words) else name
+
+
+def full_title(told: str, name: str) -> str:
+    """Ghép tên bài giáo viên vừa trả lời vào số bài đã biết: “câu lệnh rẽ nhánh if nhé” → “Bài 19. Câu lệnh rẽ nhánh if”."""
+    number = _one(re.findall(r"\bbai (\d+)", norm(name)))
+    said = _one(re.findall(r"\bbai (\d+)", norm(told))) or number
+    if not number:
+        return name
+    title = _title(f"bài {number}. " + re.sub(r"(?i)^.*?\bbài\s*\d+\s*[.:,-]?\s*", "", told, count=1).strip(), number)
+    return title.replace(f"Bài {number}", f"Bài {said}", 1)
+
+
 def corrections(text: str, job, loose=False) -> dict:
     """Những điều câu này đính chính so với phiếu của việc. loose: nhận cả khi câu còn kèm lời dặn khác."""
     viec = job.options.get("viec") or "giao_an"

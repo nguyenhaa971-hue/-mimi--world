@@ -5,7 +5,7 @@ import json
 import re
 
 import pytest
-from conftest import activity, default_answers, make_book, ok, wait
+from conftest import activity, default_answers, lesson_named, make_book, ok, wait
 from lxml import etree
 from PIL import Image, ImageDraw
 from pptx import Presentation
@@ -49,7 +49,7 @@ def slide_answers(slides=None, cuts=None, **over):
             return over[kind](prompt) if callable(over[kind]) else over[kind]
         if kind == "slide_plan":
             cut = lambda ma, box, loai: {"ma": ma, "loai": loai, "anh": 1, "box_2d": box, "dau": "", "cuoi": "", "nhan": f"Khung {ma}"}
-            return {"ten_bai_chinh_xac": "Bài 5. An toàn thông tin", "khop_nguon": "co", "chu_de": "CHỦ ĐỀ 3: An toàn", "so_tiet_ppct": 1, "y_chinh": ["An toàn thông tin là gì"], "can_giao_vien_xac_nhan": [], "dan_y": [{"kieu": x["kieu"], "tieu_de": x["tieu_de"], "noi_dung": "Theo sách", "nguon": "sgk", "hinh": x.get("hinh", "")} for x in slides or deck()],
+            return {"ten_bai_chinh_xac": lesson_named(prompt), "khop_nguon": "co", "chu_de": "CHỦ ĐỀ 3: An toàn", "so_tiet_ppct": 1, "y_chinh": ["An toàn thông tin là gì"], "can_giao_vien_xac_nhan": [], "dan_y": [{"kieu": x["kieu"], "tieu_de": x["tieu_de"], "noi_dung": "Theo sách", "nguon": "sgk", "hinh": x.get("hinh", "")} for x in slides or deck()],
                     "hinh_sgk": cuts if cuts is not None else [cut("h1", [105, 90, 210, 900], "bai_tap"), cut("h2", [400, 90, 510, 900], "huong_dan")]}
         if kind == "slide_write":
             return {"viet": [{"so": n, "slide": copy.deepcopy((slides or deck())[n - 1])} for n in asked(prompt)]}

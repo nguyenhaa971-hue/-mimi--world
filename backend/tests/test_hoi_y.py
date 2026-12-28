@@ -119,6 +119,8 @@ def test_giao_an_khong_co_nguon_thi_hoi_truoc_khi_goi_ai(api, fake):
     job = wait(api, send(api, "Soạn bài 5 Tin học 7")["job"]["id"], dong_y=False)
     assert job["status"] == "WAITING_INFO" and "plan" not in kinds(fake)
     job = answer(api, job, "Bài này dạy về mật khẩu mạnh và cách nhận ra tin nhắn lừa đảo")
+    assert "tên đầy đủ là gì" in job["question"] and "plan" not in kinds(fake)  # có nội dung mà chưa có tên bài
+    job = answer(api, job, "An toàn thông tin")
     assert job["status"] == "WAITING_APPROVAL", job["error"]
     assert "tin nhắn lừa đảo" in next(p for k, p, _ in fake.calls if k == "plan")
 

@@ -10,7 +10,7 @@ from contextlib import contextmanager
 
 from sqlalchemy.orm.attributes import flag_modified
 
-from . import agents, ai, chuong_trinh, config, docx_engine, hieu_y, quy_tac, sources, tri_nho, worksheet
+from . import agents, ai, chuong_trinh, config, docx_engine, hieu_y, khung_sach, muc_luc, quy_tac, sources, tri_nho, worksheet
 from .db import File, Job, JobStep, Session, Setting, now
 
 log = logging.getLogger("mimi")
@@ -34,11 +34,17 @@ class NeedInfo(Exception):
     pass
 
 
-AGAIN = r"\b(tai (len )?(roi|xong)|da (tai|them|bo sung|gui)|tim lai|xep lai|vua (tai|them))\b|^(xong|roi|ok|duoc roi)( roi| nhe)?$"
+AGAIN = r"\b((tai|kep|gui|them|bo)( (sgk|sach|tep|file))?( (len|vao))? (roi|xong)|da (tai|them|bo sung|gui|kep|co)( |$)|tim lai|xep lai|vua (tai|them))\b|^(xong|roi|ok|duoc roi)( roi| nhe)?$"
 SOURCE_CHOICES = [("tai_lai", "Mình đã tải SGK lên, tìm lại", AGAIN), ("chung", "Soạn theo kiến thức chung, mình sẽ đọc lại kĩ", r"\bkien thuc chung\b|\b(tu|cu) (soan|viet|lam)\b|\btuy (doi|ban|y|mimi)\b")]
 
 
 LEFT_CHOICES = [("sua", "Sửa thêm một lượt nữa", r"^(sua|lam|thu)( them| lai| tiep| di| nhe| mot luot| nua)*$"), ("xuat", "Cứ xuất tệp, mình tự sửa chỗ đó", r"\b(cu xuat|xuat (di|luon|tep|file)|(minh|toi|em) tu sua|de (vay|nguyen)|giu nguyen|bo qua)\b|^(xuat|ok|duoc( roi)?)$")]
+
+
+def lesson_text(told: str) -> bool:
+    """Lời đáp có phải là nội dung bài học không. “Mình kẹp SGK lên rồi đó bạn xem lại giúp mình nhé” thì không: lấy nó làm nguồn là AI tự bịa cả bài."""
+    words = sources.norm(told).split()
+    return len(words) >= 40 or len(words) >= 8 and not re.search(r"\b(tai (len|roi|xong)|kep|dinh kem|file|tep|thu vien|sgk|sach|tim lai|xem lai|kiem tra lai|lam lai|lam di|soan di|bai \d+ (ma|co|chu))\b", " ".join(words))
 
 
 def understand(told: str, choices: list[tuple]) -> str:
@@ -235,6 +241,53 @@ class Runner:
         self._set(status="WAITING_INFO", question=question)  # từ đây câu trả lời có thể tới bất cứ lúc nào: không được ghi data nữa
         raise NeedInfo
 
+    def _ask_source(self, question: str) -> tuple[str, str]:
+        """Hỏi lấy nội dung bài ở đâu. Chỉ nhận lời đáp là nội dung khi đúng là nội dung bài."""
+        spec = self.data["spec"]
+        code, told = self.ask("nguon", f"{question} Hoàng thượng kẹp SGK (hoặc ảnh chụp các trang của bài) vào khung chat, hay gõ luôn nội dung chính của bài.", SOURCE_CHOICES)
+        if not code and not lesson_text(told):
+            self.data["y_ban"].pop("nguon")
+            self.ask("nguon", f"Nô tài chưa ghép được “{told[:120]}” với nội dung của “{spec['ten_bai']}” ({spec['mon']} lớp {spec['lop']}). {question} Nếu nhầm lớp, nhầm bài thì hoàng thượng nói lại lớp hoặc số bài. Không thì kẹp SGK vào khung chat, hoặc gõ vài dòng nội dung chính của bài.", SOURCE_CHOICES)
+        return code, told
+
+    def _need_name(self, known: bool, why: str = "Đội không mở được SGK"):
+        """Chỉ biết “Bài 19” mà nguồn không cho biết tên: hỏi giáo viên. Để AI đoán thì ra bài khác hẳn."""
+        spec, told = self.data["spec"], self.data.get("y_ban", {}).get("ten_bai", "")
+        if spec["loai"] != "bai_hoc" or sources._lesson_key(spec["ten_bai"])[1]:
+            return
+        if told and re.search(r"\b(khong|chua) (biet|nho|ro)\b|\b(sgk|kep|tep|file|tim lai|tai (len|roi))\b", sources.norm(told)):  # chưa phải tên bài
+            self.data["y_ban"].pop("ten_bai")
+            told = ""
+        if self.data.get("ten_muc_luc"):  # mục lục đã cho biết tên: nói luôn với AI, tìm lại thì trả về như cũ
+            self.data["ten_goc"], spec["ten_bai"] = spec["ten_bai"], self.data["ten_muc_luc"]
+            return
+        if known and not told:
+            return
+        if not told and (said := hieu_y.named(self.request, spec["ten_bai"])):
+            spec["ten_bai"] = said
+            return self._set()
+        _, told = self.ask("ten_bai", f"{spec['ten_bai']} ({spec['mon']} lớp {spec['lop']}) tên đầy đủ là gì ạ? {why} nên không dám tự đoán tên bài. Hoàng thượng gõ tên bài, hoặc kẹp SGK vào khung chat.", [])
+        spec["ten_bai"] = hieu_y.full_title(told, spec["ten_bai"])
+        self._set()
+
+    def _wrong_lesson(self, brief: dict) -> bool:
+        """AI đọc nguồn xong lại viết sang bài khác: bản đó phải bỏ, không giữ làm nháp."""
+        if self._same_lesson(brief["ten_bai_chinh_xac"]):
+            if brief["khop_nguon"] == "mot_phan" and not self.data.get("ten_muc_luc"):
+                self._need_name(False, "Nguồn đội đọc được không ghi rõ tên bài")
+            return False
+        brief["khop_nguon"] = "khong"
+        return True
+
+    def _same_lesson(self, exact: str) -> bool:
+        """Tên bài AI đọc ra có đúng là bài được giao không, so với lời giáo viên hoặc dòng mục lục đã mở."""
+        exact = sources._lesson_key(exact)
+        for told in (self.data["spec"]["ten_bai"], self.data.get("ten_muc_luc") or ""):
+            number, title = sources._lesson_key(told)
+            if number and exact[0] and number != exact[0] or title and exact[1] and not _alike(title, exact[1]):
+                return False
+        return True
+
     def _parked(self) -> dict:
         """Dữ liệu để lại trong lúc chờ giáo viên trả lời."""
         return self.data
@@ -272,6 +325,8 @@ class Runner:
             ready = dict(self.data["phieu"]) if self.data.get("phieu") else None  # phiếu việc MIMI đã điền khi trò chuyện
             spec = (ready if self.data.get("da_ro") else None if answers else ready or quick_spec(self.request, self.profile)) or agents.intake(self.gw, self.request, answers, self.profile)
             question = spec.pop("cau_hoi").strip()
+            if spec["loai"] == "bai_hoc" and not ready:
+                spec["ten_bai"] = hieu_y.only_said(spec["ten_bai"], [self.request, *(a["dap"] for a in answers)])
             if spec["loai"] == "khac":
                 question = question or "Nô tài chưa rõ việc cần làm. Hoàng thượng muốn soạn bài hoặc hoạt động nào, cho lớp mấy ạ?"
             if not question and not ready and spec["loai"] == "bai_hoc":
@@ -357,8 +412,9 @@ class Runner:
     def research(self):
         spec = self.data["spec"]
         with self.step("research", "tho", "Tìm bài trong Thư viện") as done:
+            general = understand(self.data.get("y_ban", {}).get("nguon", ""), SOURCE_CHOICES) == "chung"
             draft = self.data.get("nhap")  # đã dựng từ nguồn không khớp, giáo viên vừa được hỏi có dùng không
-            if draft and understand(self.data["y_ban"].get("nguon", ""), SOURCE_CHOICES) == "chung":
+            if general and (draft or self.data.get("khac_bai")):  # nguồn đã đọc là của bài khác, giáo viên bảo thôi thì không đọc lại
                 texts, images, used, notes, places = [], [], [], [], []
             else:
                 draft = None
@@ -366,7 +422,7 @@ class Runner:
                 texts, images, used, notes, places = self._library(spec)
             plan = self._plan_rows(spec)
             seen, searched, web = list(notes), "tra web cũng không ra", []
-            if not texts and not images and not draft:
+            if not texts and not images and not draft and not (general and self.data.get("khac_bai")):
                 if self.gw.can_search():
                     self._note("Thư viện chưa có bài này, đang tra cứu web")
                     try:
@@ -384,10 +440,7 @@ class Runner:
                     searched = "phần tra web đang tắt"
                     notes.append("Tra cứu web đang tắt hoặc chưa có key Gemini.")
             if not texts and not images and not draft and spec["loai"] == "bai_hoc":
-                code, told = self.ask("nguon", f"{missing_source(spec, seen, searched)} Đội lấy nội dung bài từ đâu ạ? Có thể gõ luôn nội dung chính của bài vào đây.", SOURCE_CHOICES)
-                if not code and len(told.split()) < 8:  # quá ngắn để là nội dung bài, đừng soạn dựa trên nó
-                    self.data["y_ban"].pop("nguon")
-                    self.ask("nguon", f"Nô tài chưa ghép được “{told}” với nội dung của “{spec['ten_bai']}” ({spec['mon']} lớp {spec['lop']}). Nếu nhầm lớp, nhầm bài thì hoàng thượng nói lại lớp hoặc số bài. Không thì tải SGK lên, hoặc gõ vài dòng nội dung chính của bài.", SOURCE_CHOICES)
+                code, told = self._ask_source(f"{missing_source(spec, seen, searched)} Đội lấy nội dung bài từ đâu ạ?")
                 if not code:
                     texts.append({"ten": "Lời dặn của giáo viên", "chu": told})
                     used.append("Nội dung bạn nhắn")
@@ -395,11 +448,14 @@ class Runner:
             official = set(quy_tac.CODE.findall(plan))
             table = "" if official or draft or spec["loai"] != "bai_hoc" or not self._codes_wanted() else chuong_trinh.digital_table(spec["lop"])
             goals = "" if draft or spec["loai"] != "bai_hoc" else chuong_trinh.requirements(spec["mon"], spec["lop"])
+            if not draft:
+                self._need_name(bool(texts or images) and "Nội dung bạn nhắn" not in used)
             answer = draft or agents.plan_lesson(self.gw, spec, texts, images, plan, table, goals)
             if not draft:
                 answer["ho_so"]["nang_luc_so"] = self._checked_codes(answer["ho_so"]["nang_luc_so"], plan, bool(table))
-            if not draft and answer["ho_so"]["khop_nguon"] == "khong" and (texts or images) and spec["loai"] == "bai_hoc" and understand(self.data.get("y_ban", {}).get("nguon", ""), SOURCE_CHOICES) != "chung":
-                self.data["nhap"], self.data["nham"] = answer, sorted({p[0] for p in places})
+            other = not draft and bool(texts or images) and spec["loai"] == "bai_hoc" and self._wrong_lesson(answer["ho_so"])
+            if not draft and answer["ho_so"]["khop_nguon"] == "khong" and (texts or images) and spec["loai"] == "bai_hoc" and (other or not general):
+                self.data["nhap"], self.data["khac_bai"], self.data["nham"] = None if other else answer, other, sorted({p[0] for p in places})
                 self.data.get("y_ban", {}).pop("nguon", None)
                 self.ask("nguon", f"Đội có đọc {'; '.join(used) or 'vài trang web'} nhưng không phải “{spec['ten_bai']}”. Đội lấy nội dung bài từ đâu ạ?", SOURCE_CHOICES)
             self.data.pop("nhap", None)
@@ -484,11 +540,21 @@ class Runner:
 
     def look_again(self) -> None:
         """Giáo viên bảo “tìm lại” sau khi đội mở nhầm trang: mục lục đã nhớ của sách đó không đáng tin, đọc lại từ đầu."""
-        wrong = self.data.pop("nham", None)
+        wrong = {*(self.data.pop("nham", None) or []), *(self.data.pop("truot", None) or [])}  # sách mở nhầm trang và sách tra mục lục không ra bài
+        self.data.pop("ten_muc_luc", None)
+        if name := self.data.pop("ten_goc", None):
+            self.data["spec"]["ten_bai"] = name
+        with Session.begin() as db:  # sách được kẹp thêm trong lúc chờ
+            job = db.get(Job, self.id)
+            for item in job.options.get("tep_them") or []:
+                if item["id"] not in [x["id"] for x in self.options.get("sources") or []]:
+                    self.options["sources"] = [*(self.options.get("sources") or []), item]
+            if job.options.get("tep_them"):
+                job.options = {**job.options, "sources": self.options["sources"], "tep_them": []}
         if wrong and understand(self.data.get("y_ban", {}).get("nguon", ""), SOURCE_CHOICES) == "tai_lai":
             with Session.begin() as db:
                 for f in db.query(File).filter(File.id.in_(wrong)):
-                    f.meta = {k: v for k, v in (f.meta or {}).items() if k != "muc_luc"}
+                    f.meta = {**{k: v for k, v in (f.meta or {}).items() if k != "muc_luc"}, "ml_may": True}  # mục lục máy đọc cũng đã thử, lần này nhờ AI
 
     def _read_toc(self, f, again=False) -> dict:
         """Đọc mục lục bằng AI rồi nhớ lại. again: lần trước đọc sót, nên xem nhiều trang hơn và ảnh nét hơn."""
@@ -507,15 +573,40 @@ class Runner:
             row.meta = f.meta = meta
         return toc
 
+    def _own_toc(self, f) -> dict | None:
+        """Mục lục do chính máy này đọc, mỗi sách một lần. Thay cả mục lục AI từng đọc, vì máy tính số trang chắc hơn."""
+        self._note(f"Máy đang đọc mục lục của “{f.name}” (chỉ cần làm một lần)")
+        toc = muc_luc.read(f.content, f.mime, len(f.pages))
+        with Session.begin() as db:
+            row = db.get(File, f.id)
+            meta = {**(row.meta or {}), "ml_may": True}
+            if toc:
+                if not sources.book_grade(f.name, meta) and toc["lop"]:
+                    meta["lop"] = toc["lop"]
+                meta["muc_luc"] = {"bai": toc["bai"], "lech": toc["lech"], "ki": False}
+            row.meta = f.meta = meta
+        return toc
+
+    def _short_scan(self, f, spec) -> bool:
+        """Bản scan vài trang, không có mục lục: đúng bài khi tên tệp hoặc chữ trên trang nói vậy."""
+        if sources.match_title(spec["ten_bai"], *_named_lesson(f.name)) >= 0.55:
+            return True
+        return bool(sources.find_lesson(["\n".join(r[0] for r in khung_sach.lines(f.content, f.mime, n)) for n in range(len(f.pages))], spec["ten_bai"]))
+
     def _toc_pages(self, f, spec):
         """Sách scan không có chữ: tìm bài theo mục lục. Mục lục đọc sót thì đọc lại kĩ đúng một lần, không để một lần đọc hỏng chặn mọi bài sau."""
         total, name = len(f.pages), spec["ten_bai"]
+        if not (f.meta or {}).get("ml_may") and (toc := self._own_toc(f)) and (hit := sources.lesson_pages_from_toc(toc, name, total)):
+            return hit
         toc = (f.meta or {}).get("muc_luc") or self._read_toc(f)
         hit = sources.lesson_pages_from_toc(toc, name, total)
         if not hit and not toc.get("ki") and not sources.toc_complete(toc):
             toc = self._read_toc(f, again=True)
             hit = sources.lesson_pages_from_toc(toc, name, total)
-        return hit or sources.pages_between(toc, name, total)
+        hit = hit or sources.pages_between(toc, name, total)
+        if not hit:
+            self.data["truot"] = [*(self.data.get("truot") or []), f.id]
+        return hit
 
     def _library(self, spec):
         picked = self.options.get("sources") or []
@@ -527,7 +618,8 @@ class Runner:
                     f = q.filter_by(id=item["id"]).first()
                     if not f:
                         raise sources.SourceError("Một tài liệu bạn chọn đã bị xóa khỏi Thư viện.")
-                    self._take(f, item.get("pages") or "", spec, texts, images, used, places)
+                    if missed := self._take(f, item.get("pages") or "", spec, texts, images, used, places):
+                        notes.append(missed)
             else:
                 grade = "".join(re.findall(r"\d+", spec["lop"])[:1])
                 later = []  # sách scan chưa biết lớp: chỉ mở khi các tệp khác không có bài
@@ -544,7 +636,13 @@ class Runner:
                     if not _fits(f, spec):
                         continue
                     if scan:
-                        if images or not book or known and grade and known != grade:
+                        if images or known and grade and known != grade:
+                            continue
+                        if not book:
+                            if self._short_scan(f, spec):
+                                self._take_scan(f, list(range(len(f.pages))), images, used, places)
+                            elif sum("là bản scan" in x for x in notes) < 2:
+                                notes.append(f"“{f.name}” là bản scan {len(f.pages)} trang, đội chưa thấy tên bài này trong đó; đúng là bài này thì kẹp tệp vào khung chat")
                             continue
                         if not known:
                             later.append(f)
@@ -559,6 +657,11 @@ class Runner:
                         self._add_pictures(f, found, images, places)
                         if len(used) == 2:
                             break
+                    elif book and known in ("", grade) and not images:  # PDF có lớp chữ hỏng hoặc phông cũ: vẫn xem được bằng ảnh như bản scan
+                        if (toc := (f.meta or {}).get("muc_luc") or not (f.meta or {}).get("ml_may") and self._own_toc(f)) and (hit := sources.lesson_pages_from_toc(toc, spec["ten_bai"], len(f.pages))):
+                            self._take_scan(f, hit[1], images, used, places, hit[0])
+                        else:
+                            notes.append(f"“{f.name}” không thấy chỗ nào ghi tên bài này")
                 for f in later[:3] if not texts and not images else []:
                     hit = self._toc_pages(f, spec)
                     known = sources.book_grade(f.name, f.meta)
@@ -583,7 +686,7 @@ class Runner:
             if pages is None and total > sources.MAX_IMAGE_PAGES:
                 hit = self._toc_pages(f, spec)
                 if hit is None:
-                    raise sources.SourceError(f"Không thấy bài này trong mục lục của “{f.name}”. Tạo lại việc này và ghi số trang của bài.")
+                    return _not_listed(f, spec)
                 name, pages = hit
             pages = pages or list(range(total))
             if len(pages) > sources.MAX_IMAGE_PAGES and not name:
@@ -599,6 +702,8 @@ class Runner:
         pages = pages[: sources.MAX_IMAGE_PAGES]
         images += sources.render_pages(f.content, pages)
         places += [(f.id, f.mime, n) for n in pages]
+        if sources._lesson_key(name)[1]:
+            self.data["ten_muc_luc"] = name
         used.append(f"{f.name}, trang tệp {pages[0] + 1} đến {pages[-1] + 1}" + (f" ({name})" if name else ""))
 
     def _add_pictures(self, f, pages, images, places):
@@ -1056,8 +1161,20 @@ def _digits(text) -> str:
     return "".join(re.findall(r"\d+", text or "")[:1])
 
 
+def _named_lesson(name: str) -> tuple[str | None, str]:
+    """“Tin 10 - Bài 19 Câu lệnh if.pdf” → (“19”, “cau lenh if”)."""
+    m = re.search(r"\bbai (\d+)\b(.*)", sources.norm(name.rsplit(".", 1)[0]))
+    return (m[1], m[2].strip()) if m else (None, "")
+
+
+def _alike(a: str, b: str) -> bool:
+    """Hai tên bài cùng nói một bài: một tên rút gọn của tên kia, hoặc phần lớn chữ trùng nhau (mục lục có thể đọc sai vài dấu)."""
+    x, y = set(a.split()), set(b.split())
+    return len(x & y) >= 0.5 * min(len(x), len(y)) and bool(x & y)
+
+
 def _not_listed(f, spec) -> str:
-    toc = f.meta["muc_luc"]
+    toc = (f.meta or {}).get("muc_luc") or {"bai": []}
     number = sources._lesson_key(spec["ten_bai"])[0]
     same = next((b["ten"] for b in toc["bai"] if number and str(b["so"]) == number), "")
     return f"“{f.name}” có Bài {number} tên là “{same}”" if same else f"mục lục của “{f.name}” không có bài này" if toc["bai"] else f"đội không đọc được mục lục của “{f.name}”"
@@ -1140,7 +1257,7 @@ def quick_spec(request: str, profile: dict) -> dict | None:
     """Câu quen thuộc như “Soạn bài 19 Tin học 10” thì tự hiểu, khỏi tốn một lượt AI. Không chắc thì trả None để MIMI đọc."""
     text = sources.norm(request)
     lessons = re.findall(r"\bbai (\d{1,2})\b", text)
-    if len(lessons) != 1 or not re.match(r"(hay |giup minh |giup em )?(soan|lam|viet)( cho (minh|em))?( giao an| khbd| ke hoach bai day)?( tin hoc| tin)? bai \d", text) or re.search(r"\b(hoat dong trai nghiem|sinh hoat|ngoai khoa|on tap|kiem tra)\b", text):
+    if len(lessons) != 1 or not re.match(r"(hay |giup minh |giup em |giup toi )?(soan|lam|viet)( (cho|giup) (minh|em|toi))?( giao an| khbd| ke hoach bai day)?( tin hoc| tin)? bai \d", text) or re.search(r"\b(hoat dong trai nghiem|sinh hoat|ngoai khoa|on tap|kiem tra)\b", text):
         return None
     subjects = {v for k, v in SUBJECTS.items() if re.search(rf"\b{k}\b", text)}
     if len(subjects) > 1:

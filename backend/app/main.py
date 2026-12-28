@@ -745,7 +745,7 @@ def reply(job_id: str, body: TextIn, uid: str = Depends(user_id)):
     def change(job):
         d, told = dict(job.data), body.text.strip()
         asking = d.get("dang_hoi") or {}
-        if not d.get("version") and sources.norm(told) not in map(sources.norm, asking.get("chon", [])):
+        if not d.get("version") and asking.get("khoa") != "ten_bai" and sources.norm(told) not in map(sources.norm, asking.get("chon", [])):
             # “lớp 10 mà”: đang hỏi điều khác mà giáo viên đính chính thì sửa phiếu việc rồi làm lại từ đầu
             if changed := hieu_y.corrections(told, job, loose=asking.get("khoa") == "nguon" and len(told.split()) <= 25 and "da hoc" not in sources.norm(told)):
                 old = {**(d.get("phieu") or {}), **(d.get("spec") or {})}
