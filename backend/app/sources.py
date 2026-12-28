@@ -7,7 +7,8 @@ import unicodedata
 
 import pymupdf
 
-from . import docx_engine
+from . import docx_engine, mon_hoc
+from .chu import norm
 
 MAX_IMAGE_PAGES = 16
 
@@ -153,11 +154,6 @@ def crop(content: bytes, mime: str, page_no: int, box: list, size=1700, exact=Fa
         return shot.tobytes("png"), 21.0 * clip.width / page.rect.width
 
 
-def norm(text: str) -> str:
-    text = unicodedata.normalize("NFD", text.lower().replace("đ", "d"))
-    return " ".join(re.sub(r"[^a-z0-9]+", " ", "".join(c for c in text if not unicodedata.combining(c))).split())
-
-
 def _lesson_key(lesson: str) -> tuple[str | None, str]:
     m = re.search(r"\bbài\s*(\d+)", unicodedata.normalize("NFC", lesson).lower())
     return (m.group(1) if m else None), norm(re.sub(r"(?i)\bbài\s*\d+\s*[.:–-]?", " ", unicodedata.normalize("NFC", lesson)))
@@ -208,8 +204,9 @@ def book_grade(name: str, meta: dict) -> str:
     """Lớp của sách: theo ô Lớp giáo viên ghi, không ghi thì đọc từ tên tệp như “Tin-học-10-KNTT”, “SGK L6”."""
     if told := re.findall(r"\d+", meta.get("lop") or ""):
         return told[0]
-    m = re.search(r"\b(?:lop|khoi|sgk|tin hoc|tin|l) ?(1[0-2]|[1-9])\b", norm(name.rsplit(".", 1)[0]))
-    return m[1] if m else ""
+    stem = name.rsplit(".", 1)[0]
+    m = re.search(r"\b(?:lop|khoi|sgk|tin|l) ?(1[0-2]|[1-9])\b", norm(stem))
+    return mon_hoc.lop_trong_ten(name) or (m[1] if m else "")
 
 
 def toc_complete(toc: dict) -> bool:
