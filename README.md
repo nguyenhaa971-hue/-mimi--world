@@ -37,7 +37,7 @@ macOS và Linux: chạy `./chay-mimi.sh`.
 
 Khi SGK là PDF hoặc ảnh, đội cắt bài luyện, đoạn code, sơ đồ từ trang sách rồi dán vào phần Hình thành kiến thức.
 
-**MIMI hỏi trước, không tự bịa.** Thư viện chưa có SGK, ma trận hay phụ lục cần dùng, hoặc đề cương thiếu câu, thì đội dừng lại, nói rõ đang thiếu gì và đưa sẵn vài nút trả lời. Bấm nút hoặc gõ ý của bạn, đội làm tiếp từ chỗ đang dở.
+**MIMI hỏi trước, không tự bịa.** Thư viện chưa có SGK, ma trận hay phụ lục cần dùng, hoặc đề cương thiếu câu, thì đội dừng lại, nói rõ đang thiếu gì và đưa sẵn vài nút trả lời. Bấm nút hoặc gõ ý của bạn, đội làm tiếp từ chỗ đang dở. Đội đang xin SGK thì kẹp thẳng sách vào khung chat cũng được. Chỉ nói `bài 19` mà không mở được SGK thì MIMI hỏi tên bài, không tự đoán.
 
 **Nhiều phiên trò chuyện.** Trong khung chat, bấm "Phiên mới" để nói chuyện khác, "Lịch sử" để mở lại, đổi tên hay xóa phiên cũ. Xóa phiên không xóa công việc và tệp. Mỗi phiên chỉ gửi cho AI lời trong phiên đó.
 
@@ -112,7 +112,7 @@ Kẹp, dán (Ctrl+V) hoặc kéo thả ảnh, PDF vào khung chat rồi nhắn `
 - Một bộ đề tốn khoảng 2 lượt khi có sẵn ma trận, 3 lượt khi đội phải tự lập. Một tin nhắn trò chuyện tốn 1 lượt ngắn; câu giao việc rõ ràng thì không tốn.
 - Một bộ slide thường tốn 2 lượt AI, thêm 1 lượt nếu máy còn thấy lỗi phải sửa. Mỗi lần yêu cầu sửa slide tốn 1 đến 2 lượt.
 - Chuyển ảnh, bản scan hoặc PDF có chữ sang Word không tốn lượt AI nào. Chỉ khi bạn nhắn `dùng AI` thì tốn 2 lượt cho mỗi 5 trang.
-- Một giáo án thường tốn 3 lượt AI. Lần đầu dùng một mẫu mới hoặc một cuốn SGK bản scan mới tốn thêm để đọc: 2 lượt cho mẫu, 1 lượt cho sách. Mỗi vòng sửa lỗi hoặc mỗi lần bạn yêu cầu sửa tốn thêm 1 lượt đối chiếu lại. Bạn đặt giới hạn lượt mỗi ngày trong Cài đặt. Hết lượt thì việc tạm dừng, bấm **Tiếp tục** để chạy tiếp từ bước dở.
+- Một giáo án thường tốn 3 lượt AI. Lần đầu dùng một mẫu mới hoặc một cuốn SGK bản scan mới tốn thêm để đọc: 2 lượt cho mẫu; mục lục sách thì máy tự đọc, máy đọc không ra mới tốn 1 đến 2 lượt. Mỗi vòng sửa lỗi hoặc mỗi lần bạn yêu cầu sửa tốn thêm 1 lượt đối chiếu lại. Bạn đặt giới hạn lượt mỗi ngày trong Cài đặt. Hết lượt thì việc tạm dừng, bấm **Tiếp tục** để chạy tiếp từ bước dở.
 - AI có thể sai. Hãy đọc lại trước khi duyệt.
 
 ## Riêng tư
