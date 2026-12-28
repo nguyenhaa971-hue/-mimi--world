@@ -120,7 +120,7 @@ def run(api, kind, result, Session, UsageLog, Job):
     while time.time() - began < 1500:
         job = api.get(f"/api/jobs/{jid}").json()
         if job["status"] == "WAITING_INFO" and seen < 4:
-            pick = (job["chon"] or ["Đội tự quyết theo SGK"])[0]
+            pick = next((c for c in job["chon"] if "kiến thức chung" in c), (job["chon"] or ["Đội tự quyết theo SGK"])[0])  # Thư viện chỉ có SGK Tin
             seen += 1
             print("HỎI:", job["question"][:700], "\nCHỌN:", pick, "| các nút:", job["chon"])
             api.post(f"/api/jobs/{jid}/reply", json={"text": pick})

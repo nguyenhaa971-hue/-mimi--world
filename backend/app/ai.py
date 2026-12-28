@@ -32,6 +32,7 @@ ROUND_WAITS = (15, 45)      # cả chuỗi model đều bận thì chờ rồi t
 BUSY_REST = (600, 1800, 3600)  # model báo quá tải hoặc im lặng: nghỉ 10 phút, hỏng liền lần nữa thì nghỉ lâu hơn
 DAILY_REST = 3 * 3600
 _resting: dict[tuple[str, str], tuple[float, str]] = {}  # (người dùng, model) -> (nghỉ tới lúc, loại lỗi)
+_no_search: set[tuple[str, int]] = set()  # (người dùng, key) mà Google đã báo không cho tra web: khỏi gọi lại
 _failures: dict[tuple[str, str], int] = {}  # số lần hỏng liên tiếp của từng model
 
 
@@ -47,6 +48,9 @@ class AIError(Exception):
 BUSY = "Máy chủ AI của Google đang quá tải nên không trả lời. Phần đã làm vẫn còn, ít phút nữa bấm Tiếp tục."
 MINUTE = "Đã chạm hạn mức miễn phí của dịch vụ AI. Hạn mức theo phút sẽ mở lại ngay, hạn mức theo ngày thì sang ngày mới."
 DAILY = "Đã hết lượt miễn phí trong ngày của dịch vụ AI. Phần đã làm vẫn còn, mai bấm Tiếp tục để chạy nốt."
+
+
+NO_SEARCH = "Google không còn cho key miễn phí này tra web."
 
 
 class _TryNext(Exception):
@@ -369,11 +373,15 @@ class Gateway:
     def search(self, agent: str, question: str) -> tuple[str, list[dict]]:
         """Google Tìm kiếm qua Gemini. Chỉ trả nguồn mà Google thực sự gửi về."""
         body = {"contents": [{"role": "user", "parts": [{"text": question}]}], "tools": [{"google_search": {}}]}
+        me = (self.user_id, hash(self.keys["gemini"]))
+        if me in _no_search:
+            raise AIError("config", NO_SEARCH)
         try:
             data = self._post(agent, "gemini", GEMINI_SEARCH_MODEL, f"{config.GEMINI_BASE}/v1beta/models/{GEMINI_SEARCH_MODEL}:generateContent", {"x-goog-api-key": self.keys["gemini"]}, body, tries=2)
         except _TryNext as exc:
             if exc.error.kind == "config":  # Google đã ngừng model này với key mới; model đời sau chỉ tra web ở gói trả phí
-                raise AIError("config", "Google không còn cho key miễn phí này tra web.") from exc
+                _no_search.add(me)
+                raise AIError("config", NO_SEARCH) from exc
             raise exc.error
         text, _, tin, tout = _gemini_text(data)
         self._log(agent, "gemini", GEMINI_SEARCH_MODEL, True, "tìm web", tin, tout)

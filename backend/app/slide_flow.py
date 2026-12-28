@@ -909,7 +909,7 @@ class SlideRunner(Runner):
                         if exc.kind in ("budget", "auth"):
                             raise
                         notes_.append(f"Không tra cứu được web: {exc}")
-                        searched = "phần tra web thì đang trục trặc"
+                        searched = "Google không cho key miễn phí này tra web" if exc.kind == "config" else "phần tra web thì đang trục trặc"
                 else:
                     searched = "phần tra web đang tắt"
                     notes_.append("Tra cứu web đang tắt hoặc chưa có key Gemini.")
