@@ -13,7 +13,7 @@ import json
 import logging
 import re
 
-from . import agents, ai, chay_code, docx_engine, hoat_canh_ghep, khung_sach, kho_hinh, quy_tac, slide_layout, slide_pptx, slide_style, sources
+from . import agents, ai, chay_code, docx_engine, hieu_y, hoat_canh_ghep, khung_sach, kho_hinh, lam_lai, quy_tac, slide_layout, slide_pptx, slide_style, sources
 from .agents import I, S, arr, enum, obj
 from .db import File, Job, Session
 from .sources import norm
@@ -47,7 +47,7 @@ PART_FAILS = 5      # số lần được chia nhỏ và viết lại trước k
 PART_ROOM = 12000   # dư cho 8 slide cả phần suy nghĩ; quá mức này là đang viết lặp
 CHANGES = dict(sua=arr(obj(so=I, slide=SLIDE)), them=arr(obj(sau=I, slide=SLIDE)), xoa=arr(I))
 REVIEW = obj(nhan_xet_chung=S, van_de=arr(obj(muc_do=enum("nghiem_trong", "nen_sua"), so=I, van_de=S, cach_sua=S)), **CHANGES)
-REVISE = obj(["sua", "them", "xoa", "tra_loi"], tra_loi=S, ghi_nho=S, khong_lam_duoc={"type": "boolean"}, hinh_moi=arr(PICTURE), **CHANGES)
+REVISE = obj(["sua", "them", "xoa", "tra_loi"], **agents.REVISED, hinh_moi=arr(PICTURE), **CHANGES)
 
 KINDS_HELP = """CÁC DẠNG SLIDE (kieu) và trường đi kèm. Trường không dùng thì bỏ hẳn.
 - mo_dau: tieu_de là tên bài đầy đủ kèm số bài; phu là môn, lớp, bộ sách. Không có kiến thức.
@@ -396,6 +396,7 @@ YÊU CẦU CỦA GIÁO VIÊN
 - hinh_moi: khi giáo viên muốn cắt thêm hoặc cắt lại bài tập, code, hướng dẫn từ SGK. Cắt thêm thì ma mới (chưa dùng) và có slide dùng tới; cắt lại thì giữ ma cũ. anh là thứ tự ảnh trang SGK ở trên. {CUT_RULES}
 - tra_loi: một hoặc hai câu nói với giáo viên đã đổi những gì.
 - Slide kieu "hoat_canh" là hoạt cảnh dựng sẵn: không sửa được bên trong, không tự viết thêm; chỉ xoa khi giáo viên bảo bỏ.
+{agents.WHOLE}
 {agents.LEARN}
 {HOW}
 {problem}"""
@@ -658,6 +659,8 @@ MORE = "Chỉ màu đổi, bố cục và nội dung giữ nguyên. Muốn trang
 
 
 class SlideRunner(Runner):
+    MADE = ("slide", "dan_y", "viet", "y_chinh", "chu_de", "hinh", "trang", "van_ban", "brief", "sources", "review", "da_dung", "hoat_canh", "cham", "giao_an", "phong_cach_truoc")
+
     def run(self):
         self._check()
         d = self.data
@@ -673,9 +676,15 @@ class SlideRunner(Runner):
         if "robot" not in d:
             d["robot"] = self._first_robot()
             self._set()
+        self.start_over()
         if d.get("revision"):
             self._set(status="REVISING", error=None)
-            if not self.revise_slides():
+            try:
+                changed = self.revise_slides()
+            except lam_lai.StartOver:
+                self.start_over(True)
+                return self.run()
+            if not changed:
                 self._set(status="WAITING_APPROVAL", error=None)
                 return
         else:
@@ -905,7 +914,15 @@ class SlideRunner(Runner):
 
     def _outline(self, texts, images, plan) -> dict:
         spec = self.data["spec"]
-        first = outline(self.gw, self._told(), texts, images, plan, self._lesson(spec))
+        lesson = self._lesson(spec)
+        first = outline(self.gw, self._told(), texts, images, plan, lesson)
+        off = lambda: lam_lai.off_topic(self.data, [r["tieu_de"] for r in first["dan_y"]])
+        if off():
+            wrong = self.data["lam_lai"]["ten_cu"]
+            self._note("Dàn ý vẫn lạc sang bài cũ, đang lập lại")
+            first = outline(self.gw, self._told(), texts, images, plan, f"{lesson}\n\nLẦN TRƯỚC bạn vẫn lập dàn ý về “{wrong}”. Đó là bài SAI. Lần này chỉ viết về “{spec['ten_bai']}”.")
+            if off():
+                raise ai.AIError("output", f"AI vẫn viết về “{wrong}” thay vì “{spec['ten_bai']}” nên đội không giao bản này. Kẹp trang SGK của đúng bài rồi nhắn làm lại giúp nô tài ạ.")
         first["dan_y"] = [r for r in first["dan_y"] if r["tieu_de"].strip()]
         if first["khop_nguon"] == "khong" and (texts or images) or not (problem := thin(first["dan_y"], spec)):
             return first
@@ -945,6 +962,9 @@ class SlideRunner(Runner):
             d["slide"], _ = once([d["viet"][str(n)] for n in range(1, len(rows) + 1) if n not in missing])
             if missing:
                 d["brief"]["can_giao_vien_xac_nhan"] = [*d["brief"]["can_giao_vien_xac_nhan"], "AI chưa viết được slide: " + "; ".join(slide_layout.plain(rows[n - 1]["tieu_de"]) for n in missing)]
+            for s in d["slide"]:  # tên trên slide mở đầu lấy theo phiếu việc, không để AI tự đặt tên khác
+                if s["kieu"] == "mo_dau" and sources._lesson_key(spec_name := d["spec"]["ten_bai"])[0] and sources._lesson_key(spec_name)[1] and hieu_y._likeness(s["tieu_de"], spec_name) < 0.6:
+                    s["tieu_de"] = spec_name
             d.pop("viet")  # dàn ý giữ lại để biết câu nào tự thêm
             done["summary"] = f"{len(d['slide'])} slide: " + ", ".join(slide_layout.plain(s["tieu_de"]) for s in d["slide"] if s["kieu"] == "chia_phan")[:400]
             self._set()
@@ -1086,13 +1106,28 @@ class SlideRunner(Runner):
             d.pop("phong_cach_truoc", None)
             return self._revised(note, styled, said)
         with self.step("revise", "meo", "Sửa slide theo lời dặn") as done:
-            problem, changes, old = "", [], d["slide"]
-            for _ in range(2):
+            problem, changes, old, lacking = "", [], d["slide"], []
+            for turn in range(2):
+                kept = (new, changes, cuts, answer) if changes else None
                 answer = revise(self.gw, self._told(), old, d["y_chinh"], d.get("van_ban") or [], self._pages(), d.get("hinh") or {}, note_, problem)
+                if answer.get("lam_lai_het"):
+                    raise lam_lai.StartOver
                 cuts = self._cut(answer.get("hinh_moi") or [], d.get("trang") or [], False)
                 new, changes = apply(old, answer, d.get("hinh") or {})
                 used = {s.get("hinh") for s in new}
                 changes += [f"Cắt lại từ SGK: {v['nhan']}" for k, v in cuts.items() if k in (d.get("hinh") or {}) and k in used]
+                if not changes and kept:  # lượt hai không làm được gì hơn thì giữ kết quả lượt đầu
+                    new, changes, cuts, answer = kept
+                    break
+                if changes and not answer.get("khong_lam_duoc"):
+                    self._note("Kiểm lại xem đã làm đủ lời dặn chưa")
+                    lacking = self._lacking(note_, changes, new)
+                    if not lacking:
+                        break
+                    if not turn:
+                        self._note("Còn thiếu so với lời dặn, đang sửa tiếp")
+                        problem = f"LẦN TRƯỚC bạn sửa chưa đủ. Bản đó còn thiếu: {'; '.join(lacking)}. Lần này sửa lại từ bộ slide ở trên và làm ĐỦ mọi điều được dặn."
+                        continue
                 if changes or styled or answer.get("khong_lam_duoc"):
                     break
                 self._note("Lần sửa đầu chưa đổi được gì, đang làm lại")
@@ -1110,7 +1145,17 @@ class SlideRunner(Runner):
             self.lay_out(styled[0])
         d["bai_hoc"] = answer.get("ghi_nho") or ""
         d.pop("phong_cach_truoc", None)
-        return self._revised(note, styled + changes, " ".join(x for x in (said, answer["tra_loi"].strip()) if x))
+        short = "Đội tự kiểm lại thấy vẫn chưa làm được: " + "; ".join(lacking) if lacking and changes else ""
+        return self._revised(note, styled + changes, " ".join(x for x in (said, answer["tra_loi"].strip(), short) if x))
+
+    def _lacking(self, note, changes, slides) -> list[str]:
+        """Đọc lại bản vừa sửa xem đủ lời dặn chưa. Google bận thì bỏ qua bước này, không làm hỏng lượt sửa."""
+        try:
+            return lam_lai.met(self.gw, agents.spec_text(self._told()), note, changes, listing(slides))
+        except ai.AIError as exc:
+            if exc.kind in ("auth", "config"):
+                raise
+            return []
 
     # ---- xuất tệp ----
 

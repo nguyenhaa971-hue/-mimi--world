@@ -176,7 +176,7 @@ def test_quat_roi_thi_mimi_hoi_va_tin_sau_thanh_ban_moi(api, fake):
     rows = gesture(api, "roi", "cao")
     assert "Cáo Cam" in rows[-1]["text"] and "cần sửa chỗ nào" in rows[-1]["text"] and rows[-1]["job"]["id"] == job["id"] and rows[-1]["mau"]
     assert sum("chịu tội" in m["text"] for m in rows) == 1 and not fake.calls
-    vague = send(api, "sai hết rồi, làm lại đi")
+    vague = send(api, "sai rồi, sửa lại đi")
     assert "chưa rõ" in vague["text"] and ok(api.get(f"/api/jobs/{job['id']}"))["version"] == 1
     said = send(api, "câu 3 đề 1 cho dễ hơn")
     assert "bản 2" in said["text"]

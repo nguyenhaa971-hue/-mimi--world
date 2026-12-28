@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func
 
-from . import agents, ai, chat, config, docx_engine, exam_docx, hieu_y, hoat_canh, hoat_canh_bai, kho_hinh, quy_tac, security, slide_flow, slide_layout, slide_pptx, slide_style, sources, tri_nho, workflow
+from . import agents, ai, chat, config, docx_engine, exam_docx, hieu_y, lam_lai, hoat_canh, hoat_canh_bai, kho_hinh, quy_tac, security, slide_flow, slide_layout, slide_pptx, slide_style, sources, tri_nho, workflow
 from .db import Conversation, File, Job, JobStep, Memory, Message, Palette, Session, Setting, UsageLog, User, init_db, now
 
 COOKIE = "mimi_session"
@@ -720,7 +720,7 @@ def job_recolored(job_id: str, mau: str, kieu: str, uid: str = Depends(user_id))
     look = _look(uid, mau, kieu)
     with Session() as db:
         job = _own_job(db, uid, job_id)
-        if job.options.get("viec") != "slide" or not job.data.get("version"):
+        if job.options.get("viec") != "slide" or not job.data.get("version") or not job.data.get("slide"):
             raise HTTPException(409, "Bộ slide này chưa làm xong.")
         return slide_flow.recolored(uid, job.data, look)
 
@@ -791,9 +791,11 @@ def revise(job_id: str, body: TextIn, uid: str = Depends(user_id)):
     def change(job):
         text = body.text.strip()
         _has_version(job)
-        if chat.is_vague(text):
+        viec = job.options.get("viec") or "giao_an"
+        if chat.is_vague(text) and not lam_lai.whole(text, viec):
             raise HTTPException(400, "Đội chưa biết cần sửa chỗ nào nên chưa dám tự đoán. Bạn ghi thêm phần cần sửa và muốn sửa thành thế nào nhé, ví dụ “câu 5 sai đáp án, đúng là C”.")
-        job.data = {**{k: v for k, v in job.data.items() if k != "phan_hoi"}, "revision": text, "revisions": job.data.get("revisions", []) + [text]}
+        asked = job.data.get("revisions", [])
+        job.data = {**{k: v for k, v in job.data.items() if k != "phan_hoi"}, "revision": lam_lai.with_last(text, asked), "loi_goc": text, "revisions": asked + [text]}
         job.finished_at = None
     _move(uid, job_id, ("WAITING_APPROVAL", "COMPLETED", "PAUSED", "FAILED"), "REVISING", change)
     workflow.submit(job_id)

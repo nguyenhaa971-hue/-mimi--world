@@ -293,7 +293,8 @@ def _content(slots: dict, names: dict) -> str:
     return "\n".join(f"<<{k} · {names.get(k, '')}>>\n{v}" for k, v in slots.items())
 
 
-REVISED = dict(tra_loi=S, khong_lam_duoc={"type": "boolean"}, ghi_nho=S)
+REVISED = dict(tra_loi=S, khong_lam_duoc={"type": "boolean"}, lam_lai_het={"type": "boolean"}, ghi_nho=S)
+WHOLE = """- lam_lai_het: true CHỈ khi lời giáo viên cho thấy cả bản này sai từ gốc (soạn nhầm bài, nhầm chủ đề, sai hầu hết nội dung) nên vá vài chỗ là vô ích. Khi đó để trống phần sửa, đội sẽ soạn lại từ đầu. Giáo viên chỉ chê một vài chỗ thì không đặt."""
 LEARN = """- ghi_nho: nhận xét cho thấy một ý thích hoặc lỗi sẽ gặp lại ở bài khác thì rút ra MỘT câu ngắn để lần sau làm đúng ngay, chỉ dựa trên lời giáo viên, không nhắc tên bài hay số câu. Nhận xét chỉ đúng cho riêng bài này thì để trống."""
 
 
@@ -326,6 +327,7 @@ Cách trả về:
 - Muốn sửa đúng mà phải có số liệu, tên, đề bài hay nội dung chỉ giáo viên biết thì KHÔNG tự nghĩ ra: khong_lam_duoc là true và tra_loi là một câu hỏi ngắn hỏi đúng điều còn thiếu. Kiến thức thêm vào phải có trong hồ sơ kiến thức hoặc lời giáo viên.
 - chu_co_san: khi phải đổi chữ có sẵn của mẫu. cu chép nguyên một dòng trong danh sách trên, moi là cả dòng sau khi sửa, để trống nếu muốn bỏ dòng.
 - tra_loi: một hoặc hai câu nói với giáo viên đã đổi những gì, giọng bình thường. khong_lam_duoc là true khi không sửa được gì; khi đó tra_loi nói rõ vì sao. Không đổi được phông chữ, cỡ chữ, lề, màu; tên giáo viên, trường, tổ lấy từ trang Cài đặt.
+{WHOLE}
 {LEARN}
 {'- phieu: phiếu học tập có phải đổi thì trả về trọn phiếu mới, không đổi thì bỏ trường này.' + chr(10) + WORKSHEET_RULES if worksheet_ else ''}
 {problem}"""
