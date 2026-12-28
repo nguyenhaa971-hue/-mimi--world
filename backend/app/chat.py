@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from datetime import timedelta
 
-from . import agents, ai, anh_flow, docx_engine, exam_bank, exam_flow, hieu_y, hoat_canh_ghep, kho_hinh, slide_style, tri_nho, workflow
+from . import agents, ai, anh_flow, docx_engine, exam_bank, exam_flow, hieu_y, hoat_canh_ghep, kho_hinh, lam_lai, slide_style, tri_nho, workflow
 from .agents import I, S, arr, enum, obj
 from .db import File, Job, Message, Session, Setting, now
 from .sources import norm
@@ -96,7 +96,8 @@ def _afresh(user_id, text, jobs, history, profile) -> dict | None:
     job = _latest(old, history)
     if not job:
         return None
-    if not number(text):  # “làm lại slide cho ngắn hơn”: có lời dặn cụ thể về bộ đang nói tới thì là sửa bộ đó
+    named = hieu_y.renamed(text, lam_lai.names(job.data))
+    if not number(text) and not named:  # “làm lại slide cho ngắn hơn”: có lời dặn cụ thể về bộ đang nói tới thì là sửa bộ đó
         rest = REMAKE.sub(" ", norm(text))
         look = slide_style.read(text, True, kho_hinh.looks(user_id))
         rest = REMAKE.sub(" ", norm(look["con_lai"])) if look else rest
@@ -105,6 +106,8 @@ def _afresh(user_id, text, jobs, history, profile) -> dict | None:
     spec = spec_of(job)
     count = re.search(r"\b(\d{1,2}) (?:slides?|trang slide)\b", re.sub(r"\bbai \d+", " ", norm(text)))
     asked = {**{k: spec.get(k, v) for k, v in (("loai", "bai_hoc"), ("ten_bai", ""), ("mon", ""), ("lop", ""), ("cap", ""), ("bo_sach", ""), ("so_tiet", 0), ("phut_moi_tiet", 45))}, "yeu_cau_them": text.strip(), "cau_hoi": "", "so_slide": int(count[1]) if count else 0}
+    if named:
+        asked["ten_bai"] = named
     return start_slides(user_id, text, asked, profile, [x["id"] for x in job.options.get("sources") or []],
                         f"{ACCEPTED}Nô tài cho đội soạn một bộ slide {asked['ten_bai']} mới từ đầu, bố cục khác bộ trước. Bộ cũ vẫn giữ nguyên. Lần sau nếu chỉ cần đổi màu bộ đang có, hoàng thượng nhắn “đổi màu cam” là xong ngay, không tốn lượt AI.")
 
@@ -301,8 +304,19 @@ def _correct(user_id, text, jobs, history, profile) -> dict | None:
     waiting = _waiting(jobs)
     job = next((j for j in waiting if j.id in shown), None) or next((j for j in [_latest(jobs, history)] if j and j.id in shown), None) or (waiting[0] if len(waiting) == 1 else None)
     if not job or not (changed := hieu_y.corrections(text, job)):
-        return None
+        return _redo(user_id, text, job, jobs, history)
     return _amend(user_id, job, changed, text)
+
+
+def _redo(user_id, text, job, jobs, history) -> dict | None:
+    """“Bài 19: câu lệnh rẽ nhánh if mà, làm lại đi”, “sai bài rồi”: bản vừa giao phải soạn lại từ đầu. Đủ rõ nên không cần hỏi AI."""
+    if not job or not _editable(job) or job is not _latest(jobs, history) or _names_other(text, job):
+        return None
+    viec = job.options.get("viec") or "giao_an"
+    named = viec in hieu_y.LESSONS and hieu_y.renamed(text, lam_lai.names(job.data))
+    if not named and (not lam_lai.whole(text, viec) or viec == "slide" and remake(text)):  # “làm lại slide đi” là làm thêm một bộ khác
+        return None
+    return _revise(user_id, job, text, "")
 
 
 def _amend(user_id, job, changed, text) -> dict | None:
@@ -670,16 +684,21 @@ def _recolor(user_id, text, jobs, history, profile) -> dict | None:
 def _revise(user_id, job, text, meaning, asked=None) -> dict:
     from fastapi import HTTPException
     from . import main
-    if is_vague(text) and is_vague(meaning or text):
+    viec = job.options.get("viec") or "giao_an"
+    redo = lam_lai.wanted(text, viec, job.data)
+    if not redo and is_vague(text) and is_vague(meaning or text):
         again = bool(asked and asked.data.get("hoi_sua"))
         return {**question_for(job, "Nô tài hiểu là bản này chưa ưng, nhưng chưa biết sai chỗ nào nên không dám tự đoán." if not again else "Nô tài vẫn chưa rõ phải sửa chỗ nào ạ. Chỉ cần nói số câu hoặc tên mục, ví dụ “câu 5 sai đáp án, đúng là C”."), "job": job.id}
     # Lời của giáo viên là chính; tin quá ngắn (“ừ sửa đi”) thì kèm ý AI ghép từ các câu trước
-    note = text if len(text.split()) > 12 or not meaning or norm(meaning) in norm(text) else meaning if norm(text) in norm(meaning) or len(text.split()) < 5 else f"{text}\n({meaning})"
+    note = text if redo or len(text.split()) > 12 or not meaning or norm(meaning) in norm(text) else meaning if norm(text) in norm(meaning) or len(text.split()) < 5 else f"{text}\n({meaning})"
     before = job.data["version"]
     try:
         main.revise(job.id, main.TextIn(text=note[:4000]), user_id)
     except HTTPException as exc:
         return {"text": f"Bẩm hoàng thượng, nô tài chưa cho sửa “{job.title}” được. {exc.detail}", "job": job.id}
+    if redo:
+        name = hieu_y.renamed(text, lam_lai.names(job.data)) if viec in hieu_y.LESSONS else ""
+        return {"text": f"Nô tài biết lỗi rồi ạ! Đội sẽ đọc lại lời dặn, rà xem bản {before} sai ở đâu, rồi soạn lại từ đầu{f' đúng “{name}”' if name else ''}, không vá vào bản cũ. Xong sẽ ra bản {before + 1} riêng, bản {before} vẫn giữ nguyên để hoàng thượng so sánh.", "job": job.id}
     return {"text": f"Tuân lệnh hoàng thượng! Nô tài đang cho đội sửa “{job.title}”. Sửa xong sẽ ra bản {before + 1} riêng, bản {before} vẫn giữ nguyên để hoàng thượng so sánh.", "job": job.id}
 
 

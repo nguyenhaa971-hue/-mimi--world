@@ -12,7 +12,7 @@ import re
 import zipfile
 from datetime import timedelta
 
-from . import agents, ai, chuong_trinh, docx_engine, exam_bank, exam_cover, exam_docx, exam_mix, quy_tac, sources
+from . import agents, ai, chuong_trinh, docx_engine, exam_bank, exam_cover, exam_docx, exam_mix, quy_tac, sources, lam_lai
 from .agents import I, S, arr, enum, obj
 from .db import File, Session, now
 from .sources import norm
@@ -211,9 +211,15 @@ class ExamRunner(Runner):
         if "spec" not in d:
             self._set(status="PLANNING", error=None)
             self.accept()
+        self.start_over()
         if d.get("revision"):
             self._set(status="REVISING", error=None)
-            if not self.revise_exam():
+            try:
+                changed = self.revise_exam()
+            except lam_lai.StartOver:
+                self.start_over(True)
+                return self.run()
+            if not changed:
                 self._set(status="WAITING_APPROVAL", error=None)
                 return
         else:
@@ -246,6 +252,26 @@ class ExamRunner(Runner):
             place = " ".join(x for x in (spec["mon"], f"lớp {spec['lop']}" if spec["lop"] else "") if x)
             done["summary"] = ", ".join(x for x in (what, name_of(spec) if spec["viec"] != "tron_de" or spec["dot"] else "", place) if x)
             self._set(title=f"{VIEC[spec['viec']]} {name_of(spec) if spec['dot'] or spec['ten_ki'] else ''} ({place or spec['so_ma']})".replace("  ", " ")[:300], question=None)
+
+    @property
+    def MADE(self):
+        made = ("de", "de_nhap", "lay", "the_thuc", "review", "sources", "cham", "da_soat", "kiem")
+        return {"ma_tran": (*made, "matran", "ke_hoach"), "de_cuong": (*made, "de_cuong", "nguon", "bai_on", "ke_hoach")}.get(self.options["viec"], made)  # làm lại đề thì ma trận vẫn đúng, giữ nguyên
+
+    def _about(self) -> str:
+        spec = self.data["spec"]
+        return f"{VIEC[spec['viec']]} {name_of(spec)}, môn {spec['mon']} lớp {spec['lop']}. Phạm vi: {'; '.join(spec['pham_vi']) or 'theo ma trận, phân phối chương trình'}"
+
+    def _take_orders(self) -> None:
+        """Yêu cầu của đề được máy đọc để đếm câu, nên lời rà lỗi để riêng. Chỉ thêm lời dặn lấy câu từ đề cương, vì điều đó đổi cách làm."""
+        k, spec = self.data["lam_lai"], self.data["spec"]
+        self.data["brief"] = {"can_giao_vien_xac_nhan": list(self.data.get("luu_y") or [])}
+        for x in (*k["truoc"], k["loi"]):
+            if spec["viec"] == "de_thi" and exam_bank.wants(x) and not exam_bank.wants(spec["yeu_cau_them"]):
+                spec["yeu_cau_them"] = f"{spec['yeu_cau_them']}\n{x}".strip()
+
+    def _wishes(self) -> str:
+        return "\n".join(x for x in (self.data["spec"]["yeu_cau_them"], lam_lai.orders(self.data)) if x)
 
     # ---- tệp của giáo viên trong Thư viện ----
 
@@ -326,7 +352,7 @@ class ExamRunner(Runner):
         d, spec = self.data, self.data["spec"]
         with self.step("research", "tho", "Tìm ma trận của bạn trong Thư viện") as done:
             notes, own = [], self._pick("ma_tran")
-            asked = bool(re.search(r"\b(tu (tao|ra|lap|lam|soan)|ma tran moi|lam moi|khong (dung|theo) ma tran)\b", norm(spec["yeu_cau_them"]))) and not spec["tep"]
+            asked = bool(re.search(r"\b(tu (tao|ra|lap|lam|soan)|ma tran moi|lam moi|khong (dung|theo) ma tran)\b", norm(spec["yeu_cau_them"]))) and not spec["tep"] or bool(d.get("lam_lai"))  # bị trả về thì đừng chép lại đúng ma trận cũ
             if own and not (asked and self.options["viec"] == "ma_tran"):
                 mx = exam_docx.read_matrix(docx_engine.open_docx(self._content(own[0])))
                 mx["nguon"] = own[1]
@@ -392,7 +418,7 @@ class ExamRunner(Runner):
         prompt = f"""Lập ma trận và bản đặc tả đề kiểm tra {name_of(spec)}, môn {spec['mon']} lớp {spec['lop']}, năm học {spec['nam_hoc']}, thời gian {spec['phut']} phút.
 {('Bộ sách: ' + spec['bo_sach']) if spec['bo_sach'] else ''}
 Phạm vi giáo viên nêu: {'; '.join(spec['pham_vi']) or 'chưa nêu, tự xác định theo phân phối chương trình'}
-Yêu cầu của giáo viên: {spec['yeu_cau_them'] or 'không'}
+Yêu cầu của giáo viên: {self._wishes() or 'không'}
 {('Giáo viên đã dặn từ trước: ' + '; '.join(self.learned)) if self.learned else ''}
 
 PHÂN PHỐI CHƯƠNG TRÌNH
@@ -662,7 +688,7 @@ YÊU CẦU CỦA GIÁO VIÊN
 {self._rules()}
 
 {self._guide()}
-YÊU CẦU CỦA GIÁO VIÊN: {spec['yeu_cau_them'] or 'không có gì thêm'}
+YÊU CẦU CỦA GIÁO VIÊN: {self._wishes() or 'không có gì thêm'}
 {agents.profile_text(self.profile)}
 
 {FORM}""", images
@@ -690,7 +716,7 @@ YÊU CẦU CỦA GIÁO VIÊN: {spec['yeu_cau_them'] or 'không có gì thêm'}
             while len(made) < spec["so_de_goc"]:
                 n = min(2, spec["so_de_goc"] - len(made))
                 self._note(f"Đang viết {n} đề gốc, mỗi đề {len(plan)} câu")
-                before = "\n".join(q["hoi"][:160] for de in made for q in de.values())
+                before = "\n".join([*(q["hoi"][:160] for de in made for q in de.values()), lam_lai.used_questions(d)]).strip()
                 prompt = f"""Viết {n} đề gốc kiểm tra {name_of(spec)} môn {spec['mon']} lớp {spec['lop']}.
 
 {common}
@@ -856,7 +882,7 @@ Trường sua: mỗi câu một phần tử, de là số thứ tự đề ở tr
             goals = {r["bai"]: r["ycd"] for r in (d.get("matran") or {"dong": []})["dong"]}
             twins = quy_tac.repeated(d) if exam else []
             prompt = f"""Soát câu hỏi trước khi gửi giáo viên duyệt. Người viết là đồng nghiệp khác, hãy đọc với con mắt khắt khe.
-Môn {spec['mon']} lớp {spec['lop']}, {name_of(spec)}. Yêu cầu của giáo viên: {spec['yeu_cau_them'] or 'không có gì thêm'}
+Môn {spec['mon']} lớp {spec['lop']}, {name_of(spec)}. Yêu cầu của giáo viên: {self._wishes() or 'không có gì thêm'}
 
 {agents.skill('ra_de')}
 {('YÊU CẦU CẦN ĐẠT' + chr(10) + chr(10).join(f'- {b}: ' + ' '.join(y.split()) for b, y in goals.items())) if goals else ''}
@@ -1040,7 +1066,7 @@ CHỖ CÒN PHẢI SỬA
             schema = obj(tom_tat=arr(obj(bai=S, y=arr(S))), **{k: arr(row(SHAPES[k])) for k in kinds})
             prompt = f"""Soạn đề cương ôn tập {name_of(spec)} môn {spec['mon']} lớp {spec['lop']}.
 Các bài cần ôn: {'; '.join(d['bai_on']) or 'tự xác định theo phân phối chương trình, chỉ lấy bài dạy trước bài kiểm tra này'}
-Yêu cầu của giáo viên: {spec['yeu_cau_them'] or 'không có gì thêm'}
+Yêu cầu của giáo viên: {self._wishes() or 'không có gì thêm'}
 
 {agents._sources(texts)}
 {'Kèm theo là ảnh các trang SGK của những bài trên.' if images else ''}
@@ -1054,6 +1080,7 @@ Yêu cầu của giáo viên: {spec['yeu_cau_them'] or 'không có gì thêm'}
 - Số câu hỏi: {', '.join(f'{k} {count[k]} câu' for k in kinds)}, chia đều cho các bài, từ dễ đến khó. id lần lượt là {', '.join(f'{exam_docx.ID[k]}1 đến {exam_docx.ID[k]}{count[k]}' for k in kinds)}.
 - bai: bài của câu hỏi. muc: 0 biết, 1 hiểu, 2 vận dụng. Điểm trong y_cham để 0.
 
+{f'CÂU CỦA BẢN BỊ TRẢ VỀ, không viết lại y như vậy{chr(10)}{old}' if (old := lam_lai.used_questions(d)) else ''}
 {FORM}"""
             answer = agents_json(self.gw, "meo", prompt, schema, images)
             sets, plan, dropped = {}, [], 0
@@ -1293,11 +1320,14 @@ NHẬN XÉT CỦA GIÁO VIÊN
 - Muốn sửa đúng mà phải biết điều chỉ giáo viên mới biết (câu nào, số liệu nào, theo tài liệu nào) thì KHÔNG tự nghĩ ra: khong_lam_duoc là true và tra_loi là một câu hỏi ngắn hỏi đúng điều đó.
 {how}
 - tra_loi: một hoặc hai câu nói với giáo viên đã đổi những gì, giọng bình thường. khong_lam_duoc là true khi không sửa được gì; khi đó tra_loi nói rõ vì sao. Không đổi được phông chữ, cỡ chữ, lề: phần này theo đề mẫu trong Thư viện.
+{agents.WHOLE}
 {agents.LEARN}"""
         schema = obj(["sua", "tra_loi"], sua=obj([], **fix_shape(plan)), **agents.REVISED, **extra)
         good, problem, broken, changes, said = {}, "", [], [], ""
         for attempt in range(2):
             answer = agents_json_step(self, "Sửa theo nhận xét của bạn" if not attempt else "Làm lại phần sửa chưa đạt", base + problem, schema)
+            if answer.get("lam_lai_het") and not answer.get("doi_ma_tran"):
+                raise lam_lai.StartOver
             said = answer["tra_loi"].strip()
             self.data["bai_hoc"] = answer.get("ghi_nho") or ""
             if answer.get("doi_ma_tran") and not outline:
