@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from . import slide_style
+from .cong_cu import TEN as CONG_CU
 from .slide_dang import Dang, lines_of
 from .slide_layout import BODY_MIN, H, NAVY, NHAT, TRANG, VANG, W, XANH, Page, plain, width
 
@@ -59,7 +60,7 @@ class TheoTep(Dang):
 
     def _needs_room(self):
         s = self.s
-        return s["kieu"] in ("bang", "so_sanh", "hinh_sgk", "so_do") or bool(self._cut()) or self._wide_code() or len(s.get("y") or []) > 3
+        return s["kieu"] in ("bang", "so_sanh", "hinh_sgk", "so_do", *CONG_CU) or bool(self._cut()) or self._wide_code() or len(s.get("y") or []) > 3
 
     # ---- nền và họa tiết của tệp ----
 

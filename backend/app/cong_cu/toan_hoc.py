@@ -690,10 +690,13 @@ _BASE, _END = 0xF0000, chr(0x100000)
 _HIDDEN = re.compile(r"([\U000F0000-\U000FFFFF]+)\U00100000")
 
 
+GIU = ("code", "ket_qua", "bieu_do", "ban_do", "dong_tg", "bai_nghe")  # không phải văn bản có công thức
+
+
 def an(value):
     """“cho $x^2$” → “cho ” + chuỗi kí tự riêng. Dùng được cho cả dict, list."""
     if isinstance(value, dict):
-        return {k: v if k in ("code", "ket_qua", "loi_thoai") else an(v) for k, v in value.items()}
+        return {k: v if k in GIU else an(v) for k, v in value.items()}
     if isinstance(value, list):
         return [an(v) for v in value]
     if not isinstance(value, str) or "$" not in value and "\\" not in value:
@@ -716,6 +719,10 @@ def roi(text: str) -> list[tuple[str, str]]:
     if at < len(text) or not out:
         out.append(("chu", text[at:]))
     return out
+
+
+def co_an(text: str) -> bool:
+    return _END in text
 
 
 def tra(value):

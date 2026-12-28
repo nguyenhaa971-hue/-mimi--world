@@ -14,6 +14,7 @@ from functools import lru_cache
 from PIL import Image, ImageChops, ImageFont
 
 from . import config, slide_style
+from .cong_cu import TEN as CONG_CU, bai_nghe, toan_hoc
 
 W, H = 20.0, 11.25
 XANH, NAVY, LA, DO, VANG, NHAT, TRANG = "004AAD", "0F0D4A", "007A3F", "A91D2E", "FFEEAB", "F3F7FD", "FFFFFF"
@@ -31,6 +32,7 @@ KINDS = {
     "mo_dau": "Mở đầu", "chia_phan": "Chia phần", "tinh_huong": "Tình huống", "cau_hoi": "Câu hỏi", "khai_niem": "Khái niệm", "vi_du": "Ví dụ, code", "so_do": "Sơ đồ",
     "quy_trinh": "Các bước", "bang": "Bảng", "so_sanh": "So sánh", "hinh_sgk": "Hình trong SGK", "nhiem_vu": "Nhiệm vụ thực hành", "ghi_nho": "Ghi nhớ", "ket_thuc": "Kết thúc",
 }
+ALL = {**KINDS, **CONG_CU}  # cả các dạng dựng bằng công cụ của môn học (cong_cu)
 ROBOTS = ("chao", "suy_nghi", "giai_thich", "dat_cau_hoi", "lap_trinh", "chuc_mung", "huong_dan", "thong_bao", "tam_biet")
 PROPS = ("may_tinh", "muc_tieu", "bong_den", "sach", "dung", "sai")
 USUAL = {"mo_dau": "chao", "chia_phan": "giai_thich", "tinh_huong": "suy_nghi", "cau_hoi": "dat_cau_hoi", "khai_niem": "thong_bao", "vi_du": "lap_trinh", "nhiem_vu": "huong_dan", "ghi_nho": "chuc_mung", "ket_thuc": "tam_biet"}
@@ -70,7 +72,35 @@ def runs(text: str) -> list[dict]:
         at = m.end()
     if at < len(text):
         out.append({"t": text[at:]})
-    return out or [{"t": ""}]
+    return _formulas(out) or [{"t": ""}]
+
+
+def _formulas(rows: list[dict]) -> list[dict]:
+    """Tách công thức (đã đánh dấu bằng toan_hoc.an) thành đoạn riêng. Công thức viết hỏng thì để nguyên chữ, phần tự kiểm sẽ báo."""
+    out = []
+    for r in rows:
+        for kind, text in toan_hoc.roi(r["t"]):
+            if kind == "chu":
+                out.append({**r, "t": text})
+            elif toan_hoc.loi(text):
+                out.append({**r, "t": f"${text}$"})
+            else:
+                out.append({**r, "t": toan_hoc.phang(text), "ct": text, "kh": list(toan_hoc.khung(text))})
+    return out
+
+
+def run_width(r: dict, bold: bool, mono: bool) -> float:
+    return r["kh"][0] if r.get("ct") else width(r["t"], bold, mono)
+
+
+def tall_of(lines: list[list[dict]], size: float, lead=1.25) -> float:
+    """Chiều cao (inch) của các dòng. Dòng có phân số, căn, mũ thì cao hơn dòng chữ."""
+    return sum(line_step(line, lead) for line in lines) * size * lead / 72
+
+
+def line_step(line: list[dict], lead=1.25) -> float:
+    boxes = [r["kh"] for r in line if r.get("ct")]
+    return max(1.0, (max(0.95, *(b[1] for b in boxes)) + max(0.3, *(b[2] for b in boxes)) + 0.1) / lead) if boxes else 1.0
 
 
 def plain(text: str) -> str:
@@ -83,21 +113,27 @@ def wrap(line: list[dict], room: float, size: float, bold: bool, mono: bool) -> 
     for r in line:
         code = mono or r.get("k") == "code"
         # đoạn code ngắn trong câu thì không bẻ đôi: “n % 2 == 0” phải nằm trọn một dòng
-        for word in [r["t"]] if code and not mono and len(r["t"]) <= 26 else re.findall(r"\s+|\S+", r["t"]) or [""]:
-            w = width(word, bold, code) * unit
-            if used + w > room and not word.isspace() and now and used:
+        for word in [r["t"]] if r.get("ct") or code and not mono and len(r["t"]) <= 26 else re.findall(r"\s+|\S+", r["t"]) or [""]:
+            w = (r["kh"][0] if r.get("ct") else width(word, bold, code)) * unit
+            glued = now and now[-1].get("ct") and re.fullmatch(r"[.,;:?!)]+", word)  # dấu câu đi liền sau công thức
+            if used + w > room and not word.isspace() and now and used and not glued:
                 _trim(now)
                 lines.append(now)
                 now, used = [], 0.0
             if word.isspace() and not now and not mono:
                 continue
             wide = wide or w > room
-            if now and now[-1].get("k") == r.get("k") and now[-1].get("c") == r.get("c"):
+            if now and not r.get("ct") and not now[-1].get("ct") and now[-1].get("k") == r.get("k") and now[-1].get("c") == r.get("c"):
                 now[-1]["t"] += word
             else:
                 now.append({**r, "t": word})
             used += w
     return [*lines, now], wide
+
+
+def _colored(r: dict, color: str, mono=False) -> dict:
+    out = {"t": r["t"], "c": color, **({"m": 1} if mono or r.get("k") == "code" else {})}
+    return {**out, "ct": r["ct"], "kh": r["kh"], "ml": toan_hoc.mathml(r["ct"])} if r.get("ct") else out
 
 
 def _trim(line):
@@ -134,7 +170,7 @@ class Page:
                 rows, over = wrap(p, room * 0.97, size, bold, mono)
                 wide = wide or over
                 lines.append(rows)
-            tall = sum(map(len, lines)) * size * lead / 72 + gap * size / 72 * (len(paras) - 1)
+            tall = sum(tall_of(rows, size, lead) for rows in lines) + gap * size / 72 * (len(paras) - 1)
             broken = mono and any(len(rows) > 1 for rows in lines)  # dòng code bị bẻ đôi thì học sinh chép sai
             if tall <= high + 0.02 and not wide and not broken:
                 break
@@ -144,7 +180,7 @@ class Page:
             size -= 1
         colors = ON_DARK if dark else ON_LIGHT
         base = TRANG if dark and color == NAVY else color
-        done = [[[{"t": r["t"], "c": r.get("c") or colors.get(r.get("k"), base), **({"m": 1} if mono or r.get("k") == "code" else {})} for r in row] for row in rows] for rows in lines]
+        done = [[[_colored(r, r.get("c") or colors.get(r.get("k"), base), mono) for r in row] for row in rows] for rows in lines]
         item = {"loai": "chu", "x": x, "y": y, "w": w, "h": h, "le": pad, "co": size, "dong": lead, "cach": gap * size, "can": align, "neo": anchor, "dam": bold, "doan": done, "cao": tall, "ten": name}
         if title:
             item["tieu_de"] = True
@@ -280,7 +316,7 @@ class Page:
         s = float(size)
         while True:
             fitted = [wrap(runs(r), (w - 1.15) * 0.97, s, True, False) for r in rows]
-            tall = [max(0.8, len(lines) * s * 1.25 / 72) for lines, _ in fitted]
+            tall = [max(0.8, tall_of(lines, s)) for lines, _ in fitted]
             if sum(tall) + 0.22 * (len(rows) - 1) <= h and not any(wide for _, wide in fitted):
                 break
             if s - 1 < BODY_MIN:
@@ -524,7 +560,7 @@ class Page:
         rows = -(-len(choices) // cols)
         gap = 0.4
         cw, ch = (w - gap * (cols - 1)) / cols, min(1.9, (h - gap * (rows - 1)) / rows)
-        room = lambda s: all(len(wrap(runs(c), (cw - 1.5) * 0.97, s, True, False)[0]) * s * 1.25 / 72 <= ch - 0.1 for c in choices)
+        room = lambda s: all(tall_of(wrap(runs(c), (cw - 1.5) * 0.97, s, True, False)[0], s) <= ch - 0.1 for c in choices)
         size = next((s for s in range(BODY_MAX, BODY_MIN - 1, -1) if room(s)), BODY_MIN)
         for n, c in enumerate(choices):
             cx, cy = x + (n % cols) * (cw + gap), y + (n // cols) * (ch + gap)
@@ -625,7 +661,7 @@ class Page:
         gap = 0.75
         w = (18.4 - gap * (n - 1)) / n
         top, high = 3.7, 5.6
-        fits = lambda s: all((lambda g: not g[1] and len(g[0]) * s * 1.25 / 72 <= high - 1.5)(wrap(runs(r), (w - 0.6) * 0.97, s, True, False)) for r in rows)
+        fits = lambda s: all((lambda g: not g[1] and tall_of(g[0], s) <= high - 1.5)(wrap(runs(r), (w - 0.6) * 0.97, s, True, False)) for r in rows)
         size = next((s for s in range(BODY_MAX, BODY_MIN - 1, -1) if fits(s)), BODY_MIN)
         for i, r in enumerate(rows):
             x, color = 0.8 + i * (w + gap), (XANH, NAVY)[i % 2]
@@ -659,7 +695,7 @@ class Page:
         floor = w / cols * 0.55
         share = [floor + (w - floor * cols) * n / sum(need) for n in need]
         for size in range(38, 21, -1):
-            tall = [max(len(wrap(runs(cell), (cw - 0.4) * 0.97, size, True, False)[0]) for cell, cw in zip(r, share)) * size * 1.25 / 72 + 0.34 for r in grid]
+            tall = [max(tall_of(wrap(runs(cell), (cw - 0.4) * 0.97, size, True, False)[0], size) for cell, cw in zip(r, share)) + 0.34 for r in grid]
             if sum(tall) <= room and not any(wrap(runs(cell), (cw - 0.4) * 0.97, size, True, False)[1] for r in grid for cell, cw in zip(r, share)):
                 break
         else:
@@ -671,7 +707,7 @@ class Page:
         for n, r in enumerate(grid):
             top_row = bool(head) and n == 0
             colors = ON_DARK if top_row else ON_LIGHT
-            cells.append([[[{"t": x["t"], "c": colors.get(x.get("k"), TRANG if top_row else NAVY), **({"m": 1} if x.get("k") == "code" else {})} for x in line] for line in wrap(runs(cell), (cw - 0.4) * 0.97, size, True, False)[0]] for cell, cw in zip(r, share)])
+            cells.append([[[_colored(x, colors.get(x.get("k"), TRANG if top_row else NAVY)) for x in line] for line in wrap(runs(cell), (cw - 0.4) * 0.97, size, True, False)[0]] for cell, cw in zip(r, share)])
         self.items.append({"loai": "bang", "x": x, "y": top, "w": w, "h": sum(tall), "cot": share, "hang": tall, "o": cells, "co": size, "dau": bool(head), "nen": [XANH, NHAT, XANH], "ten": "Bảng"})
 
     def so_sanh(self):
@@ -773,11 +809,27 @@ class Page:
         if self.s.get("phu"):
             self.text(self.s["phu"], 2.0, 8.65, 16.0, 1.2, 44, 26, align="c", anchor="m", name="Lời chúc")
 
+    # ---- công cụ của môn học: đồ thị, bản đồ, dòng thời gian, bài nghe ----
+
+    def _area(self, chip):
+        """Vẽ phần đầu trang, trả về vùng còn lại cho nội dung."""
+        self.heading(chip)
+        return 0.8, 2.5, 18.4, 7.5
+
+    def bieu_do(self):
+        self._tool()
+
+    ban_do = dong_tg = bai_nghe = bieu_do
+
+    def _tool(self):
+        from .cong_cu import slide
+        slide.ve(self)
+
     # ---- tự kiểm ----
 
     def check(self):
         """Chữ và hình không được ra ngoài vùng an toàn, không được đè lên nhau."""
-        solid = [i for i in self.items if i["loai"] in ("chu", "hinh", "bang")]
+        solid = [i for i in self.items if i["loai"] in ("chu", "hinh", "bang", "bieu_do", "am_thanh")]
         for i in solid:
             if i["x"] < 0.3 or i["y"] < 0.15 or i["x"] + i["w"] > W - 0.3 or i["y"] + i["h"] > H - 0.15:
                 self.faults.append(f"{i['ten']}: ra ngoài vùng an toàn")
@@ -794,7 +846,7 @@ def ink(i) -> tuple[float, float, float, float]:
     """Vùng thật sự có chữ, vì khung chữ thường rộng hơn chữ bên trong."""
     if i["loai"] != "chu":
         return i["x"], i["y"], i["x"] + i["w"], i["y"] + i["h"]
-    wide = max((sum(width(r["t"], i["dam"], bool(r.get("m"))) for r in line) * i["co"] / 72 for p in i["doan"] for line in p), default=0)
+    wide = max((sum(run_width(r, i["dam"], bool(r.get("m"))) for r in line) * i["co"] / 72 for p in i["doan"] for line in p), default=0)
     x = i["x"] + {"l": i["le"], "c": (i["w"] - wide) / 2, "r": i["w"] - i["le"] - wide}[i["can"]]
     y = i["y"] + {"t": i["le"], "m": (i["h"] - i["cao"]) / 2}[i["neo"]]
     return x, y, x + wide, y + i["cao"]
@@ -880,7 +932,7 @@ def flow(page: Page, x0, y0, w, h):
     for i in order:  # một cỡ chữ chung cho cả sơ đồ
         cx, cy, ww, hh = place[i]
         sizes[i] = (ww * 0.6, hh * 0.5) if nodes[i]["kieu"] == "dieu_kien" else (ww * 0.94, hh * 0.94)  # hình thoi chỉ rộng ở giữa
-    fits = lambda s: all(not wide and len(lines) * s * 1.25 / 72 <= sizes[i][1] for i in order for lines, wide in [wrap(runs(nodes[i]["chu"]), sizes[i][0] * 0.97, s, True, False)])
+    fits = lambda s: all(not wide and tall_of(lines, s) <= sizes[i][1] for i in order for lines, wide in [wrap(runs(nodes[i]["chu"]), sizes[i][0] * 0.97, s, True, False)])
     size = next((s for s in range(38, 19, -1) if fits(s)), 20)
     for l in links:
         a, b = l["tu"], l["den"]
@@ -942,7 +994,7 @@ def asset_size(name: str) -> tuple[int, int]:
 def tidy(slides: list[dict], deck: dict) -> list[dict]:
     """Bổ sung slide mở đầu, kết thúc; chọn robot vừa phải; đánh số phần. Không đổi nội dung kiến thức."""
     from . import hoat_canh, hoat_canh_bai
-    out = [copy.deepcopy(s) for s in slides if (s.get("kieu") in KINDS or s.get("kieu") == hoat_canh.KIEU and hoat_canh_bai.find(s.get("ma"))) and (s.get("tieu_de") or "").strip()]
+    out = [copy.deepcopy(s) for s in slides if (s.get("kieu") in ALL or s.get("kieu") == hoat_canh.KIEU and hoat_canh_bai.find(s.get("ma"))) and (s.get("tieu_de") or "").strip()]
     if not any(s["kieu"] == "mo_dau" for s in out[:4]):  # câu hỏi khởi động có thể đứng trước tên bài
         out.insert(0, {"kieu": "mo_dau", "tieu_de": deck.get("ten_bai") or "Bài học", "ghi_chu": ""})
     if out[-1]["kieu"] != "ket_thuc":
@@ -969,6 +1021,15 @@ def split(slide: dict) -> list[dict] | None:
     """Slide quá đầy thì tách đôi theo ý, theo hàng của bảng. Không bỏ chữ nào."""
     if slide["kieu"] in ("cau_hoi", "so_do", "so_sanh"):
         return None
+    if slide["kieu"] in CONG_CU:
+        rows = (slide.get("dong_tg") or {}).get("moc") or []
+        if slide["kieu"] != "dong_tg" or len(rows) < 5:
+            return None
+        a, b, half = copy.deepcopy(slide), copy.deepcopy(slide), -(-len(rows) // 2)
+        a["dong_tg"]["moc"], b["dong_tg"]["moc"] = rows[:half], rows[half:]
+        a["y"], a["cau_hoi"], b["ghi_chu"] = [], "", ""  # câu hỏi khai thác đứng ở slide sau, khi đã thấy đủ các mốc
+        b["tieu_de"] = re.sub(r" \(tiếp\)$", "", slide["tieu_de"]) + " (tiếp)"
+        return [a, b]
     for key in ("hang", "y"):
         rows = slide.get(key) or []
         if len(rows) >= 2 and (key == "hang") == (slide["kieu"] == "bang"):
@@ -1059,7 +1120,7 @@ def compose(slides: list[dict], deck: dict) -> tuple[list[dict], list[dict], lis
         form_of = DANG.get(look["kieu"], Page)
     draw = lambda slide: form_of(slide, deck, len(done) + 1).draw()
     back = slide_style.dye(backdrop(look), look)
-    todo, done, scenes, faults, seen = [(s, 0) for s in tidy(slides, deck)], [], [], [], {}
+    todo, done, scenes, faults, seen = [(s, 0) for s in tidy(toan_hoc.an(slides) if deck.get("cong_thuc") else slides, deck)], [], [], [], {}
     for s, _ in todo:  # lần thứ mấy gặp dạng này, để đổi bố cục khi dạng slide lặp lại
         form = (s["kieu"], bool(s.get("lua_chon")), bool(s.get("code"))) if s["kieu"] == "cau_hoi" else s["kieu"]
         s["_lan"] = seen[form] = seen.get(form, -1) + 1
@@ -1094,7 +1155,7 @@ def compose(slides: list[dict], deck: dict) -> tuple[list[dict], list[dict], lis
             again = Page(_bare(s), deck, len(done) + 1).draw()
             if not again.faults:
                 s, page = again.s, again
-        done.append({k: v for k, v in s.items() if k not in ("_lan", "_mon", "_canh")})
+        done.append(toan_hoc.tra({k: v for k, v in s.items() if k not in ("_lan", "_mon", "_canh")}))
         scenes.append({"kieu": s["kieu"], "tieu_de": plain(s["tieu_de"]), "ghi_chu": notes(s), "khoi": slide_style.dye(page.items, look), "nen": back})
         faults += [{"so": len(done), "loi": f} for f in dict.fromkeys(page.faults)]
     return done, scenes, faults
@@ -1102,7 +1163,12 @@ def compose(slides: list[dict], deck: dict) -> tuple[list[dict], list[dict], lis
 
 def notes(s: dict) -> str:
     """Phần ghi chú cho giáo viên: lời dẫn và đáp án. Đáp án không hiện trên slide câu hỏi."""
-    rows = [(s.get("ghi_chu") or "").strip()]
+    rows = [toan_hoc.thanh_chu(toan_hoc.tra(s.get("ghi_chu") or "")).strip()] if s.get("ghi_chu") and toan_hoc.co_an(s["ghi_chu"]) else [(s.get("ghi_chu") or "").strip()]
     if (s.get("dap_an") or "").strip():
         rows.append(f"Đáp án: {plain(s['dap_an']).strip()}")
+    if s["kieu"] == "bai_nghe":
+        try:
+            rows.append("Lời thoại bài nghe:\n" + "\n".join(bai_nghe.loi_thoai(bai_nghe.chuan(s.get("bai_nghe") or {}))))
+        except ValueError:
+            pass  # phần vẽ slide đã báo lỗi này
     return "\n\n".join(r for r in rows if r)

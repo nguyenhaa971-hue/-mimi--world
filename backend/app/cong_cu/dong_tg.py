@@ -91,7 +91,7 @@ def ve(page, rows, x, y, w, h):
                 over = spots[a][0] + cw + 0.2 - spots[b][0]
                 if over > 0:
                     cw -= over
-    fits = lambda s: all((lambda g: not g[1] and len(g[0]) * s * 1.25 / 72 <= room - 0.4)(L.wrap(L.runs(r["viec"]), (cw - 0.5) * 0.97, s, True, False)) for r in rows)
+    fits = lambda s: all((lambda g: not g[1] and L.tall_of(g[0], s) <= room - 0.4)(L.wrap(L.runs(r["viec"]), (cw - 0.5) * 0.97, s, True, False)) for r in rows)
     size = next((s for s in range(36 if n > 3 else 44, 19, -1) if fits(s)), 20)
     for k, (r, (left, top, below)) in enumerate(zip(rows, spots)):
         cx, color = x + step * (k + 0.5), (L.XANH, L.NAVY)[k % 2]

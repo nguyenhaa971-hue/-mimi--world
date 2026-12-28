@@ -192,11 +192,19 @@ def _am(bn, bao):
     return np.concatenate([np.zeros(int(rate * 0.4), np.float32), *sound, np.zeros(int(rate * 0.6), np.float32)]), rate
 
 
+def khoa(bn: dict) -> str:
+    """Tên tệp mp3 của bài này: lời, giọng, nhịp không đổi thì tên không đổi."""
+    return hashlib.sha256(json.dumps([[r["so"], r["noi"]] for r in bn["loi"]] + [bn["nhip"], 1], ensure_ascii=False).encode()).hexdigest()[:24]
+
+
+def tep(key: str) -> Path:
+    return config.DATA_DIR / "bai-nghe" / f"{key}.mp3"
+
+
 def tao(bn: dict, bao=lambda text: None) -> tuple[bytes, float]:
     """(tệp mp3, số giây). Bài đã thu rồi thì lấy lại, không thu lần nữa."""
-    key = hashlib.sha256(json.dumps([[r["so"], r["noi"]] for r in bn["loi"]] + [bn["nhip"], 1], ensure_ascii=False).encode()).hexdigest()[:24]
-    folder = config.DATA_DIR / "bai-nghe"
-    path = folder / f"{key}.mp3"
+    path = tep(khoa(bn))
+    folder = path.parent
     if path.is_file():
         data = path.read_bytes()
         return data, len(data) * 8 / 64000
