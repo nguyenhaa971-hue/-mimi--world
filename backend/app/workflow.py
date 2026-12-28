@@ -1326,7 +1326,7 @@ class Runner:
                 outputs.append((f"Phiếu học tập - {base}", worksheet.build(d["worksheet"], d["spec"]), "phieu"))
             made = [h for h in d.get("hinh") or [] if h.get("dac_ta")]
             sounds, silent = self._sounds([(h["nhan"], h["dac_ta"]) for h in made if h["loai"] == "bai_nghe"])
-            d["nhac"] = [*(d.get("cong_cu_loi") or []), *(f"“{h['nhan']}”: {x}" for h in made for x in h.get("ghi") or []), *([f"{silent}."] if silent else []), *(x for h in made if (x := cong_cu.nhac_lai(h["loai"], h["dac_ta"], f"“{h['nhan']}”")))]
+            d["nhac"] = [*(d.get("cong_cu_loi") or []), *cong_cu.con_thieu(d["spec"], {h["loai"] for h in made}), *(f"“{h['nhan']}”: {x}" for h in made for x in h.get("ghi") or []), *([f"{silent}."] if silent else []), *(x for h in made if (x := cong_cu.nhac_lai(h["loai"], h["dac_ta"], f"“{h['nhan']}”")))]
             self._check()
             with Session.begin() as db:
                 version = 1 + max([v for (v,) in db.query(File.version).filter_by(job_id=self.id, kind="output")], default=0)

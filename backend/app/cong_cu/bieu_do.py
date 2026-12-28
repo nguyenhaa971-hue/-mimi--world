@@ -483,7 +483,9 @@ def _data(s, kind):
     if kind == "ket_hop":
         if len(rows) < 2:
             raise LoiBieuDo("biểu đồ kết hợp cần ít nhất hai dãy số")
-        line = [n for n, r in enumerate(rows) if r.get("la_duong")] or [len(rows) - 1]
+        heat = lambda r: re.search(r"(?i)nhiệt độ|°\s*C|độ C", f"{r.get('ten') or ''} {r.get('don_vi') or ''}")
+        warm = [n for n, r in enumerate(rows) if heat(r)]  # biểu đồ khí hậu: nhiệt độ là đường, lượng mưa là cột, dù đặc tả viết ngược
+        line = warm if 0 < len(warm) < len(rows) else [n for n, r in enumerate(rows) if r.get("la_duong")] or [len(rows) - 1]
         if len(line) == len(rows):
             raise LoiBieuDo("biểu đồ kết hợp cần ít nhất một dãy vẽ cột")
         for n in line:

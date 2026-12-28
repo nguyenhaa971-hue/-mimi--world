@@ -44,6 +44,22 @@ def cho(spec: dict, them: str = "") -> list[str]:
     return [k for k in (CONG_THUC, *TEN) if k in (have | want) - no]
 
 
+def doi(spec: dict) -> list[str]:
+    """Những món giáo viên nhắc đích danh trong lời nhờ: phải có trong bài, không có thì phải nói ra."""
+    want, _ = nhac(spec.get("yeu_cau_them") or "")
+    return [k for k in TEN if k in want and co(spec, k)]
+
+
+def con_thieu(spec: dict, made) -> list[str]:
+    """Lời báo về món giáo viên đã nhờ mà bài làm ra chưa có."""
+    return [f"Bạn có nhờ {TEN[k].lower()} mà bản này chưa có. Nhắn “thêm {TEN[k].lower()} …” kèm nội dung muốn thể hiện, hoặc tự làm ở trang Công cụ." for k in doi(spec) if k not in made]
+
+
+def _bat_buoc(spec: dict, where: str) -> str:
+    names = ", ".join(f"{k} ({TEN[k].lower()})" for k in doi(spec))
+    return f"\nGIÁO VIÊN ĐÃ NHỜ ĐÍCH DANH: {names}. {where} BẮT BUỘC có đủ từng loại này, mỗi loại ít nhất một." if names else ""
+
+
 def co(spec: dict, name: str) -> bool:
     return name in (spec.get("cong_cu") or ())
 
@@ -55,7 +71,7 @@ _arr = lambda items: {"type": "array", "items": items}
 _obj = lambda need, **props: {"type": "object", "properties": props, "required": need}
 _enum = lambda *v: {"type": "string", "enum": list(v)}
 MAU = {
-    "bieu_do": _obj(["dang"], dang=_enum(*bieu_do.DANG), ham=_arr(S), x_tu=N, x_den=N, diem=_arr(_obj(["x", "y"], ten=S, x=N, y=N)), nhan=_arr(S), day=_arr(_obj(["ten", "gia_tri"], ten=S, gia_tri=_arr(N), don_vi=S)), don_vi=S, truc_x=S, truc_y=S, nguon=S),
+    "bieu_do": _obj(["dang"], dang=_enum(*bieu_do.DANG), ham=_arr(S), x_tu=N, x_den=N, diem=_arr(_obj(["x", "y"], ten=S, x=N, y=N)), nhan=_arr(S), day=_arr(_obj(["ten", "gia_tri"], ten=S, gia_tri=_arr(N), don_vi=S, la_duong={"type": "boolean"})), don_vi=S, truc_x=S, truc_y=S, nguon=S),
     "ban_do": _obj(["vung"], vung=_enum(*ban_do.VUNG), nhom=_arr(_obj(["ten", "noi"], ten=S, noi=_arr(S))), diem=_arr(_obj(["ten"], ten=S, o=S)), duong=_arr(_obj(["ten", "qua"], ten=S, qua=_arr(S))), tinh_cu={"type": "boolean"}, nguon=S),
     "dong_tg": _obj(["moc"], moc=_arr(_obj(["luc", "viec"], luc=S, viec=S)), nguon=S),
     "bai_nghe": _obj(["loi"], loi=_arr(_obj(["noi"], nguoi=S, gioi=_enum("nam", "nu"), noi=S)), giong=_enum("anh", "my"), nhip=_enum(*bai_nghe.NHIP), nguon=S),
@@ -64,7 +80,7 @@ CACH = {
     "bieu_do": """bieu_do gồm dang và:
   + ham_so: ham là các biểu thức theo x viết kiểu thường ("x^2-4x+3", "(2x+1)/(x-1)", "sin(x)", "sqrt(x)"), hệ số phải là số cụ thể; x_tu, x_den nếu cần; diem là các điểm đặc biệt (ten, x, y). Máy tự vẽ đúng, tự kẻ tiệm cận.
   + diem (đo thực nghiệm): diem là các cặp x, y đo được; truc_x, truc_y ghi đại lượng kèm đơn vị; nguon.
-  + cot, thanh, cot_chong, duong, tron, mien, ket_hop (cột và đường, như lượng mưa với nhiệt độ): nhan là tên từng cột; day là từng dãy số (ten, gia_tri đủ số như nhan, don_vi); truc_x, truc_y, don_vi; nguon bắt buộc, ghi rõ lấy ở đâu ("SGK Địa lí 12, trang 45").
+  + cot, thanh, cot_chong, duong, tron, mien, ket_hop (cột và đường, như lượng mưa với nhiệt độ): nhan là tên từng cột; day là từng dãy số (ten, gia_tri đủ số như nhan, don_vi); truc_x, truc_y, don_vi; ở ket_hop ghi la_duong true cho dãy vẽ đường (nhiệt độ, tốc độ tăng), dãy còn lại vẽ cột; nguon bắt buộc, ghi rõ lấy ở đâu ("SGK Địa lí 12, trang 45").
   Số liệu CHỈ lấy từ tài liệu nguồn hoặc lời giáo viên, chép đúng từng số. Nguồn không có số liệu thì KHÔNG làm biểu đồ số liệu.""",
     "ban_do": """ban_do gồm vung (viet_nam, dong_nam_a, chau_a, chau_au, chau_phi, bac_mi, nam_mi, chau_dai_duong, the_gioi) và:
   + nhom: các vùng tô cùng màu (ten là chú giải; noi là tên tỉnh, vùng kinh tế của Việt Nam, hoặc tên nước);
@@ -107,7 +123,7 @@ def dang_slide(spec: dict) -> str:
         return ""
     extra = {"bieu_do": "", "ban_do": "", "dong_tg": "", "bai_nghe": " y là các câu hỏi nghe hiểu (tối đa 5), dap_an là đáp án. Lời thoại do máy ghi vào phần ghi chú, không để trên slide."}
     rows = [f"- {k}: nhan; tieu_de; {CACH[k]}{extra[k] or ' cau_hoi hoặc y (tối đa 3 ý) để khai thác hình.'}" for k in tools]
-    return "\nCÔNG CỤ CỦA MÔN NÀY, cũng là dạng slide, dùng khi bài thật sự cần (thường 1 đến 4 slide):\n" + "\n".join(rows)
+    return "\nCÔNG CỤ CỦA MÔN NÀY, cũng là dạng slide, dùng khi bài thật sự cần (thường 1 đến 4 slide):\n" + "\n".join(rows) + _bat_buoc(spec, "Cả bộ slide")
 
 
 DAU = "CÔNG THỨC của việc này viết bằng LaTeX"
@@ -140,7 +156,7 @@ def phan_giao_an(spec: dict, moi=False) -> tuple[dict, str]:
     if "bai_nghe" in tools:
         item["properties"]["bai_nghe"]["properties"] |= {"cau_hoi": _arr(S), "dap_an": S}
     how = "\n".join(f"  - {CACH[k]}{' cau_hoi là câu hỏi nghe hiểu, dap_an là đáp án.' if k == 'bai_nghe' else ''}" for k in tools)
-    return {"cong_cu": _arr(item)}, how
+    return {"cong_cu": _arr(item)}, how + ("" if moi else _bat_buoc(spec, "Mảng cong_cu"))
 
 
 def lay(raw: list, start=1) -> tuple[list[dict], list[str]]:

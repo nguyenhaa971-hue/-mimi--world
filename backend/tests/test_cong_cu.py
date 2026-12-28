@@ -318,3 +318,27 @@ def test_ten_diem_khong_de_len_do_thi():
     assert bd["ten"] == "Đồ thị y = x² − 4x + 3" and bd["y"][0] == -2  # có chỗ ghi tên đỉnh
     spots = bieu_do._cho_ten(bd, 380, 235, 12)
     assert spots[0][0] == "BELOW" and spots[2][0] == "RIGHT" and spots[2][2] < 0 and spots[3][0] == "LEFT"
+
+
+def test_nho_ban_do_ma_dan_y_thieu_thi_lap_lai_va_bao(api, fake):
+    from test_de_thi import send
+    plain = [s("mo_dau", "Bài 5. An toàn thông tin", phu="Địa lí 7"), s("cau_hoi", "Vì sao?", cau_hoi="Tại sao?", dap_an="Vì thế."), s("khai_niem", "Khí hậu", y=["Nóng ẩm"]), s("ghi_nho", "Nhớ", y=["Một", "Hai"])]
+    full = [*plain[:3], s("ban_do", "Vùng Tây Bắc", ban_do=DO, y=["Chỉ vị trí."]), plain[3]]
+    add(api, "source", "SGK Địa lí 7.pdf", make_book(), "Địa lí", "7")
+    now = {"rows": plain}
+
+    def answers(kind, prompt, body):
+        if kind == "slide_plan" and "LẦN TRƯỚC dàn ý không có slide dạng ban_do" in prompt and now.get("nghe"):
+            now["rows"] = full
+        return slide_answers(now["rows"], [])(kind, prompt, body)
+    fake.answers = answers
+    job = wait(api, send(api, "làm slide bài 5 địa lí 7, có bản đồ")["job"]["id"])
+    assert job["status"] == "WAITING_APPROVAL" and any("nhờ bản đồ mà bản này chưa có" in x for x in job["confirm"])
+    now["nghe"] = True
+    job = wait(api, send(api, "làm slide mới bài 5 địa lí 7, có bản đồ")["job"]["id"])
+    assert job["status"] == "WAITING_APPROVAL" and [x["kieu"] for x in now["rows"]].count("ban_do") == 1 and not any("chưa có" in x for x in job["confirm"])
+
+
+def test_khi_hau_mua_la_cot_nhiet_do_la_duong():
+    bd = cong_cu.kiem("bieu_do", {**MUA, "day": MUA["day"][::-1]})
+    assert [(r["ten"], bool(r.get("duong"))) for r in bd["loat"]] == [("Lượng mưa", False), ("Nhiệt độ", True)] and (bd["ten_y"], bd["ten_y2"]) == ("mm", "°C")

@@ -974,6 +974,13 @@ class SlideRunner(Runner):
             if off():
                 raise ai.AIError("output", f"AI vẫn viết về “{wrong}” thay vì “{spec['ten_bai']}” nên đội không giao bản này. Kẹp trang SGK của đúng bài rồi nhắn làm lại giúp nô tài ạ.")
         first["dan_y"] = [r for r in first["dan_y"] if r["tieu_de"].strip()]
+        lack = lambda: [k for k in cong_cu.doi(spec) if k not in {r["kieu"] for r in first["dan_y"]}]
+        if gone := lack():
+            self._note("Dàn ý còn thiếu món bạn nhờ, đang lập lại")
+            again = outline(self.gw, self._told(), texts, images, plan, f"{lesson}\n\nLẦN TRƯỚC dàn ý không có slide dạng {', '.join(gone)} mà giáo viên đã nhờ. Lần này phải có, kieu ghi đúng tên dạng đó.")
+            again["dan_y"] = [r for r in again["dan_y"] if r["tieu_de"].strip()]
+            if len(gone) > sum(k not in {r["kieu"] for r in again["dan_y"]} for k in gone) and len(again["dan_y"]) >= min(4, len(first["dan_y"])):
+                first = again
         if first["khop_nguon"] == "khong" and (texts or images) or not (problem := thin(first["dan_y"], spec)):
             return first
         self._note("Dàn ý còn thiên về chép sách, đang nghĩ thêm câu hỏi gợi mở")
@@ -1236,7 +1243,7 @@ class SlideRunner(Runner):
             self._late_wish()
             scenes, faults = self._compose()
             sounds, silent = self._sounds([((s["bai_nghe"] or {}).get("ten") or slide_layout.plain(s["tieu_de"]), s["bai_nghe"]) for s in d["slide"] if s["kieu"] == "bai_nghe" and s.get("bai_nghe")])
-            d["nhac"] = [x for n, s in enumerate(d["slide"], 1) if s["kieu"] in cong_cu.TEN and (x := cong_cu.nhac_lai(s["kieu"], s.get(s["kieu"]) or {}, f"Slide {n}"))]
+            d["nhac"] = cong_cu.con_thieu(d["spec"], {s["kieu"] for s in d["slide"]}) + [x for n, s in enumerate(d["slide"], 1) if s["kieu"] in cong_cu.TEN and (x := cong_cu.nhac_lai(s["kieu"], s.get(s["kieu"]) or {}, f"Slide {n}"))]
             content = slide_pptx.build(scenes, spec["ten_bai"], {**self._images(scenes), **{f"am:{k}": v[1] for k, v in sounds.items()}}, d["phong_cach"])
             if problems := slide_pptx.verify(content, scenes):  # tệp hỏng thì không giao
                 raise ValueError("Tệp PowerPoint chưa đạt: " + "; ".join(problems[:3]))
