@@ -11,7 +11,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
-from ..sources import norm
+from ..chu import norm
 
 DU_LIEU = Path(__file__).parent / "du_lieu"
 VUNG = {  # tên, khung nhìn [tây, nam, đông, bắc]

@@ -448,7 +448,7 @@ def _job(job: Job, full=False, steps=()):
         d = job.data
         out |= {
             "viec": job.options.get("viec") or "giao_an", "request": job.request, "options": job.options, "answers": d.get("answers", []), "spec": d.get("spec"), "sources": d.get("sources"),
-            "confirm": (d.get("brief") or {}).get("can_giao_vien_xac_nhan", []), "review": d.get("review"), "doi_chieu": d.get("doi_chieu"), "phong_cach": {k: d["phong_cach"].get(k) for k in ("mau", "kieu", "rieng")} if d.get("phong_cach") else None, "anh": d.get("anh", []),
+            "confirm": [*(d.get("brief") or {}).get("can_giao_vien_xac_nhan", []), *(d.get("nhac") or [])], "review": d.get("review"), "doi_chieu": d.get("doi_chieu"), "phong_cach": {k: d["phong_cach"].get(k) for k in ("mau", "kieu", "rieng")} if d.get("phong_cach") else None, "anh": d.get("anh", []),
             "template": {k: d["template"][k] for k in ("file_id", "ten", "tam")} if d.get("template") else None, "revisions": d.get("revisions", []),
             "steps": [{"id": s.id, "key": s.key, "agent": s.agent, "status": s.status, "summary": s.summary, "started_at": _iso(s.started_at), "finished_at": _iso(s.finished_at)} for s in steps],
         }

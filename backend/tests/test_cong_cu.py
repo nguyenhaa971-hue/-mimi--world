@@ -1,0 +1,215 @@
+"""Công cụ theo môn: công thức, đồ thị, bản đồ, dòng thời gian, bài nghe, trong giáo án Word và slide PowerPoint."""
+import io
+import json
+import re
+
+import pytest
+from conftest import default_answers, make_book, make_template, ok, wait
+from docx import Document
+from test_mon_hoc import add
+from test_slide import output, s, slide_answers
+from test_workflow import start
+
+from app import ai, cong_cu, quy_tac, slide_layout, slide_pptx, slide_style
+from app.cong_cu import bai_nghe, ban_do, bieu_do, dong_tg, toan_hoc, word
+
+HAM = {"dang": "ham_so", "ham": ["x^2-4x+3"], "diem": [{"ten": "I", "x": 2, "y": -1}]}
+MUA = {"dang": "ket_hop", "nhan": ["1", "2", "3"], "day": [{"ten": "Lượng mưa", "gia_tri": [18, 26, 44], "don_vi": "mm"}, {"ten": "Nhiệt độ", "gia_tri": [16.4, 17, 20.2], "don_vi": "°C"}], "nguon": "SGK Địa lí 12, trang 45"}
+DO = {"vung": "viet_nam", "nhom": [{"ten": "Tây Bắc", "noi": ["Điện Biên", "Sơn La"]}], "diem": [{"ten": "Điện Biên Phủ"}], "nguon": "SGK"}
+MOC = {"moc": [{"luc": "13/3/1954", "viec": "Mở màn chiến dịch"}, {"luc": "7/5/1954", "viec": "Toàn thắng"}], "nguon": "SGK Lịch sử 12"}
+NGHE = {"loi": [{"nguoi": "Tom", "gioi": "nam", "noi": "Hi, Lan. How are you?"}, {"nguoi": "Lan", "gioi": "nu", "noi": "I'm fine, thanks."}], "nguon": "MIMI tự soạn"}
+VI_DU = {"bieu_do": HAM, "ban_do": DO, "dong_tg": MOC, "bai_nghe": NGHE}
+
+
+@pytest.fixture(autouse=True)
+def thu_gia(monkeypatch):
+    """Bài thử không tải bộ giọng: thu giả, chỉ kiểm đường đi của tệp mp3."""
+    monkeypatch.setattr(bai_nghe, "tao", lambda bn, bao=None: (b"ID3" + bai_nghe.khoa(bn).encode(), 5.0))
+
+
+# ---------- chọn công cụ ----------
+
+@pytest.mark.parametrize("mon, dan, want", [
+    ("Tin học", "", []), ("Tin học", "thêm biểu đồ cột, công thức tính tổng", []), ("Tin học", "thêm dòng thời gian", ["dong_tg"]),
+    ("Toán", "", ["cong_thuc", "bieu_do"]), ("Vật lí", "không cần vẽ đồ thị", ["cong_thuc"]), ("Hóa học", "", ["cong_thuc", "bieu_do"]),
+    ("Tiếng Anh", "", ["bai_nghe"]), ("Lịch sử", "", ["ban_do", "dong_tg"]), ("Địa lí", "", ["bieu_do", "ban_do", "dong_tg"]), ("Ngữ văn", "", []), ("Ngữ văn", "có dòng thời gian tác giả", ["dong_tg"]), ("Ngữ văn", "vẽ bản đồ tư duy", [])])
+def test_mon_nao_cong_cu_nay(mon, dan, want):
+    assert cong_cu.cho({"mon": mon, "yeu_cau_them": dan}) == want
+
+
+def test_khong_dung_cong_cu_thi_schema_va_cau_lenh_giu_nguyen():
+    schema, spec = {"type": "object", "properties": {"kieu": {"enum": ["mo_dau"]}}}, {"mon": "Tin học", "cong_cu": []}
+    assert cong_cu.mo_rong(schema, spec) is schema and cong_cu.dang_slide(spec) == "" and cong_cu.luat(spec) == [] and cong_cu.phan_giao_an(spec) == ({}, "")
+
+
+# ---------- công thức ----------
+
+@pytest.mark.parametrize("tex, flat", [(r"x^2", "x²"), (r"\ce{H2SO4}", "H₂SO₄"), (r"\frac{1}{2}", "1/2")])
+def test_cong_thuc_ra_chu_thuong(tex, flat):
+    assert toan_hoc.phang(tex).replace(" ", "") == flat
+
+
+def test_cong_thuc_di_vong_khong_mat_va_the_thuc_khong_dung_toi():
+    text = r"Giải $x^2 - 4x + 3 = 0$ rồi viết $\ce{2H2 + O2 ->[t^o] 2H2O}$, giá 5$ và 7$"
+    hidden = toan_hoc.an({"a": text, "code": text})
+    assert toan_hoc.co_an(hidden["a"]) and hidden["code"] == text and toan_hoc.tra(hidden)["a"] == text
+    assert toan_hoc.tra(quy_tac.tidy(toan_hoc.an({"s1": text}), {}, set()))["s1"].count("$") == text.count("$")
+
+
+def test_ai_quen_nhan_doi_gach_cheo_van_doc_duoc():
+    assert toan_hoc.va(ai.parse_json(r'{"a": "$\sqrt{2} + \frac{1}{2} \cdot \Delta$", "b": "dòng 1\ndòng 2"}')) == {"a": r"$\sqrt{2} + \frac{1}{2} \cdot \Delta$", "b": "dòng 1\ndòng 2"}
+    assert ai.parse_json(r'{"a": "$\\sqrt{2}$"}') == {"a": r"$\sqrt{2}$"}
+
+
+# ---------- đặc tả sai thì từ chối, không vẽ bừa ----------
+
+@pytest.mark.parametrize("name, value", [
+    ("bieu_do", {"dang": "ham_so", "ham": ["ax^2+b"]}), ("bieu_do", {"dang": "ham_so", "ham": ["__import__('os')"]}), ("bieu_do", {**MUA, "nguon": ""}), ("bieu_do", {**MUA, "nhan": ["1", "2"]}),
+    ("dong_tg", {"moc": []}), ("bai_nghe", {"loi": []}), ("bai_nghe", {"loi": [{"noi": "Xin chào các em, hôm nay chúng ta học bài mới"}]}), ("bieu_do", {}), ("ban_do", None)])
+def test_dac_ta_sai_bi_tu_choi(name, value):
+    with pytest.raises(ValueError):
+        cong_cu.kiem(name, value)
+
+
+def test_dia_danh_la_khong_tu_dat():
+    try:
+        made = ban_do.chuan({**DO, "diem": [{"ten": "Điện Biên Phủ"}, {"ten": "Làng Không Có Thật"}]})
+    except ValueError as exc:
+        assert "Làng Không Có Thật" in str(exc)
+    else:
+        assert "Làng Không Có Thật" in " ".join(made["ghi"]) and [p["ten"] for p in made["diem"]] == ["Điện Biên Phủ"]
+
+
+def test_ham_tinh_dung():
+    f = bieu_do.ham("(2x+1)/(x-1)")
+    assert f(2) == pytest.approx(5) and bieu_do.ham("-x^2")(3) == -9
+
+
+def test_moc_xep_theo_thoi_gian():
+    assert dong_tg.nam("179 TCN") < dong_tg.nam("Thế kỉ X") < dong_tg.nam("7/5/1954")
+
+
+# ---------- giáo án Word ----------
+
+def xml(content):
+    return Document(io.BytesIO(content)).element.xml
+
+
+def giao_an(api, fake, mon, tools, text="", note=None):
+    def answers(kind, prompt, body):
+        out = default_answers(kind, prompt, body)
+        if kind == "intake":
+            out |= {"mon": mon}
+        if kind == "plan" and "cong_cu" in body["generationConfig"]["responseJsonSchema"]["properties"]:
+            out["cong_cu"] = tools
+        if kind == "write":
+            out["muc"] = [{**m, "noi_dung": m["noi_dung"] + text} for m in out["muc"]]
+        if kind == "revise" and note:
+            ids = re.findall(r"<<(s\d+) · ", prompt)
+            return note(ids, prompt)
+        return out
+    fake.answers = answers
+    add(api, "template", "mau.docx", make_template(), mon)
+    return wait(api, start(api, f"Soạn bài 5 {mon} 7"))
+
+
+def docx_of(api, job, version):
+    f = next(f for f in job["files"] if f["name"].endswith(".docx") and f["version"] == version)
+    return api.get(f"/api/files/{f['id']}/content").content
+
+
+def test_giao_an_toan_co_cong_thuc_va_do_thi_sua_duoc(api, fake):
+    job = giao_an(api, fake, "Toán", [{"loai": "bieu_do", "ten": "Đồ thị parabol", "hinh_thanh_thu": 1, "bieu_do": HAM}, {"loai": "bieu_do", "ten": "Hỏng", "hinh_thanh_thu": 1, "bieu_do": {"dang": "ham_so", "ham": ["ax+b"]}}], "\nGiải $x^2 - 4x + 3 = 0$.")
+    assert job["status"] == "WAITING_APPROVAL", job["error"]
+    body = docx_of(api, job, 1)
+    n = word.dem(body)
+    assert n["cong_thuc"] >= 1 and n["bieu_do"] == 1
+    assert "$" not in "".join(p.text for p in Document(io.BytesIO(body)).paragraphs) and "[[c" not in xml(body)
+    assert any("Hỏng" in x for x in job["confirm"])
+    assert all(cong_cu.DAU in p for k, p, _ in fake.calls if k in ("plan", "write"))
+
+
+def test_giao_an_su_co_ban_do_dong_thoi_gian(api, fake):
+    job = giao_an(api, fake, "Lịch sử", [{"loai": "ban_do", "ten": "Chiến dịch", "hinh_thanh_thu": 1, "ban_do": DO}, {"loai": "dong_tg", "ten": "Diễn biến", "hinh_thanh_thu": 9, "dong_tg": MOC}])
+    assert job["status"] == "WAITING_APPROVAL", job["error"]
+    body = docx_of(api, job, 1)
+    assert word.dem(body)["hinh"] == 1 and "Toàn thắng" in xml(body) and "Chiến dịch. Nguồn: SGK." in xml(body)
+    assert any("mốc thời gian" in x for x in job["confirm"])
+
+
+def test_giao_an_anh_co_tep_nghe_kem_theo(api, fake):
+    job = giao_an(api, fake, "Tiếng Anh", [{"loai": "bai_nghe", "ten": "At school", "hinh_thanh_thu": 1, "bai_nghe": {**NGHE, "cau_hoi": ["How is Lan?"], "dap_an": "She is fine."}}])
+    assert job["status"] == "WAITING_APPROVAL", job["error"]
+    assert "How are you?" in xml(docx_of(api, job, 1)) and "How is Lan?" in xml(docx_of(api, job, 1))
+    assert [f["name"] for f in job["files"] if f["meta"].get("vai_tro") == "bai_nghe"] == ["Bài nghe - At school.mp3"]
+
+
+def test_may_khong_thu_duoc_thi_van_giao_giao_an(api, fake, monkeypatch):
+    def fail(*_):
+        raise bai_nghe.LoiBaiNghe("máy này chưa cài được bộ đọc")
+    monkeypatch.setattr(bai_nghe, "tao", fail)
+    job = giao_an(api, fake, "Tiếng Anh", [{"loai": "bai_nghe", "ten": "At school", "hinh_thanh_thu": 1, "bai_nghe": NGHE}])
+    assert job["status"] == "WAITING_APPROVAL" and any("Chưa thu được tệp tiếng" in x for x in job["confirm"])
+
+
+def test_nho_sua_them_bo_do_thi(api, fake):
+    todo = {}
+    job = giao_an(api, fake, "Toán", [{"loai": "bieu_do", "ten": "Đồ thị parabol", "hinh_thanh_thu": 1, "bieu_do": HAM}], note=lambda ids, prompt: todo["f"](ids, prompt))
+
+    def ask(f, text, version):
+        todo["f"] = f
+        ok(api.post(f"/api/jobs/{job['id']}/revise", json={"text": text}))
+        made = wait(api, job["id"])
+        assert made["status"] == "WAITING_APPROVAL", made["error"]
+        return docx_of(api, made, version), made
+    # đổi hàm: nội dung mục giữ nguyên, chỉ đặc tả đổi
+    body, made = ask(lambda ids, p: {"muc": [], "tra_loi": "Đã đổi.", "cong_cu": [{"ma": "c1", "loai": "bieu_do", "ten": "Đồ thị mới", "bieu_do": {"dang": "ham_so", "ham": ["x^3-3x"]}}]}, "đổi đồ thị thành y = x^3 - 3x", 2)
+    assert word.dem(body)["bieu_do"] == 1 and "Đồ thị mới" in xml(body) and "Đồ thị parabol" not in xml(body)
+    # thêm một đồ thị nữa
+    body, made = ask(lambda ids, p: {"muc": [{"id": ids[1], "noi_dung": "- Xem hình\n[[moi1]]"}], "tra_loi": "Đã thêm.", "cong_cu": [{"ma": "", "loai": "bieu_do", "ten": "Đồ thị hai", "bieu_do": {"dang": "ham_so", "ham": ["2x+1"]}}]}, "thêm đồ thị y = 2x+1", 3)
+    assert word.dem(body)["bieu_do"] == 2 and "[[" not in "".join(p.text for p in Document(io.BytesIO(body)).paragraphs)
+    # bỏ đồ thị vừa thêm: không được tự hiện lại
+    body, made = ask(lambda ids, p: {"muc": [{"id": ids[1], "noi_dung": "- Không còn hình"}], "tra_loi": "Đã bỏ.", "cong_cu": []}, "bỏ đồ thị 2x+1", 4)
+    assert word.dem(body)["bieu_do"] == 1 and "Đồ thị hai" not in xml(body)
+
+
+# ---------- slide PowerPoint ----------
+
+def test_slide_co_du_bon_dang(api, fake):
+    rows = [s("mo_dau", "Bài 5. An toàn thông tin", phu="Địa lí 7"), s("tinh_huong", "Vì sao?", y=["Em nghĩ gì?"], cau_hoi="Tại sao?"),
+            s("bieu_do", "Khí hậu Hà Nội", bieu_do=MUA, y=["Tháng nào mưa nhiều nhất?"]), s("ban_do", "Vùng Tây Bắc", ban_do=DO, y=["Chỉ vị trí trên bản đồ."]),
+            s("dong_tg", "Diễn biến", dong_tg=MOC), s("bai_nghe", "Listen", bai_nghe=NGHE, y=["How is Lan?"], dap_an="She is fine."),
+            s("cau_hoi", "Giải $x^2 = 4$", dap_an="$x = \\pm 2$")]
+    fake.answers = slide_answers(rows, [])
+    add(api, "source", "SGK Địa lí 7.pdf", make_book(), "Địa lí", "7")
+    from test_de_thi import send
+    job = wait(api, send(api, "làm slide bài 5 địa lí 7, có bài nghe và công thức")["job"]["id"])
+    assert job["status"] == "WAITING_APPROVAL", job["error"]
+    prs, _ = output(api, {"files": [f for f in job["files"] if f["name"].endswith(".pptx")]})
+    slides = list(prs.slides)
+    assert sum(x.has_chart for sl in slides for x in sl.shapes) == 1
+    assert any(x._element.tag.endswith("}grpSp") for x in slides[3].shapes)
+    assert "Hi, Lan" in slides[5].notes_slide.notes_text_frame.text
+    from lxml import etree
+    assert b"oMath" in etree.tostring(slides[6]._element) and "$" not in slides[6].notes_slide.notes_text_frame.text
+    assert any(r.reltype.endswith("/audio") for r in slides[5].part.rels.values())
+    assert [f["meta"]["vai_tro"] for f in job["files"] if f["name"].endswith(".mp3")] == ["bai_nghe"]
+    assert any("Slide 3" in x and "SGK Địa lí 12" in x for x in job["confirm"])
+    scenes = ok(api.get(f"/api/jobs/{job['id']}/slides/1"))
+    assert {"bieu_do", "am_thanh"} <= {k["loai"] for x in scenes for k in x["khoi"]}
+
+
+@pytest.mark.parametrize("kieu", ["goc", "bo_tron", "so_tay", "toi_gian", "cong_nghe", "o_luoi", "mang_mau", "truyen_tranh"])
+def test_bon_dang_vua_khung_o_moi_kieu(kieu):
+    rows = [s(k, "Tiêu đề khá dài để thử chỗ xuống dòng của slide", **{k: v}, y=["Ý thứ nhất cần quan sát", "Ý thứ hai"]) for k, v in VI_DU.items()]
+    look = {**slide_style.DEFAULT, "kieu": kieu}
+    _, scenes, faults = slide_layout.compose(rows, {"ten_bai": "Bài 5", "ten_ngan": "Bài 5", "hinh": {}, "phong_cach": look, "cong_thuc": True})
+    media = {i["anh"]: slide_style.picture(slide_layout.ASSETS, i["anh"]) for x in scenes for i in x["khoi"] if i["loai"] == "hinh"} | {f"am:{i['am']}": b"ID3" for x in scenes for i in x["khoi"] if i["loai"] == "am_thanh"}
+    assert faults == [] and slide_pptx.verify(slide_pptx.build(scenes, "Bài 5", media, look), scenes) == []
+
+
+def test_schema_gui_ai_co_dang_moi_khi_can():
+    from app import slide_flow
+    spec = {"mon": "Địa lí", "cong_cu": ["bieu_do", "ban_do", "dong_tg"]}
+    out = json.dumps(cong_cu.mo_rong(slide_flow.PART, spec))
+    assert all(k in out for k in spec["cong_cu"]) and "bai_nghe" not in out and "ban_do" not in json.dumps(slide_flow.PART)

@@ -7,10 +7,12 @@ import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from functools import partial
 
 from sqlalchemy.orm.attributes import flag_modified
 
-from . import agents, ai, chuong_trinh, config, docx_engine, hieu_y, khung_sach, lam_lai, mon_hoc, muc_luc, quy_tac, sources, tri_nho, worksheet
+from . import agents, ai, chuong_trinh, config, cong_cu, docx_engine, hieu_y, khung_sach, lam_lai, mon_hoc, muc_luc, quy_tac, sources, tri_nho, worksheet
+from .cong_cu import bai_nghe, toan_hoc, word
 from .db import File, Job, JobStep, Session, Setting, now
 
 log = logging.getLogger("mimi")
@@ -312,6 +314,17 @@ class Runner:
         """Dữ liệu để lại trong lúc chờ giáo viên trả lời."""
         return self.data
 
+    def _tools(self, said=""):
+        """Chốt công cụ của môn (công thức, đồ thị, bản đồ…) cho việc này. Môn đổi thì tính lại; lời dặn sửa bài có thể thêm hoặc bớt."""
+        spec, code = self.data["spec"], mon_hoc.ma(self.data["spec"].get("mon"))
+        if self.data.get("mon_cong_cu") != code:
+            spec.pop("cong_cu", None)
+            self.data["mon_cong_cu"] = code
+        if tools := cong_cu.cho(spec, said):
+            spec["cong_cu"] = tools
+        else:
+            spec.pop("cong_cu", None)
+
     # ---- quy trình ----
 
     def run(self):
@@ -321,6 +334,7 @@ class Runner:
             self._set(status="PLANNING", error=None)
             self.intake()
         self.start_over()
+        self._tools(d.get("revision") or "")
         if d.get("revision"):
             self._set(status="REVISING", error=None)
             try:
@@ -549,7 +563,10 @@ class Runner:
                 brief["khop_nguon"] = "khong"
             self.data["brief"] = brief
             pictures = self._crop(answer.get("hinh_sgk") or [], places, script) if brief["khop_nguon"] != "khong" else []
-            self.data["hinh"] = pictures
+            parts = max(1, sum(h["loai"] == "hinh_thanh" for h in script["hoat_dong"]))
+            made, self.data["cong_cu_loi"] = cong_cu.lay(answer.get("cong_cu"))
+            made = [{**m, "thu": min(m["thu"], parts)} for m in made]
+            self.data["hinh"] = pictures + made
             exact = brief["ten_bai_chinh_xac"].strip()
             if brief["khop_nguon"] == "co" and exact and len(exact) < 200:
                 spec.pop("ten_may_doc", None)
@@ -558,7 +575,7 @@ class Runner:
             level = "sgk" if used and brief["khop_nguon"] != "khong" else "web" if web and brief["khop_nguon"] != "khong" else "khong"
             self.data["sources"] = {"muc": level, "thu_vien": used, "web": web, "ghi_chu": notes}
             where = {"sgk": "Đọc từ " + "; ".join(used), "web": f"Thư viện chưa có bài này nên tra web, {len(web)} nguồn", "khong": "Không có nguồn khớp bài này, đang dựa vào hiểu biết chung của AI"}[level]
-            done["summary"] = f"{where}. Chốt {len(brief['kien_thuc'])} ý kiến thức trọng tâm, {spec['so_tiet']} tiết." + (" Đã đối chiếu phân phối chương trình." if plan else "") + (f" Cắt {len(pictures)} hình từ SGK." if pictures else "")
+            done["summary"] = f"{where}. Chốt {len(brief['kien_thuc'])} ý kiến thức trọng tâm, {spec['so_tiet']} tiết." + (" Đã đối chiếu phân phối chương trình." if plan else "") + (f" Cắt {len(pictures)} hình từ SGK." if pictures else "") + (f" Dựng {len(made)} học liệu: {', '.join(m['nhan'] for m in made)}." if made else "")
         with self.step("script", "meo", "Chia thời gian cho từng hoạt động") as done:
             fit_minutes(script["hoat_dong"], spec["so_tiet"] * spec["phut_moi_tiet"])
             self.data["script"] = script
@@ -824,6 +841,8 @@ class Runner:
         content, slots = self._prepare()
         content = docx_engine.replace_fixed(content, slots, self.data.get("thay_chu") or {})
         own = {s["id"]: self.profile.get(s["tu_dien"], "") for s in slots if s.get("tu_dien")}
+        if cong_cu.co(self.data["spec"], cong_cu.CONG_THUC):
+            values = toan_hoc.an(values)
         values = {i: quy_tac.fence_code(quy_tac.unbreak(v)) for i, v in values.items()}
         return docx_engine.fill(content, slots, {**values, **own}, self._pictures())
 
@@ -831,9 +850,33 @@ class Runner:
         items = self.data.get("hinh") or []
         if not items:
             return {}
+        made = {h["id"]: partial(word.khoi, h["loai"], cong_cu.kiem(h["loai"], h["dac_ta"])) for h in items if h.get("dac_ta")}
         with Session() as db:
             files = {f.id: f for f in db.query(File).filter_by(job_id=self.id, kind="hinh")}
-            return {h["id"]: (files[h["file_id"]].content, files[h["file_id"]].meta["cm"]) for h in items if h["file_id"] in files}
+            return made | {h["id"]: (files[h["file_id"]].content, files[h["file_id"]].meta["cm"]) for h in items if h.get("file_id") in files}
+
+    def _sounds(self, specs: list[tuple[str, dict]]) -> tuple[dict, str]:
+        """Thu các bài nghe [(tên, đặc tả)]. Trả về {mã: (tên, mp3)} và lời báo nếu máy chưa thu được; không thu được thì vẫn giao tệp chính."""
+        out = {}
+        for title, raw in specs:
+            try:
+                bn = cong_cu.kiem("bai_nghe", raw)
+                out[bai_nghe.khoa(bn)] = (title, bai_nghe.tao(bn, self._note)[0])
+            except ValueError as exc:
+                return out, f"Chưa thu được tệp tiếng của bài nghe: {exc}. Lời thoại vẫn có đủ trong tệp"
+        return out, ""
+
+    def _sound_files(self, sounds: dict, version: int) -> list[File]:
+        out, used = [], set()
+        for title, content in sounds.values():
+            short = " ".join(re.sub(r"[^\w .,-]+", " ", title).split())[:80] or "Listening"
+            name, n = f"Bài nghe - {short}", 1
+            while name in used:
+                n += 1
+                name = f"Bài nghe - {short} {n}"
+            used.add(name)
+            out.append(File(user_id=self.user_id, kind="output", name=f"{name}{'' if version == 1 else f' (bản {version})'}.mp3", mime="audio/mpeg", size=len(content), content=content, job_id=self.id, version=version, meta={"vai_tro": "bai_nghe"}))
+        return out
 
     def _place_pictures(self, values, slots, fresh=False):
         """Hình nào AI quên đặt thì thêm vào cuối phần hình thành kiến thức tương ứng; hình đặt nhiều lần chỉ giữ lần đầu.
@@ -877,10 +920,10 @@ class Runner:
             if len(missing) > len(ids) / 3:
                 raise ai.AIError("output", f"AI bỏ trống {len(missing)}/{len(ids)} mục của mẫu. Thử lại hoặc chọn model mạnh hơn.")
             _, slots, rules, _ = self._mold()
-            values = quy_tac.tidy(values, rules, self._digital())
+            values = self._tidied(values, rules)
             self._place_pictures(values, slots, fresh=True)
             self._render(values)  # thử điền ngay để lỗi lộ ra sớm
-            done["summary"] = f"Đã viết {len(values)}/{len(ids)} mục của mẫu" + (f", dán {len(pictures)} hình cắt từ SGK" if pictures else "")
+            done["summary"] = f"Đã viết {len(values)}/{len(ids)} mục của mẫu" + (f", dán {len(pictures)} hình, học liệu" if any(h.get("dac_ta") for h in pictures) else f", dán {len(pictures)} hình cắt từ SGK" if pictures else "")
         if sheet:
             self._sheet(sheet, "Dựng phiếu học tập")
         d["slots"], d["worksheet"] = values, sheet
@@ -972,6 +1015,12 @@ class Runner:
         d = self.data
         return set(quy_tac.CODE.findall(" ".join([*d["brief"]["nang_luc_so"], d["spec"]["yeu_cau_them"], *(d.get("revisions") or []), d.get("revision") or ""])))
 
+    def _tidied(self, values: dict, rules) -> dict:
+        """Đưa lời văn về thể thức của mẫu. Công thức được che đi trong lúc đó để không bị sửa nhầm."""
+        math = cong_cu.co(self.data["spec"], cong_cu.CONG_THUC)
+        out = quy_tac.tidy(toan_hoc.an(values) if math else values, rules, self._digital())
+        return toan_hoc.tra(out) if math else out
+
     def _machine(self, values=None) -> list[dict]:
         _, slots, rules, _ = self._mold()
         return quy_tac.faults(self.data["slots"] if values is None else values, slots, rules, self._digital(), self.data["ten_muc"])
@@ -979,7 +1028,7 @@ class Runner:
     def _merge(self, fixes: dict, tidy=True):
         d = self.data
         _, slots, rules, _ = self._mold()
-        merged = {**d["slots"], **(quy_tac.tidy(fixes, rules, self._digital()) if tidy else fixes)}
+        merged = {**d["slots"], **(self._tidied(fixes, rules) if tidy else fixes)}
         self._place_pictures(merged, slots)
         self._render(merged)
         d["slots"] = merged
@@ -1102,7 +1151,7 @@ class Runner:
         """Lần cuối đưa mọi mục về đúng thể thức trước khi xuất tệp, kể cả mục không ai sửa."""
         d = self.data
         _, slots, rules, _ = self._mold()
-        d["slots"] = quy_tac.right_ranges(quy_tac.tidy(d["slots"], rules, self._digital()))
+        d["slots"] = quy_tac.right_ranges(self._tidied(d["slots"], rules))
         self._place_pictures(d["slots"], slots)
 
     def _named(self, v: dict) -> dict:
@@ -1147,22 +1196,28 @@ class Runner:
         with self.step("revise", "cao", "Sửa theo nhận xét của bạn") as done:
             problem = ""
             for _ in range(2):
-                answer = agents.revise(self.gw, d["spec"], d["brief"], d["ten_muc"], d["slots"], [x[:200] for x in shown][:150], note, d.get("worksheet"), problem, self._guide())
+                answer = agents.revise(self.gw, d["spec"], d["brief"], d["ten_muc"], d["slots"], [x[:200] for x in shown][:150], note, d.get("worksheet"), problem, self._guide(), [h for h in d.get("hinh") or [] if h.get("dac_ta")])
+                answer["muc"], tools, pictures, lost = self._graft(answer)
                 if answer.get("lam_lai_het"):
                     raise lam_lai.StartOver
                 changed = {k: v for k, v in answer["muc"].items() if _plain(v) != _plain(d["slots"].get(k, ""))}
                 by = {x[:200]: x for x in shown}
                 lines = {shown[by[c["cu"].strip("- ")]]: c["moi"].strip() for c in answer["chu"] if c["cu"].strip("- ") in by and c["moi"].strip() != by[c["cu"].strip("- ")]}
                 sheet = answer["phieu"] if answer["phieu"] and answer["phieu"] != d.get("worksheet") else None
-                if changed or lines or sheet or answer.get("khong_lam_duoc"):
+                if changed or tools or lines or sheet or answer.get("khong_lam_duoc"):
                     break
                 self._note("Lần sửa đầu chưa đổi được gì, đang làm lại")
                 problem = "\nLẦN TRƯỚC bạn trả về nội dung y như cũ hoặc sai mã mục, nên giáo án chưa đổi gì. Lần này phải sửa thật, đúng mã mục."
             swapped |= lines
             merged = {**d["slots"], **changed}
             d["thay_chu"] = swapped
+            here = set(docx_engine.PICTURE.findall("\n".join(merged.values())))  # giáo viên bảo bỏ đồ thị thì AI xóa mã của nó
+            d["hinh"] = [h for h in pictures if not h.get("dac_ta") or h["id"] in here or h in tools]
+            self._place_pictures(merged, slots)
             self._render(merged)
-            changes = [d["ten_muc"].get(k, k) for k in changed] + [f"Chữ của mẫu: “{(new or 'bỏ dòng ' + old)[:80]}”" for old, new in lines.items()] + (["Phiếu học tập"] if sheet else [])
+            if lost:
+                answer["tra_loi"] = " ".join([answer["tra_loi"].strip(), *lost]).strip()
+            changes = [f"{cong_cu.TEN[t['loai']]}: {t['nhan']}" for t in tools] + [d["ten_muc"].get(k, k) for k in changed] + [f"Chữ của mẫu: “{(new or 'bỏ dòng ' + old)[:80]}”" for old, new in lines.items()] + (["Phiếu học tập"] if sheet else [])
             done["summary"] = "Đã sửa: " + "; ".join(changes) if changes else "Chưa sửa được: " + (answer["tra_loi"].strip() or "AI không đổi gì.")
         if sheet:
             self._sheet(sheet, "Sửa phiếu học tập")
@@ -1175,6 +1230,28 @@ class Runner:
             self._set()
             return self._recheck_revision(note)
         return self._revised(note, changes, answer["tra_loi"])
+
+    def _graft(self, answer) -> tuple[dict, list[dict], list[dict], list[str]]:
+        """Học liệu giáo viên nhờ sửa hoặc thêm. Trả về (các mục đã thay mã tạm [[moi1]], món đã đổi, danh sách hình mới, lời báo món không làm được)."""
+        items = list(self.data.get("hinh") or [])
+        known = {h["id"]: n for n, h in enumerate(items) if h.get("dac_ta")}
+        done, lost, codes = [], [], {}
+        for x in answer.get("cong_cu") or []:
+            old = known.get((x.get("ma") or "").strip("[] "))
+            made, bad = cong_cu.lay([x], 1 + max([int(h["id"][1:]) for h in items if h.get("dac_ta")], default=0))
+            lost += bad
+            if old is None:
+                codes[f"moi{len(codes) + 1}"] = made[0]["id"] if made else ""
+            for m in made:
+                if old is None:
+                    items.append(m)
+                elif items[old]["dac_ta"] == m["dac_ta"]:
+                    continue
+                else:
+                    m = items[old] = {**m, "id": items[old]["id"], "thu": items[old]["thu"]}
+                done.append(m)
+        swap = lambda m: f"[[{codes[m[1]]}]]" if codes.get(m[1]) else ""
+        return {k: re.sub(r"\[\[(moi\d+)\]\]", swap, v) for k, v in answer["muc"].items()}, done, items, lost
 
     def _recheck_revision(self, note) -> bool:
         k = self.data["kiem"]
@@ -1218,14 +1295,18 @@ class Runner:
             outputs = [(f"Giáo án - {base}", lesson, "giao_an")]
             if d["worksheet"]:
                 outputs.append((f"Phiếu học tập - {base}", worksheet.build(d["worksheet"], d["spec"]), "phieu"))
+            made = [h for h in d.get("hinh") or [] if h.get("dac_ta")]
+            sounds, silent = self._sounds([(h["nhan"], h["dac_ta"]) for h in made if h["loai"] == "bai_nghe"])
+            d["nhac"] = [*(d.get("cong_cu_loi") or []), *(f"“{h['nhan']}”: {x}" for h in made for x in h.get("ghi") or []), *([f"{silent}."] if silent else []), *(x for h in made if (x := cong_cu.nhac_lai(h["loai"], h["dac_ta"], f"“{h['nhan']}”")))]
             self._check()
             with Session.begin() as db:
                 version = 1 + max([v for (v,) in db.query(File.version).filter_by(job_id=self.id, kind="output")], default=0)
+                db.add_all(self._sound_files(sounds, version))
                 for name, content, role in outputs:
                     docx_engine.open_docx(content)
                     db.add(File(user_id=self.user_id, kind="output", name=f"{name}{'' if version == 1 else f' (bản {version})'}.docx", mime=DOCX, size=len(content), content=content, job_id=self.id, version=version, meta={"vai_tro": role}))
             self._versioned(version)
-            done["summary"] = f"Bản {version}: {len(outputs)} tệp Word, chờ bạn duyệt"
+            done["summary"] = f"Bản {version}: {len(outputs)} tệp Word" + (f", {len(sounds)} tệp bài nghe mp3" if sounds else "") + ", chờ bạn duyệt"
 
 
 def versions(data: dict, upto: int | None = None) -> list[dict]:

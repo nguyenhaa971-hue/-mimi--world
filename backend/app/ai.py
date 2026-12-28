@@ -13,7 +13,8 @@ from datetime import timedelta
 import httpx
 from sqlalchemy import or_
 
-from . import config, security
+from . import config, cong_cu, security
+from .cong_cu import toan_hoc
 from .db import Session, Setting, UsageLog, now
 
 GEMINI_CHAIN = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"]
@@ -86,6 +87,11 @@ def parse_json(text: str) -> dict:
     fence = re.match(r"^```(?:json)?\s*(.*?)\s*```$", text, re.S)
     if fence:
         text = fence.group(1)
+    try:
+        json.loads(text, strict=False)
+    except json.JSONDecodeError as exc:
+        if "escape" in str(exc):  # viết "\\sqrt" mà quên nhân đôi dấu gạch chéo thì cả câu trả lời không đọc được
+            text = re.sub(r'\\(\\|["/bfnrt]|u[0-9a-fA-F]{4})|\\', lambda m: m[0] if m[1] else "\\\\", text)
     try:
         value = json.loads(text, strict=False)
     except json.JSONDecodeError:
@@ -183,6 +189,10 @@ class Gateway:
     # ---- sinh nội dung có cấu trúc ----
 
     def json(self, agent: str, system: str, prompt: str, schema: dict, images: list[tuple[str, bytes]] = (), think="low", room=ROOM, again=True, rescue=None) -> dict:
+        value = self._json(agent, system, prompt, schema, images, think, room, again, rescue)
+        return toan_hoc.va(value) if cong_cu.DAU in prompt else value  # việc có công thức LaTeX
+
+    def _json(self, agent, system, prompt, schema, images, think, room, again, rescue) -> dict:
         """again=False: câu trả lời hỏng thì báo ngay để nơi gọi chia nhỏ việc, không hỏi lại y nguyên.
         rescue(chữ dở dang) -> dict | None: nhặt lại phần dùng được trong câu trả lời hỏng."""
         provider = self.ai["provider"]

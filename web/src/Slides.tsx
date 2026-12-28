@@ -3,12 +3,14 @@ import { type CSSProperties, Fragment, type ReactNode, useEffect, useLayoutEffec
 import { contentUrl } from "./api";
 import { Fault, useData } from "./ui";
 
-interface Run { t: string; c: string; m?: number }
+/* ct, kh, ml: đoạn này là công thức, kèm khung (rộng, lên, xuống, tính theo cỡ chữ) và MathML để hiện trên web */
+interface Run { t: string; c: string; m?: number; ct?: string; kh?: [number, number, number]; ml?: string }
 interface Item {
-  loai: "khoi" | "chu" | "hinh" | "noi" | "bang"; x: number; y: number; w: number; h: number; ten: string;
+  loai: "khoi" | "chu" | "hinh" | "noi" | "bang" | "bieu_do" | "da_giac" | "am_thanh"; x: number; y: number; w: number; h: number; ten: string;
   nen: string | null | string[]; vien: string | null; day: number; dang: string; dut: boolean; bo: number;
   le: number; co: number; dong: number; cach: number; can: "l" | "c" | "r"; neo: "m" | "t"; dam: boolean; doan: Run[][][];
   id?: number; anh: string; diem: [number, number][]; mau: string; cot: number[]; hang: number[]; o: Run[][][][]; dau: boolean;
+  svg: string; vong: [number, number][][]; am: string;
 }
 /* Hiệu ứng của hoạt cảnh: [khối, kiểu, trễ, dài, đường đi…], trùng với hiệu ứng ghi trong tệp PowerPoint */
 type Effect = [number, "hien" | "an" | "mo" | "mo_di" | "phong" | "chay", number, number, ...[number, number][]];
@@ -38,17 +40,29 @@ function Block({ i }: { i: Item }) {
 }
 
 function Lines({ paras, x, y, w, h, size, line, gap, align, middle, bold }: { paras: Run[][][]; x: number; y: number; w: number; h: number; size: number; line: number; gap: number; align: Item["can"]; middle: boolean; bold: boolean }) {
-  const step = size * line, tall = paras.reduce((n, p) => n + p.length * step, 0) + gap * (paras.length - 1);
+  // dòng có phân số, căn cao hơn dòng chữ, tính y như slide_layout.line_step
+  const high = (runs: Run[]) => {
+    const boxes = runs.flatMap((r) => (r.kh ? [r.kh] : []));
+    return size * line * (boxes.length ? Math.max(1, (Math.max(0.95, ...boxes.map((b) => b[1])) + Math.max(0.3, ...boxes.map((b) => b[2])) + 0.1) / line) : 1);
+  };
+  const tall = paras.reduce((n, p) => n + p.reduce((m, l) => m + high(l), 0), 0) + gap * (paras.length - 1);
   let at = y + (middle ? (h - tall) / 2 : 0);
   const out: ReactNode[] = [];
   paras.forEach((lines, p) => {
     if (p) at += gap;
     lines.forEach((runs, l) => {
-      out.push(
+      const step = high(runs);
+      out.push(runs.some((r) => r.ml) ? (
+        <foreignObject key={`${p}-${l}`} x={x} y={at} width={w} height={step} overflow="visible">
+          <div className="math-line" style={{ height: step, justifyContent: align === "l" ? "flex-start" : align === "c" ? "center" : "flex-end", fontSize: size, fontWeight: bold ? 700 : 400 }}>
+            {runs.map((r, n) => r.ml ? <span key={n} style={{ color: hex(r.c), fontWeight: 400 }} dangerouslySetInnerHTML={{ __html: r.ml }} /> : <span key={n} style={{ color: hex(r.c) }} className={r.m ? "mono" : undefined}>{r.t}</span>)}
+          </div>
+        </foreignObject>
+      ) : (
         <text key={`${p}-${l}`} x={align === "l" ? x : align === "c" ? x + w / 2 : x + w} y={at + size * (line - 0.25)} textAnchor={align === "l" ? "start" : align === "c" ? "middle" : "end"} fontSize={size} fontWeight={bold ? 700 : 400}>
           {runs.map((r, n) => <tspan key={n} fill={hex(r.c)} className={r.m ? "mono" : undefined}>{r.t}</tspan>)}
-        </text>,
-      );
+        </text>
+      ));
       at += step;
     });
   });
@@ -81,6 +95,26 @@ function Table({ i }: { i: Item }) {
       </Fragment>;
     })}</Fragment>;
   })}</>;
+}
+
+/* Nút phát bài nghe. Ở dải slide thu nhỏ thì chỉ vẽ hình, không bấm được. */
+function Sound({ i, live }: { i: Item; live: boolean }) {
+  const player = useRef<HTMLAudioElement | null>(null), [on, setOn] = useState(false), [bad, setBad] = useState(false);
+  useEffect(() => () => player.current?.pause(), [i.am]);
+  const [cx, cy, r] = [(i.x + i.w / 2) * U, (i.y + i.h / 2) * U, (i.w / 2) * U];
+  const face = <>
+    <circle cx={cx} cy={cy} r={r} fill={hex(i.mau)} />
+    {on ? <path d={`M${cx - r * 0.32} ${cy - r * 0.4}h${r * 0.22}v${r * 0.8}h${-r * 0.22}zM${cx + r * 0.1} ${cy - r * 0.4}h${r * 0.22}v${r * 0.8}h${-r * 0.22}z`} fill="#fff" />
+      : <polygon points={`${cx - r * 0.2},${cy - r * 0.46} ${cx - r * 0.2},${cy + r * 0.46} ${cx + r * 0.52},${cy}`} fill="#fff" />}
+    {bad && <text x={cx} y={cy + r + 24} textAnchor="middle" fontSize={18} fill="#B3261E">Chưa có tệp tiếng</text>}
+  </>;
+  if (!live) return face;
+  const toggle = () => {
+    const a = player.current ??= Object.assign(new Audio(`/api/cong-cu/bai-nghe/${i.am}.mp3`), { onended: () => setOn(false), onpause: () => setOn(false), onplay: () => setOn(true) });
+    if (a.paused) a.play().then(() => setBad(false), () => setBad(true)); else a.pause();
+  };
+  return <g className="sound" role="button" tabIndex={0} aria-label={on ? "Dừng bài nghe" : "Phát bài nghe"} onClick={(e) => { e.stopPropagation(); toggle(); }}
+    onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); toggle(); } }}>{face}</g>;
 }
 
 interface Pose { on: boolean | null; fade: number; size: number; x: number; y: number }
@@ -136,7 +170,7 @@ export function Slide({ scene, label, step }: { scene: Scene; label?: string; st
   const box = useActing(scene, step);
   const part = (i: Item, n: number, body: ReactNode) => i.id === undefined ? <Fragment key={n}>{body}</Fragment> : <g key={n} data-id={i.id}>{body}</g>;
   return (
-    <svg ref={box} className="slide" viewBox={`0 0 ${20 * U} ${11.25 * U}`} role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
+    <svg ref={box} className="slide" viewBox={`0 0 ${20 * U} ${11.25 * U}`} role={label ? (scene.khoi.some((i) => i.loai === "am_thanh") ? "group" : "img") : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
       <rect width="100%" height="100%" fill="#fff" />
       {scene.nen ? scene.nen.map((i, n) => <Block key={`nen-${n}`} i={i} />) : <>
       <circle cx={18.7 * U} cy={0.5 * U} r={4.1 * U} fill={PALE} />
@@ -148,6 +182,9 @@ export function Slide({ scene, label, step }: { scene: Scene; label?: string; st
         if (i.loai === "hinh") return part(i, n, <image href={picture(i.anh)} x={i.x * U} y={i.y * U} width={i.w * U} height={i.h * U} />);
         if (i.loai === "noi") return part(i, n, <Arrow i={i} />);
         if (i.loai === "bang") return part(i, n, <Table i={i} />);
+        if (i.loai === "bieu_do") return part(i, n, <g transform={`translate(${i.x * U} ${i.y * U})`} dangerouslySetInnerHTML={{ __html: i.svg.replace('width="100%" height="100%"', `width="${i.w * U}" height="${i.h * U}"`) }} />);
+        if (i.loai === "da_giac") return part(i, n, <path fillRule="evenodd" fill={hex(i.nen as string | null)} stroke={hex(i.vien)} strokeWidth={i.vien ? i.day : 0} d={i.vong.map((r) => `M${r.map(([a, b]) => `${(i.x + a) * U} ${(i.y + b) * U}`).join("L")}Z`).join("")} />);
+        if (i.loai === "am_thanh") return part(i, n, <Sound i={i} live={!!label} />);
         return part(i, n, <Lines paras={i.doan} x={(i.x + i.le) * U} y={(i.y + i.le) * U} w={(i.w - 2 * i.le) * U} h={(i.h - 2 * i.le) * U} size={i.co} line={i.dong} gap={i.cach} align={i.can} middle={i.neo === "m"} bold={i.dam} />);
       })}
     </svg>

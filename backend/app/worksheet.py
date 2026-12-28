@@ -8,6 +8,8 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
 
+from . import cong_cu
+from .cong_cu import toan_hoc, word
 from .docx_engine import XML_BAD
 
 INK = RGBColor(0x3B, 0x2A, 0x78)
@@ -58,6 +60,8 @@ def _grid(doc, header, rows):
 
 
 def build(data: dict, spec: dict) -> bytes:
+    if cong_cu.co(spec, cong_cu.CONG_THUC):
+        data = toan_hoc.an(data)
     doc = Document()
     sec = doc.sections[0]
     sec.page_width, sec.page_height = Cm(21), Cm(29.7)
@@ -104,6 +108,7 @@ def build(data: dict, spec: dict) -> bytes:
         _para(doc, title, True, before=6, keep=True)
         for k, a in enumerate(items, 1):
             _para(doc, f"{k}. {a}" if len(items) > 1 else a, after=3)
+    word.xong(doc.element.body)
     out = io.BytesIO()
     doc.save(out)
     return out.getvalue()

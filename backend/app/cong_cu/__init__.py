@@ -110,11 +110,14 @@ def dang_slide(spec: dict) -> str:
     return "\nCÔNG CỤ CỦA MÔN NÀY, cũng là dạng slide, dùng khi bài thật sự cần (thường 1 đến 4 slide):\n" + "\n".join(rows)
 
 
+DAU = "CÔNG THỨC của việc này viết bằng LaTeX"
+
+
 def luat(spec: dict) -> list[str]:
     """Quy tắc viết công thức, nằm trong phiếu việc nên mọi lượt AI của việc đều thấy."""
     if not co(spec, CONG_THUC):
         return []
-    return ["CÔNG THỨC của việc này viết bằng LaTeX đặt giữa hai dấu $, ví dụ $x^2 - 4x + 3 = 0$, $\\frac{-b \\pm \\sqrt{\\Delta}}{2a}$, $\\vec{F} = m\\vec{a}$; phương trình, công thức hóa học viết $\\ce{2H2 + O2 ->[t^o] 2H2O}$, $\\ce{SO4^2-}$. "
+    return [f"{DAU} đặt giữa hai dấu $, ví dụ $x^2 - 4x + 3 = 0$, $\\frac{{-b \\pm \\sqrt{{\\Delta}}}}{{2a}}$, $\\vec{{F}} = m\\vec{{a}}$; phương trình, công thức hóa học viết $\\ce{{2H2 + O2 ->[t^o] 2H2O}}$, $\\ce{{SO4^2-}}$. "
             "Quy tắc này thay cho dòng “không dùng LaTeX” ở trên. Chương trình đổi thành công thức sửa được của Word, PowerPoint. Mỗi công thức mở và đóng $ trên cùng một dòng; chữ tiếng Việt để ngoài $; số đếm, đơn vị đơn giản thì viết chữ thường. Trong JSON, dấu \\ phải viết thành \\\\."]
 
 
@@ -126,6 +129,35 @@ def kiem(name: str, value) -> dict:
     if not isinstance(value, dict) or not value:
         raise ValueError(f"chưa có nội dung cho {TEN[name].lower()}")
     return _CHUAN[name](value)
+
+
+def phan_giao_an(spec: dict, moi=False) -> tuple[dict, str]:
+    """(trường JSON Schema, lời hướng dẫn) để AI đặt đồ thị, bản đồ, dòng thời gian, bài nghe vào giáo án. moi: đang sửa bài đã có."""
+    tools = [k for k in TEN if co(spec, k)]
+    if not tools:
+        return {}, ""
+    item = _obj(["loai", "ten"], **({"ma": S} if moi else {"hinh_thanh_thu": {"type": "integer"}}), loai=_enum(*tools), ten=S, **{k: copy.deepcopy(MAU[k]) for k in tools})
+    if "bai_nghe" in tools:
+        item["properties"]["bai_nghe"]["properties"] |= {"cau_hoi": _arr(S), "dap_an": S}
+    how = "\n".join(f"  - {CACH[k]}{' cau_hoi là câu hỏi nghe hiểu, dap_an là đáp án.' if k == 'bai_nghe' else ''}" for k in tools)
+    return {"cong_cu": _arr(item)}, how
+
+
+def lay(raw: list, start=1) -> tuple[list[dict], list[str]]:
+    """Kiểm từng món AI đặt cho giáo án. Trả về (các món dùng được, lời báo về món bị bỏ và lí do)."""
+    good, bad = [], []
+    for x in raw or []:
+        name = x.get("loai")
+        if name not in TEN:
+            continue
+        title = (x.get("ten") or TEN[name]).strip()[:140]
+        try:
+            made = kiem(name, {**(x.get(name) or {}), "ten": title})
+        except ValueError as exc:
+            bad.append(f"Chưa làm được {TEN[name].lower()} “{title}”: {exc}.")
+            continue
+        good.append({"id": f"c{start + len(good)}", "nhan": title, "loai": name, "thu": max(1, int(x.get("hinh_thanh_thu") or 1)), "dac_ta": {**x[name], "ten": title}, "ghi": made.get("ghi") or []})
+    return good, bad
 
 
 def nhac_lai(name: str, value: dict, where: str) -> str:
