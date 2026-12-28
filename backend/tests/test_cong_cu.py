@@ -288,3 +288,14 @@ def test_chat_co_nut_mo_cong_cu(api, fake):
     from test_de_thi import send
     said = send(api, "Vẽ đồ thị hàm số y = x^2")
     assert said["mo"]["duong"].startswith("/cong-cu/bieu_do/") and said["job"] is None and fake.calls == []
+
+
+def test_slide_bai_nghe_co_chuyen_trang_van_dung_thu_tu():
+    look = {**slide_style.DEFAULT, "kieu": "goc"}
+    _, scenes, _ = slide_layout.compose([s("bai_nghe", "Listen", bai_nghe=NGHE)], {"ten_bai": "Bài 5", "ten_ngan": "Bài 5", "hinh": {}, "phong_cach": look})
+    at = next(n for n, x in enumerate(scenes) if x["kieu"] == "bai_nghe")
+    scenes[at]["chuyen"] = "fade"
+    media = {i["anh"]: slide_style.picture(slide_layout.ASSETS, i["anh"]) for x in scenes for i in x["khoi"] if i["loai"] == "hinh"} | {f"am:{i['am']}": b"ID3" for x in scenes for i in x["khoi"] if i["loai"] == "am_thanh"}
+    from pptx import Presentation
+    tags = [e.tag.split("}")[1] for e in Presentation(io.BytesIO(slide_pptx.build(scenes, "Bài 5", media, look))).slides[at]._element]
+    assert tags.index("AlternateContent") < tags.index("timing")
