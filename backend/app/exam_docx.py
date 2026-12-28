@@ -17,7 +17,7 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt
 
-from . import exam_mix
+from . import exam_mix, mon_hoc
 from .docx_engine import XML_BAD, TemplateError, open_docx
 from .sources import norm
 
@@ -49,6 +49,8 @@ def facts(text: str) -> dict:
     out = {}
     if m := re.search(r"\b(?:lop|khoi|k|tin hoc|tin|toan|van|ly|hoa|sinh|su|dia|gdcd|anh) ?(1[0-2]|[1-9])\b", t):
         out["lop"] = m.group(1)
+    elif grade := mon_hoc.lop_trong_ten(text):
+        out["lop"] = grade
     if m := re.search(r"\b(giua|cuoi) (?:hoc )?(?:ki|ky|hk) ?(ii|i|2|1)?\b|\b(gk|ck|ghk|chk|giua hk|cuoi hk) ?(ii|i|2|1)\b", t):
         word = m.group(1) or m.group(3)
         out["dot"] = "giua" if word.startswith("g") else "cuoi"

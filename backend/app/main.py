@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func
 
-from . import agents, ai, chat, config, docx_engine, exam_docx, hieu_y, lam_lai, hoat_canh, hoat_canh_bai, kho_hinh, quy_tac, security, slide_flow, slide_layout, slide_pptx, slide_style, sources, tri_nho, workflow
+from . import agents, ai, chat, config, docx_engine, exam_docx, hieu_y, lam_lai, hoat_canh, hoat_canh_bai, kho_hinh, mon_hoc, quy_tac, security, slide_flow, slide_layout, slide_pptx, slide_style, sources, tri_nho, workflow
 from .db import Conversation, File, Job, JobStep, Memory, Message, Palette, Session, Setting, UsageLog, User, init_db, now
 
 COOKIE = "mimi_session"
@@ -102,7 +102,7 @@ def setup(body: Credentials, request: Request, res: Response):
         user = User(username=body.username.strip(), password_hash=security.hash_password(body.password))
         db.add(user)
         db.flush()
-        db.add(Setting(user_id=user.id, profile={}, ai={}, encrypted_keys={}))
+        db.add(Setting(user_id=user.id, profile={}, ai={}, encrypted_keys={}, mon={}))
         uid = user.id
     _login(res, uid)
     return {"ok": True}
@@ -219,11 +219,67 @@ def test_connection(body: TestIn, uid: str = Depends(user_id)):
     return {"models": ai.list_models(body.provider, key, body.ollama_url or conf["ollama_url"])}
 
 
+# ---------- môn học ----------
+
+def _subjects(uid) -> dict:
+    with Session() as db:
+        own = db.get(Setting, uid).mon or {}
+        count: dict[str, dict[str, int]] = {}
+        for kind, meta in db.query(File.kind, File.meta).filter(File.user_id == uid, File.kind.in_(("template", "source", "exam"))):
+            if key := mon_hoc.ma((meta or {}).get("mon")):
+                box = count.setdefault(key, {"template": 0, "source": 0, "exam": 0, "ten": mon_hoc.ten(meta["mon"])})
+                box[kind] += 1
+    now_, rest = own.get("dang_chon") or "", own.get("rieng") or {}
+    keys = list(dict.fromkeys(k for k in (*(own.get("them") or []), now_, *count, *rest) if k))
+    name = lambda k: mon_hoc.MON[k][0] if k in mon_hoc.MON else count.get(k, {}).get("ten") or (rest.get(k) or {}).get("ten") or k
+    mine = [{"ma": k, "ten": name(k), "so_tep": {x: count.get(k, {}).get(x, 0) for x in ("template", "source", "exam")}, "cach_day": (rest.get(k) or {}).get("cach_day", ""), "bo_sach": (rest.get(k) or {}).get("bo_sach", ""), "khop": [x for x in {*mon_hoc.MON, *keys} if mon_hoc.khop(k, x)]} for k in keys]
+    order = list(mon_hoc.MON)
+    mine.sort(key=lambda m: order.index(m["ma"]) if m["ma"] in order else len(order))
+    return {"dang_chon": now_, "cua_ban": mine, "tat_ca": [{"ma": k, "ten": v[0]} for k, v in mon_hoc.MON.items()]}
+
+
+class SubjectIn(BaseModel):
+    chon: str | None = Field(None, max_length=80)  # chọn môn đang dạy; môn chưa có thì thêm vào
+    bo: str | None = Field(None, max_length=80)  # bỏ khỏi danh sách một môn chưa có tệp nào
+    mon: str | None = Field(None, max_length=80)  # môn được ghi cách dạy, bộ sách
+    cach_day: str | None = Field(None, max_length=2000)
+    bo_sach: str | None = Field(None, max_length=80)
+
+
+@app.get("/api/mon")
+def subjects(uid: str = Depends(user_id)):
+    return _subjects(uid)
+
+
+@app.put("/api/mon")
+def put_subject(body: SubjectIn, uid: str = Depends(user_id)):
+    if body.bo and any(m["ma"] == mon_hoc.ma(body.bo) and any(m["so_tep"].values()) for m in _subjects(uid)["cua_ban"]):
+        raise HTTPException(409, "Môn này còn tệp trong Thư viện. Chuyển hoặc xóa các tệp đó trước.")
+    with Session.begin() as db:
+        row = db.get(Setting, uid)
+        own = dict(row.mon or {})
+        extra = {k: dict(v) for k, v in (own.get("rieng") or {}).items()}
+        if body.chon is not None and (key := mon_hoc.ma(body.chon)):
+            own |= {"dang_chon": key, "tu_luc": now().isoformat(), "them": list(dict.fromkeys([*(own.get("them") or []), key]))}
+            if key not in mon_hoc.MON and body.chon != key:
+                extra.setdefault(key, {})["ten"] = mon_hoc.ten(body.chon)
+        if body.mon and (key := mon_hoc.ma(body.mon)):
+            extra.setdefault(key, {}).update({k: v.strip() for k, v in (("cach_day", body.cach_day), ("bo_sach", body.bo_sach)) if v is not None})
+        if body.bo:
+            gone = mon_hoc.ma(body.bo)
+            own["them"] = [k for k in own.get("them") or [] if k != gone]
+            extra.pop(gone, None)
+            if own.get("dang_chon") == gone:
+                own |= {"dang_chon": "", "tu_luc": now().isoformat()}
+        row.mon = {**own, "rieng": extra}
+    return _subjects(uid)
+
+
 # ---------- thư viện ----------
 
 def _file(f: File):
     meta = dict(f.meta or {})
-    return {"id": f.id, "kind": f.kind, "name": f.name, "size": f.size, "mime": f.mime, "meta": meta, "job_id": f.job_id, "version": f.version, "created_at": _iso(f.created_at)}
+    return {"id": f.id, "kind": f.kind, "mon": mon_hoc.ma(meta.get("mon")), "name": f.name, "size": f.size, "mime": f.mime, "meta": meta, "job_id": f.job_id, "version": f.version, "created_at": _iso(f.created_at)}
 
 
 def _own_file(db, uid, file_id) -> File:
@@ -255,6 +311,7 @@ async def upload(kind: str = Form(...), mon: str = Form(""), lop: str = Form("")
 
 
 def _store(uid, kind, name, content, mon, lop):
+    mon = mon_hoc.ten(mon_hoc.cua_tep(name) or mon)  # tên tệp ghi rõ môn khác với mục đang mở thì tin tên tệp
     if kind == "auto":  # kẹp trong khung chat: tệp Word về kiểm tra vào mục Đề thi, còn lại là tài liệu
         kind = "source"
         if name.lower().endswith(".docx") and exam_docx.classify(name, content)["loai"] != "khac":
@@ -269,12 +326,12 @@ def _store(uid, kind, name, content, mon, lop):
             raise docx_engine.TemplateError("Tệp Word này không có chữ nào để làm mẫu.")
         if len(blocks) > 1200:
             raise docx_engine.TemplateError("Mẫu này quá dài. Hãy để lại một giáo án duy nhất trong tệp.")
-        mime, pages, meta = workflow.DOCX, None, {}
+        mime, pages, meta = workflow.DOCX, None, {"mon": mon}
     elif kind == "exam":
         if not name.lower().endswith(".docx"):
             raise docx_engine.TemplateError("Tệp kiểm tra phải là .docx. Nếu là .doc, mở bằng Word rồi lưu lại thành .docx.")
         mime, pages, meta = workflow.DOCX, None, exam_docx.classify(name, content)
-        if mon:
+        if mon and meta["loai"] != "quy_dinh":
             meta["mon"] = mon
         if lop:
             meta["lop"] = lop
@@ -307,6 +364,8 @@ def patch_file(file_id: str, body: FilePatch, uid: str = Depends(user_id)):
         if body.name:
             ext = f.name[f.name.rfind("."):]
             f.name = body.name.strip() if body.name.strip().lower().endswith(ext.lower()) else body.name.strip() + ext
+        if body.mon is not None:
+            body.mon = mon_hoc.ten(body.mon)
         f.meta = {**(f.meta or {}), **body.model_dump(include={"mon", "lop", "kin"} | ({"loai", "dot", "hoc_ki"} if f.kind == "exam" else set()), exclude_none=True)}
         if f.kind == "exam" and body.loai == "ma_tran" and not exam_docx.read_matrix(docx_engine.open_docx(f.content)):
             raise HTTPException(400, "Mình không đọc được bảng ma trận trong tệp này. Bảng cần có dòng Biết, Hiểu, Vận dụng dưới tên từng dạng câu.")
@@ -978,18 +1037,19 @@ def delete_talk(talk_id: str, uid: str = Depends(user_id)):
 class MemoryIn(BaseModel):
     nd: str = Field(min_length=3, max_length=300)
     loai: Literal["chung", "giao_an", "kiem_tra", "slide", "tra_cuu"] = "chung"
+    mon: str = Field("", max_length=80)  # rỗng: mọi môn
 
 
 @app.get("/api/ghi-nho")
 def memories(uid: str = Depends(user_id)):
     rows = tri_nho.rows(uid)
     names = tri_nho.titles(uid, {r.job_id for r in rows})
-    return [{"id": r.id, "nd": r.nd, "loai": r.loai, "nguon": r.nguon, "tu": r.tu, "job": {"id": r.job_id, "title": names[r.job_id]} if r.job_id in names else None, "created_at": _iso(r.created_at)} for r in rows]
+    return [{"id": r.id, "nd": r.nd, "loai": r.loai, "nguon": r.nguon, "tu": r.tu, "mon": (r.data or {}).get("mon", "") if r.loai != "tra_cuu" else "", "job": {"id": r.job_id, "title": names[r.job_id]} if r.job_id in names else None, "created_at": _iso(r.created_at)} for r in rows]
 
 
 @app.post("/api/ghi-nho")
 def add_memory(body: MemoryIn, uid: str = Depends(user_id)):
-    if not tri_nho.learn(uid, body.nd, body.loai, tu="ban"):
+    if not tri_nho.learn(uid, body.nd, body.loai, tu="ban", mon=body.mon):
         raise HTTPException(400, f"Chưa ghi được: điều này quá ngắn, đã có trong sổ, hoặc sổ đã đủ {tri_nho.LIMIT} điều.")
     return memories(uid)
 
@@ -1003,7 +1063,7 @@ def edit_memory(memory_id: str, body: MemoryIn, uid: str = Depends(user_id)):
         if row.nd != body.nd.strip():
             row.nd, row.tu = body.nd.strip(), "ban"
         row.loai = body.loai
-        row.data = tri_nho.fact(row.nd) if row.loai == "tra_cuu" else {}
+        row.data = tri_nho.about(row.nd, row.loai, body.mon)
     return memories(uid)
 
 

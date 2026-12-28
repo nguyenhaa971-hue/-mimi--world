@@ -1,14 +1,18 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { api, contentUrl, currentTalk, isActive, isImage, NEW_TALK, when, type ChatMessage, type FileItem, type JobSummary, type Settings, type TalkInfo } from "./api";
-import { ConfirmButton, Face, Fault, StatusChip, useAction, useData } from "./ui";
+import { api, contentUrl, currentTalk, isActive, isImage, NEW_TALK, when, type ChatMessage, type FileItem, type JobSummary, type Settings, type Subjects, type TalkInfo } from "./api";
+import { ConfirmButton, Face, Fault, StatusChip, SubjectPick, useAction, useData } from "./ui";
 
-const IDEAS = ["Làm 2 đề gốc cuối kì 1 lớp 6, trộn thành 8 mã đề", "Soạn bài 19 Tin học 10", "Làm slide bài 19 Tin học 10 màu cam", "Chuyển ảnh chụp hoặc PDF này sang Word", "Lập ma trận giữa kì 2 Tin học lớp 6", "Soạn đề cương ôn tập cuối kì 1 lớp 6"];
+const IDEAS_TIN = ["Làm 2 đề gốc cuối kì 1 lớp 6, trộn thành 8 mã đề", "Soạn bài 19 Tin học 10", "Làm slide bài 19 Tin học 10 màu cam", "Chuyển ảnh chụp hoặc PDF này sang Word", "Lập ma trận giữa kì 2 Tin học lớp 6", "Soạn đề cương ôn tập cuối kì 1 lớp 6"];
+
+const ideas = (mon: string) => mon === "Tin học" || !mon ? IDEAS_TIN : [`Soạn bài 5 ${mon} lớp 7`, `Làm slide bài 5 ${mon} lớp 7 màu cam`, `Làm 2 đề gốc cuối kì 1 ${mon} lớp 7, trộn thành 8 mã đề`, "Chuyển ảnh chụp hoặc PDF này sang Word", `Soạn đề cương ôn tập cuối kì 1 ${mon} lớp 7`];
 
 /* Khung trò chuyện với MIMI. Công việc giao từ đây hiện thành thẻ và tự cập nhật trạng thái thật. */
 export default function Chat({ jobs, settings, onSent, onClose, fresh, onFresh }: { fresh: ChatMessage[] | null; onFresh: () => void; jobs: JobSummary[]; settings: Settings | null; onSent: () => void; onClose: () => void }) {
   const [talk, setTalk] = useState(currentTalk);
   const history = useData<ChatMessage[]>(`/chat?phien=${encodeURIComponent(talk)}`);
   const talks = useData<TalkInfo[]>("/chat/phien");
+  const subjects = useData<Subjects>("/mon");
+  const mon = subjects.data?.cua_ban.find((s) => s.ma === subjects.data?.dang_chon)?.ten ?? "";
   const [browsing, setBrowsing] = useState(false);
   const [list, setList] = useState<ChatMessage[] | null>(null);
   const [text, setText] = useState("");
@@ -71,7 +75,7 @@ export default function Chat({ jobs, settings, onSent, onClose, fresh, onFresh }
         <Fault>{history.error?.status !== 404 && history.error?.message}</Fault>
         {rows?.length === 0 && !pending && (
           <div className="chat-start"><p>Khởi bẩm hoàng thượng, cứ nói tự nhiên, nô tài hiểu ạ. Hoàng thượng cũng có thể kẹp, dán hay kéo thả tệp Word, PDF, ảnh chụp vào đây. Ảnh và bản scan cần chuyển sang Word được đọc ngay trên máy, không gửi đi đâu ạ.</p>
-            {IDEAS.map((i) => <button key={i} onClick={() => { setText(i); box.current?.focus(); }}>{i}</button>)}</div>
+            {ideas(mon).map((i) => <button key={i} onClick={() => { setText(i); box.current?.focus(); }}>{i}</button>)}</div>
         )}
         {rows?.map((m, n) => <Row key={m.id} m={m} last={!rows.slice(n + 1).some((x) => x.job && x.job.id === m.job?.id)} job={m.job && (jobs.find((j) => j.id === m.job!.id) ?? m.job)} send={send} hint={hint} open={n === rows.length - 1 && !pending} busy={act.busy} />)}
         {pending && <><Bubble text={pending.text} files={pending.files} mine /><p className="muted">MIMI đang đọc…</p></>}
@@ -85,6 +89,7 @@ export default function Chat({ jobs, settings, onSent, onClose, fresh, onFresh }
           onPaste={(e) => { const got = Array.from(e.clipboardData.files); if (got.length && !e.clipboardData.getData("text/plain")) { e.preventDefault(); if (!uploading) attach(got); } }}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(text); } }} />
         <div className="chat-tools"><button type="button" className="btn-text" disabled={!!uploading} onClick={() => picker.current?.click()}>Kẹp tệp</button>
+          <label className="chat-mon">Môn<SubjectPick all={subjects.data} value={subjects.data?.dang_chon ?? ""} none="Chưa chọn" label="Môn đang dạy" disabled={act.busy} onChange={(chon) => { if (chon) act.run(async () => { await api("/mon", { method: "PUT", body: { chon } }); await subjects.reload(); }); }} /></label>
           <input ref={picker} type="file" hidden multiple accept=".docx,.pdf,.txt,.md,image/*" onChange={(e) => attach(e.target.files)} />
           <button className="btn" disabled={act.busy || !!uploading || (!text.trim() && !files.length)}>Gửi</button></div>
       </form></>}

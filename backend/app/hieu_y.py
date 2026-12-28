@@ -7,14 +7,13 @@ from __future__ import annotations
 import re
 import unicodedata
 
-from . import sources
+from . import mon_hoc, sources
 from .db import File, Job, Memory, Session
 from .sources import norm
 
 LESSONS = ("giao_an", "slide")
-SUBJECTS = {"tin hoc": "Tin học", "tin": "Tin học", "toan": "Toán", "ngu van": "Ngữ văn", "tieng viet": "Tiếng Việt", "tieng anh": "Tiếng Anh", "vat li": "Vật lí", "vat ly": "Vật lí", "hoa hoc": "Hóa học", "sinh hoc": "Sinh học", "lich su": "Lịch sử", "dia li": "Địa lí", "dia ly": "Địa lí", "cong nghe": "Công nghệ", "khoa hoc tu nhien": "Khoa học tự nhiên", "giao duc cong dan": "Giáo dục công dân", "dao duc": "Đạo đức", "am nhac": "Âm nhạc", "mi thuat": "Mĩ thuật", "my thuat": "Mĩ thuật"}
 BOOKS = {"ket noi tri thuc( voi cuoc song)?": "Kết nối tri thức với cuộc sống", "chan troi sang tao": "Chân trời sáng tạo", "canh dieu": "Cánh diều"}
-_SUBJECT = "|".join(SUBJECTS)
+_SUBJECT = f"{mon_hoc.RE}|tin|toan"
 _GRADE = rf"\b(?:lop|khoi|(?:{_SUBJECT})(?= \d+\b(?! (?:tiet|cau|de|bai|slide|phut)\b(?! (?:so )?\d| (?:cuoi|giua|thi|kiem)\b)))) (1[0-2]|[1-9])\b"
 _DENIED = rf"\b(?:chu )?(?:khong|ko|k|dau|chang) phai(?: (?:la|o|cua|thuoc|bai|sach|mon|cho))*(?: (?:{_SUBJECT}))?(?: (?:lop|khoi))?(?: \d+)?"
 _FILLER = re.compile(r"\b(no|la|o|nam|thuoc|trong|cua|cho|sach|sgk|giao khoa|bo|nha|nhe|nhen|a|ah|ma|co|chu|day|do|bai|nay|kia|minh|toi|em|mimi|oi|noi|nham|roi|doi|sua|thanh|sang|lai|giup|mon|thi|thoi|phai|dung|uh|u|um|da|vang|ok|xin loi|quen|quen noi|may|hoc|chuong trinh|lop|khoi|qua|the|vay|de|tiet|ay|nhi|phan|tim|di|voi|ben|nam o)\b")
@@ -22,7 +21,7 @@ _DIGITS = {"mot": 1, "hai": 2, "ba": 3, "bon": 4, "nam": 5, "sau": 6, "bay": 7, 
 
 
 def _plain(text: str) -> str:
-    t = norm(text)
+    t = norm(mon_hoc.mo_rong(text))
     t = re.sub(r"\b(lop|khoi) (muoi mot|muoi hai|muoi|mot|hai|ba|bon|nam|sau|bay|tam|chin)\b", lambda m: f"{m[1]} {_DIGITS[m[2]]}", t)
     return re.sub(_DENIED, " ", t)
 
@@ -37,7 +36,7 @@ def facts(text: str) -> dict:
     t = _plain(text)
     bai = _one(re.findall(r"\bbai (\d{1,2})\b", t))
     return {
-        "lop": _one(re.findall(_GRADE, t)), "mon": _one(v for k, v in SUBJECTS.items() if re.search(rf"\b{k}\b", t) and (k != "tin" or re.search(r"\btin (\d|hoc|lop)", t))),
+        "lop": _one(re.findall(_GRADE, t)), "mon": mon_hoc.ten(_one(mon_hoc.trong_cau(re.sub(_DENIED, " ", norm(mon_hoc.mo_rong(text)))))),
         "bai": bai, "bo_sach": _one(v for k, v in BOOKS.items() if re.search(rf"\b{k}\b", t)), "so_tiet": _one(re.findall(r"\b(\d{1,2}) tiet\b", t)),
     }
 
@@ -52,7 +51,7 @@ def is_pure(text: str) -> bool:
     """Câu chỉ để đính chính, không kèm lời dặn nào khác."""
     t = _plain(text)
     t = re.sub(_GRADE, " ", t)
-    for k in (*BOOKS, *SUBJECTS, r"bai \d{1,2}", r"\d{1,2} tiet", "giua (hoc )?ki( [12])?", "cuoi (hoc )?ki( [12])?", "hoc ki [12]", "hk ?[12]", "gk ?[12]", "ck ?[12]"):
+    for k in (*BOOKS, mon_hoc.RE, "tin", "toan", r"bai \d{1,2}", r"\d{1,2} tiet", "giua (hoc )?ki( [12])?", "cuoi (hoc )?ki( [12])?", "hoc ki [12]", "hk ?[12]", "gk ?[12]", "ck ?[12]"):
         t = re.sub(rf"\b(?:{k})\b", " ", t)
     return not _FILLER.sub(" ", t).split()
 
@@ -60,7 +59,7 @@ def is_pure(text: str) -> bool:
 def _title(text: str, number: str) -> str:
     """Tên bài giáo viên gõ kèm số: “bài 21 câu lệnh while nhé” → “Bài 21. Câu lệnh while”."""
     m = re.search(rf"(?i)\bbài\s*{number}\s*[.:]?\s*([^,;.!?\n]*)", unicodedata.normalize("NFC", text))
-    rest = re.split(r"(?i)\s+(?:của|cho|lớp|khối|tin học|nha|nhé|ạ|cơ|mà|chứ)\b", " " + (m[1] if m else ""))[0].strip(" -–")
+    rest = re.split(rf"(?i)\s+(?:của|cho|lớp|khối|tin học|{mon_hoc.TEN_LOP}|nha|nhé|ạ|cơ|mà|chứ)\b", " " + (m[1] if m else ""))[0].strip(" -–")
     return f"Bài {number}" + (f". {rest[0].upper()}{rest[1:]}" if len(rest.split()) > 1 else "")
 
 
@@ -92,7 +91,7 @@ def full_title(told: str, name: str) -> str:
     return title.replace(f"Bài {number}", f"Bài {said}", 1)
 
 
-_NAME_END = re.compile(r"(?i)\s+(?:của|cho|lớp \d|khối \d|tin học \d|nha|nhé|ạ|cơ|mà|chứ|mới đúng|không phải|nhưng|(?:thì |bạn |em |hãy )*(?:làm|soạn|sửa|viết) lại|đi$)(?=\s|$)")
+_NAME_END = re.compile(rf"(?i)\s+(?:của|cho|lớp \d|khối \d|{mon_hoc.TEN_LOP}|nha|nhé|ạ|cơ|mà|chứ|mới đúng|không phải|nhưng|(?:thì |bạn |em |hãy )*(?:làm|soạn|sửa|viết) lại|đi$)(?=\s|$)")
 _NOT_NAME = re.compile(r"^(them|bot|bo|sua|doi|co|can|theo|khong|chua|bi|van|con|qua|hoi|rat|phan|slide|mau|nhieu|it|cho|voi|trong|di|nay|do|lai|giup|sai|cau|muc|hoat dong|tiet|la sao|thieu|dai|ngan|de|kho|roi|minh|ban|phai|nen|dung|lay|dua|tin|lop|sach|lam|soan|viet)\b(?! (?:quy|lenh))")
 _COMPLAIN = re.compile(r"\b(lam|soan|viet) lai\b|\b(sai|nham|khong phai|khong dung|dung ra|moi dung)\b")
 
@@ -139,7 +138,7 @@ def corrections(text: str, job, loose=False) -> dict:
     f, out = facts(text), {}
     if f["lop"] and f["lop"] != _one(re.findall(r"\d+", str(old.get("lop") or ""))):
         out["lop"] = f["lop"]
-    if f["mon"] and norm(f["mon"]) != norm(old.get("mon") or ""):
+    if f["mon"] and mon_hoc.ma(f["mon"]) != mon_hoc.ma(old.get("mon")):
         out["mon"] = f["mon"]
     if viec in LESSONS:
         if f["bai"] and f["bai"] != _one(re.findall(r"\bbai (\d+)\b", norm(old.get("ten_bai") or ""))):
@@ -193,7 +192,7 @@ def lesson_grades(user_id: str, name: str, subject: str) -> list[str]:
     if not norm(name):
         return []
     number, title = sources._lesson_key(name)
-    fits = lambda mon: not mon or not subject or norm(mon) in norm(subject) or norm(subject) in norm(mon)
+    fits = lambda mon: mon_hoc.khop(mon, subject)
     best: dict[str, float] = {}
 
     def note(grade, score):
