@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from datetime import timedelta
 
-from . import agents, ai, anh_flow, docx_engine, exam_bank, exam_flow, hieu_y, hoat_canh_ghep, kho_hinh, lam_lai, mon_hoc, slide_style, tri_nho, workflow
+from . import agents, ai, anh_flow, docx_engine, exam_bank, exam_flow, hieu_y, hoat_canh_ghep, kho_hinh, lam_lai, mon_hoc, slide_hieu_ung, slide_style, tri_nho, workflow
 from .agents import I, S, arr, enum, obj
 from .db import File, Job, Message, Session, Setting, now
 from .sources import norm
@@ -706,7 +706,8 @@ def _recolor(user_id, text, jobs, history, profile) -> dict | None:
     dress = kho_hinh.wish(text, kho_hinh.items(user_id))
     look = slide_style.read(dress["con_lai"] if dress else text, True, kho_hinh.looks(user_id))
     play = hoat_canh_ghep.wish(text) if "?" not in text else None  # “thêm hoạt cảnh”
-    if not dress and not look and not play or _names_other(text, job):
+    move = slide_hieu_ung.wish(text) if "?" not in text else None  # “bớt hiệu ứng”, “slide 5 dùng morph”
+    if not dress and not look and not play and not move or _names_other(text, job):
         return None
     if "?" in text and not dress and not {"mau", "kieu"} & set(look or {}):  # chỉ hỏi về màu thì để MIMI trả lời
         return None
@@ -717,8 +718,8 @@ def _recolor(user_id, text, jobs, history, profile) -> dict | None:
     with Session.begin() as db:
         row = db.get(Job, job.id)
         row.options = {**row.options, "loi_mau": text}
-    rest = " Phần còn lại của lời dặn, xong bản này hoàng thượng nhắn lại giúp nô tài ạ." if (look or dress or play)["con_lai"] and not (play and (look or dress)) else ""
-    return {"text": f"Tuân lệnh hoàng thượng! Bộ “{job.title}” khi xuất tệp sẽ theo đúng màu, kiểu, hình hoàng thượng vừa dặn.{rest}", "job": job.id}
+    rest = " Phần còn lại của lời dặn, xong bản này hoàng thượng nhắn lại giúp nô tài ạ." if (look or dress or play or move)["con_lai"] and sum(map(bool, (play, move, look or dress))) < 2 else ""
+    return {"text": f"Tuân lệnh hoàng thượng! Bộ “{job.title}” khi xuất tệp sẽ theo đúng màu, kiểu, hình, hiệu ứng hoàng thượng vừa dặn.{rest}", "job": job.id}
 
 
 def _revise(user_id, job, text, meaning, asked=None) -> dict:

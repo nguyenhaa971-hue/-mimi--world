@@ -1049,7 +1049,7 @@ def _bare(slide: dict) -> dict:
 
 def compose(slides: list[dict], deck: dict) -> tuple[list[dict], list[dict], list[dict]]:
     """Trả về (nội dung sau khi tách, cảnh của từng slide, lỗi bố cục còn lại)."""
-    from . import hoat_canh, hoat_canh_bai
+    from . import hoat_canh, hoat_canh_bai, slide_hieu_ung
     from .slide_dang import DANG
     look = deck.get("phong_cach") or slide_style.DEFAULT
     if deck.get("mau_tep"):  # theo bố cục, trang trí của tệp giáo viên tải lên
@@ -1097,6 +1097,7 @@ def compose(slides: list[dict], deck: dict) -> tuple[list[dict], list[dict], lis
         done.append({k: v for k, v in s.items() if k not in ("_lan", "_mon", "_canh")})
         scenes.append({"kieu": s["kieu"], "tieu_de": plain(s["tieu_de"]), "ghi_chu": notes(s), "khoi": slide_style.dye(page.items, look), "nen": back})
         faults += [{"so": len(done), "loi": f} for f in dict.fromkeys(page.faults)]
+    slide_hieu_ung.plan(done, scenes, deck.get("hieu_ung"))
     return done, scenes, faults
 
 

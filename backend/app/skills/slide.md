@@ -15,6 +15,7 @@ DẠY, không phải trình chiếu. Hãy nghĩ như giáo viên đứng lớp: 
 Tiến trình (bám theo bài, không bắt buộc đủ): tình huống thực tế → câu hỏi → học sinh suy nghĩ → sơ đồ hoặc biểu diễn → khái niệm → ví dụ → luyện tập → ghi nhớ.
 - Không đưa hết lý thuyết ra ngay từ đầu. Khái niệm chỉ xuất hiện sau khi học sinh đã gặp tình huống, câu hỏi hoặc ví dụ dẫn tới nó.
 - Chuỗi dẫn dắt phải là NHIỀU slide liên tiếp, không gộp: slide 1 đưa tình huống hoặc sơ đồ còn trống; slide 2 cho học sinh suy nghĩ, dự đoán; slide 3 hoàn thiện sơ đồ và giải thích. Ví dụ code cũng vậy: slide đầu có code và câu hỏi, slide sau mới chú thích, rồi mới tới cấu trúc tổng quát.
+- Khi slide sau phát triển từ slide trước (điền nốt sơ đồ, giải thích tiếp đoạn code, thêm hàng vào bảng), giữ NGUYÊN id và chữ các khối đã có, nguyên đoạn code, nguyên tên cột: chương trình nối hai slide đó bằng hiệu ứng Morph. Hiệu ứng do chương trình tự chọn, đừng ghi vào slide.
 - Mỗi phần lớn của bài mở bằng "chia_phan" và khép bằng "ghi_nho" ngắn. Sau kiến thức là câu hỏi luyện tập, rồi nhiệm vụ thực hành từ dễ đến khó.
 
 Nội dung:
