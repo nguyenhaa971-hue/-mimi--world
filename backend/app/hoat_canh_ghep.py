@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import re
 
-from . import hoat_canh, hoat_canh_bai
+from . import hoat_canh, hoat_canh_bai, mon_hoc
 from .sources import norm
 
 KIEU = hoat_canh.KIEU
@@ -22,7 +22,7 @@ COMMON = set("cua va cho khong mot cac nhung duoc trong khi nay voi bang tung ba
 def lesson(spec: dict) -> dict | None:
     """Bài trong Kho ứng với phiếu việc. Số bài phải đi cùng tên bài, vì mỗi bộ sách đánh số một khác."""
     grade = re.findall(r"\d+", str(spec.get("lop") or ""))
-    if not grade or "tin" not in norm(spec.get("mon") or "").split():
+    if not grade or mon_hoc.ma(spec.get("mon")) != "tin":
         return None
     name = set(norm(re.sub(r"(?i)^\s*bài\s*\d+\s*[.:]?", "", spec.get("ten_bai") or "")).split())
     near = lambda b: _alike(name, b["ten"])

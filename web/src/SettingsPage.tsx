@@ -8,7 +8,7 @@ const INFO: Record<Provider, { ten: string; mo_ta: string; link?: [string, strin
   openrouter: { ten: "OpenRouter", mo_ta: "Dùng các model có đuôi :free, tối đa 50 lượt mỗi ngày nếu chưa nạp tiền. Chọn model đọc được ảnh nếu SGK là bản scan.", link: ["Lấy key ở OpenRouter", "https://openrouter.ai/keys"] },
   ollama: { ten: "Ollama trên máy này", mo_ta: "Riêng tư, không giới hạn lượt. Cần máy khá mạnh và chỉ dùng được khi web chạy cùng máy với Ollama." },
 };
-const PROFILE: [string, string, string][] = [["ho_ten", "Họ và tên", ""], ["truong", "Trường", ""], ["to", "Tổ hoặc khoa", ""], ["mon", "Môn dạy chính", "Tin học"], ["lop", "Lớp thường dạy", "10"], ["bo_sach", "Bộ sách", "Kết nối tri thức với cuộc sống"]];
+const PROFILE: [string, string, string][] = [["ho_ten", "Họ và tên", ""], ["truong", "Trường", ""], ["to", "Tổ hoặc khoa", ""], ["lop", "Lớp thường dạy", "10"], ["bo_sach", "Bộ sách dùng chung", "Kết nối tri thức với cuộc sống"]];
 
 export default function SettingsPage({ data, reload, user, onLogout }: { data: Settings | null; reload: () => void; user: string; onLogout: () => void }) {
   if (!data) return <p>Đang mở…</p>;
@@ -86,7 +86,7 @@ function Profile({ data, reload }: { data: Settings; reload: () => void }) {
   return (
     <section>
       <h2>Hồ sơ giáo viên</h2>
-      <p>Đội dùng phần này để bạn chỉ cần nói tên bài. Họ tên, trường và tổ do chương trình tự điền vào mẫu, không gửi cho AI.</p>
+      <p>Đội dùng phần này để bạn chỉ cần nói tên bài. Họ tên, trường và tổ do chương trình tự điền vào mẫu, không gửi cho AI. Môn đang dạy, bộ sách và cách dạy riêng của từng môn nằm ở <a href="#/thu-vien">Thư viện</a>.</p>
       <form className="form" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await api("/settings", { method: "PUT", body: { profile: f } }); setOk(true); reload(); }); }}>
         <div className="two">{PROFILE.map(([k, name, hint]) => <label key={k}>{name}<input value={f[k] ?? ""} onChange={(e) => edit(k, e.target.value)} placeholder={hint} maxLength={300} /></label>)}</div>
         <label>Yêu cầu riêng khi soạn<textarea rows={3} value={f.so_thich ?? ""} onChange={(e) => edit("so_thich", e.target.value)} placeholder="Ví dụ: khởi động luôn là tình huống thực tế, lớp 40 học sinh, phòng máy 2 em một máy" maxLength={2000} /><small>Áp dụng cho mọi giáo án. Đừng ghi thông tin cá nhân ở ô này.</small></label>

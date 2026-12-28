@@ -12,7 +12,7 @@ import re
 import zipfile
 from datetime import timedelta
 
-from . import agents, ai, chuong_trinh, docx_engine, exam_bank, exam_cover, exam_docx, exam_mix, quy_tac, sources, lam_lai
+from . import agents, ai, chuong_trinh, docx_engine, exam_bank, exam_cover, exam_docx, exam_mix, mon_hoc, quy_tac, sources, lam_lai
 from .agents import I, S, arr, enum, obj
 from .db import File, Session, now
 from .sources import norm
@@ -23,7 +23,6 @@ ZIP = "application/zip"
 KINDS = exam_docx.KINDS
 LEVEL = ("Biết", "Hiểu", "Vận dụng")
 OUTLINE = {"nlc": 24, "ds": 6, "tln": 0, "tl": 3}
-SUBJECT = {"tin hoc": "Tin", "ngu van": "Văn", "vat li": "Lý", "vat ly": "Lý", "hoa hoc": "Hóa", "sinh hoc": "Sinh", "lich su": "Sử", "dia li": "Địa", "dia ly": "Địa", "tieng anh": "Anh", "khoa hoc tu nhien": "KHTN", "giao duc cong dan": "GDCD"}
 
 NLC = obj(id=S, hoi=S, a=arr(S), dung=enum("A", "B", "C", "D"))
 DS = obj(id=S, hoi=S, y=arr(obj(noi_dung=S, dung=enum("Đ", "S"))))
@@ -50,6 +49,7 @@ def fill_spec(raw: dict, profile: dict) -> dict:
     # một môn trong hồ sơ thì tự lấy, dạy nhiều lớp thì không đoán
     lop = grade[0] if len(set(grade)) == 1 or raw.get("lop") and grade else ""
     mon = (raw.get("mon") or profile.get("mon") or "").strip()
+    mon = "" if "," in mon else mon_hoc.ten(mon)
     dot = raw.get("dot") if raw.get("dot") in ("giua", "cuoi") else ""
     hoc_ki = int(raw.get("hoc_ki") or 0)
     if hoc_ki not in (1, 2) and dot:
@@ -57,11 +57,11 @@ def fill_spec(raw: dict, profile: dict) -> dict:
     goc = max(1, min(int(raw.get("so_de_goc") or (2 if raw.get("viec") == "de_thi" and dot else 1)), 4))
     ma = int(raw.get("so_ma") or 0)
     return {
-        "loai": raw["viec"], "viec": raw["viec"], "mon": "" if "," in mon else mon, "lop": lop, "dot": dot, "hoc_ki": hoc_ki if hoc_ki in (1, 2) else 0, "ten_ki": (raw.get("ten_ki") or "").strip()[:80],
+        "loai": raw["viec"], "viec": raw["viec"], "mon": mon, "lop": lop, "dot": dot, "hoc_ki": hoc_ki if hoc_ki in (1, 2) else 0, "ten_ki": (raw.get("ten_ki") or "").strip()[:80],
         "pham_vi": [str(x).strip() for x in raw.get("pham_vi") or [] if str(x).strip()][:20], "phut": max(10, min(int(raw.get("phut") or 45), 180)),
         "so_de_goc": goc, "chua_noi_so_de": not raw.get("so_de_goc"), "so_ma": max(0, min(ma, 24)), "ma_dau": max(1, min(int(raw.get("ma_dau") or 101), 9900)), "dao_phuong_an": raw.get("dao_phuong_an") is not False,
         "tron_chung": bool(raw.get("tron_chung")), "nam_hoc": raw.get("nam_hoc") or school_year(), "yeu_cau_them": (raw.get("yeu_cau_them") or "").strip()[:2000], "tep": [str(x) for x in raw.get("tep") or []][:10],
-        "bo_sach": (profile.get("bo_sach") or "").strip(), "ten_bai": "",
+        "bo_sach": mon_hoc.bo_sach(profile, mon), "ten_bai": "",
     }
 
 
@@ -72,7 +72,7 @@ def told_scope(text: str) -> list[str]:
     if m := re.search(r"(?i)\b(?:các )?bài\s*(\d+(?:\s*(?:,|và|;)\s*\d+\b(?!\s*(?:câu|đề|mã|phút|điểm)))+)", text):
         return [f"Bài {n}" for n in re.findall(r"\d+", m.group(1))]
     rows = re.findall(r"(?i)\bbài\s*(\d+)\b\s*[.:]?\s*((?:(?!\bbài\s*\d)[^,;.\n])*)", text)
-    return list(dict.fromkeys(f"Bài {n}. {name[:1].upper()}{name[1:]}" if len(name := re.sub(r"(?i)\s+(và|cho|của|môn|lớp|tin học|gồm|có)\s*$", "", re.split(r"(?i)\b(?:môn|lớp|tin học|\d+\s*(?:câu|phút|đề))\b", x)[0].strip())) > 3 else f"Bài {n}" for n, x in rows))
+    return list(dict.fromkeys(f"Bài {n}. {name[:1].upper()}{name[1:]}" if len(name := re.sub(r"(?i)\s+(và|cho|của|môn|lớp|tin học|gồm|có)\s*$", "", re.split(rf"(?i)\b(?:môn|lớp|tin học|{mon_hoc.TEN_LOP}|\d+\s*(?:câu|phút|đề))\b", x)[0].strip())) > 3 else f"Bài {n}" for n, x in rows))
 
 
 def told_counts(text: str) -> dict:
@@ -123,7 +123,7 @@ def name_of(spec: dict, short=False) -> str:
 
 
 def subject_code(spec) -> str:
-    return f"{SUBJECT.get(norm(spec['mon']), spec['mon'])} {spec['lop']}".strip()
+    return f"{mon_hoc.ten_ngan(spec['mon'])} {spec['lop']}".strip()
 
 
 # ---------- kiểm tra câu hỏi bằng máy ----------
@@ -248,6 +248,7 @@ class ExamRunner(Runner):
             if spec["viec"] == "de_thi" and not exam_bank.wants(spec["yeu_cau_them"]) and (habit := next((w for w in self.learned if exam_bank.wants(w)), "")):
                 spec["yeu_cau_them"] = f"{spec['yeu_cau_them']}\n{habit}".strip()  # đã dặn từ trước là lấy câu trong đề cương
             self.data["spec"] = spec
+            self._load_wishes()
             what = {"de_thi": f"{spec['so_de_goc']} đề gốc" + (f", trộn {spec['so_ma']} mã đề" if spec["so_ma"] else ""), "ma_tran": "Ma trận và bản đặc tả", "de_cuong": "Đề cương ôn tập", "tron_de": f"Trộn {spec['so_ma']} mã đề", "bia": "Bìa đề, đáp án kiểm tra"}[spec["viec"]]
             place = " ".join(x for x in (spec["mon"], f"lớp {spec['lop']}" if spec["lop"] else "") if x)
             done["summary"] = ", ".join(x for x in (what, name_of(spec) if spec["viec"] != "tron_de" or spec["dot"] else "", place) if x)
@@ -294,11 +295,10 @@ class ExamRunner(Runner):
     def _pick(self, loai, exact=True):
         """Tệp cùng lớp, cùng đợt kiểm tra. exact=False: lấy tệp gần nhất để theo thể thức."""
         spec, best = self.data["spec"], None
-        mon = norm(spec["mon"])
         for fid, name, meta in self._exam_files(loai):
             if fid in spec["tep"]:
                 return fid, name, meta
-            if meta.get("mon") and mon and norm(meta["mon"]) != mon:
+            if not mon_hoc.khop(meta.get("mon"), spec["mon"]):
                 continue
             same = meta.get("lop") == spec["lop"], bool(spec["dot"]) and meta.get("dot") == spec["dot"] and meta.get("hoc_ki") in (spec["hoc_ki"], 0, None)
             if exact and not (all(same) and meta.get("nam_hoc", spec["nam_hoc"]) == spec["nam_hoc"]):
@@ -678,7 +678,7 @@ YÊU CẦU CỦA GIÁO VIÊN
     def _writing_context(self) -> tuple[str, list]:
         spec, plan, mx = self.data["spec"], self.data["ke_hoach"], self.data["matran"]
         texts, images = self._knowledge([r["bai"] for r in mx["dong"]])
-        return f"""{agents.skill('ra_de')}
+        return f"""{agents.skill('ra_de')}{agents.subject_guide(self.data['spec'])}
 
 {_table(plan, mx)}
 
@@ -824,8 +824,7 @@ Trường sua: mỗi câu một phần tử, de là số thứ tự đề ở tr
         d, spec = self.data, self.data["spec"]
         # Đề của kì đang ra (khối nào cũng vậy) hoặc chưa rõ kì có thể là đề sắp thi: không gửi cho AI, chỉ máy đọc thể thức
         used = lambda m: m.get("dot") and m.get("hoc_ki") and (m["dot"], m["hoc_ki"], m.get("nam_hoc", spec["nam_hoc"])) != (spec["dot"], spec["hoc_ki"], spec["nam_hoc"])
-        mon = norm(spec["mon"])
-        fit = [f for f in self._exam_files(loai) if (loai == "de_cuong" or used(f[2])) and not (f[2].get("mon") and mon and norm(f[2]["mon"]) != mon)]
+        fit = [f for f in self._exam_files(loai) if (loai == "de_cuong" or used(f[2])) and mon_hoc.khop(f[2].get("mon"), spec["mon"])]
         fit.sort(key=lambda f: (f[2].get("lop") != spec["lop"], not quy_tac.known(f[2])))
         if not fit:
             d["quy_tac"] = []
@@ -884,7 +883,7 @@ Trường sua: mỗi câu một phần tử, de là số thứ tự đề ở tr
             prompt = f"""Soát câu hỏi trước khi gửi giáo viên duyệt. Người viết là đồng nghiệp khác, hãy đọc với con mắt khắt khe.
 Môn {spec['mon']} lớp {spec['lop']}, {name_of(spec)}. Yêu cầu của giáo viên: {self._wishes() or 'không có gì thêm'}
 
-{agents.skill('ra_de')}
+{agents.skill('ra_de')}{agents.subject_guide(self.data['spec'])}
 {('YÊU CẦU CẦN ĐẠT' + chr(10) + chr(10).join(f'- {b}: ' + ' '.join(y.split()) for b, y in goals.items())) if goals else ''}
 
 {quy_tac.for_prompt(listed)}
@@ -955,7 +954,7 @@ Tự giải từng câu rồi so với đáp án. Câu nhiều lựa chọn ph�
             with self.step("recheck", "tho", "Giải lại những câu vừa sửa") as done:
                 prompt = f"""Giải lại lần cuối những câu vừa viết lại, trước khi xuất tệp Word cho giáo viên. Môn {self.data['spec']['mon']} lớp {self.data['spec']['lop']}, {name_of(self.data['spec'])}.
 
-{agents.skill('ra_de')}
+{agents.skill('ra_de')}{agents.subject_guide(self.data['spec'])}
 
 {quy_tac.for_prompt(listed)}
 {f'GIÁO VIÊN VỪA YÊU CẦU, hơn mọi quy tắc trên{chr(10)}{note}{chr(10)}' if note else ''}
@@ -1074,7 +1073,7 @@ Yêu cầu của giáo viên: {self._wishes() or 'không có gì thêm'}
 {f'CÁCH VIẾT TRONG ĐỀ CƯƠNG CŨ CỦA GIÁO VIÊN, bắt chước giọng văn và độ dài, không chép kiến thức{chr(10)}<nguon ten="đề cương cũ">{chr(10)}{style}{chr(10)}</nguon>' if style else ''}
 {self._guide()}
 
-{agents.skill('ra_de')}
+{agents.skill('ra_de')}{agents.subject_guide(self.data['spec'])}
 
 - tom_tat: mỗi bài một phần tử, bai ghi đúng tên và số bài, y là 3 đến 6 ý kiến thức trọng tâm, mỗi ý một câu.
 - Số câu hỏi: {', '.join(f'{k} {count[k]} câu' for k in kinds)}, chia đều cho các bài, từ dễ đến khó. id lần lượt là {', '.join(f'{exam_docx.ID[k]}1 đến {exam_docx.ID[k]}{count[k]}' for k in kinds)}.
@@ -1301,7 +1300,7 @@ LỜI NHẮN
 - them: câu hỏi thêm mới, kèm bai và muc (0 biết, 1 hiểu, 2 vận dụng). bo: mã các câu phải bỏ hẳn.""" if outline else """- doi_ma_tran: true khi giáo viên muốn đổi SỐ câu, số điểm, dạng câu hoặc thêm bớt bài. Khi đó để sua trống, chương trình sẽ sửa ma trận rồi viết câu mới."""
         base = f"""Sửa câu hỏi theo nhận xét của giáo viên. Môn {spec['mon']} lớp {spec['lop']}, {name_of(spec)}.
 
-{agents.skill('ra_de')}
+{agents.skill('ra_de')}{agents.subject_guide(self.data['spec'])}
 
 {(chr(10) * 2).join(f'===== de {n} ({name}) ====={chr(10)}{as_text(de, plan)}' for n, (name, de, _) in enumerate(sets, 1))}
 {('TÓM TẮT KIẾN THỨC' + chr(10) + agents._j(d['de_cuong']['tom_tat'])) if outline else ''}

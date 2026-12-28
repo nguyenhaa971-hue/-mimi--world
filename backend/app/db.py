@@ -44,6 +44,8 @@ class Setting(Base):
     ai: Mapped[dict] = mapped_column(JSON, default=dict)
     # {"gemini": "<đã mã hóa>", "openrouter": "<đã mã hóa>"}
     encrypted_keys: Mapped[dict] = mapped_column(JSON, default=dict)
+    # {"dang_chon": mã môn, "tu_luc": lúc chọn, "them": [mã môn], "rieng": {mã môn: {"cach_day", "bo_sach"}}}; null là dữ liệu từ bản chưa chia môn (xem _sort_by_subject)
+    mon: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
 
 
 class File(Base):
@@ -205,10 +207,33 @@ def _adopt_messages() -> None:
             loose.update({"conversation_id": talk.id}, synchronize_session=False)
 
 
+FIRST_SUBJECT = "tin"  # bản chưa chia môn được làm cho môn Tin học
+
+
+def _sort_by_subject() -> None:
+    """Lần đầu chạy bản có chia môn: mẫu, SGK, đề, ghi nhớ đang có được xếp vào môn Tin học. Tệp ghi rõ môn khác thì theo môn đó. Mỗi tài khoản chỉ làm một lần."""
+    from . import mon_hoc
+    with Session.begin() as db:
+        for row in db.query(Setting).filter(Setting.mon.is_(None)):
+            files = db.query(File).filter(File.user_id == row.user_id, File.kind.in_(("template", "source", "exam"))).all()
+            used = files or db.query(Job.id).filter_by(user_id=row.user_id).first()
+            mine = mon_hoc.ma((row.profile or {}).get("mon")) if "," not in ((row.profile or {}).get("mon") or "") else ""
+            first = mine or FIRST_SUBJECT
+            for f in files:
+                meta = f.meta or {}
+                if meta.get("loai") == "quy_dinh":  # quy định của trường dùng cho mọi môn
+                    continue
+                f.meta = {**meta, "mon": mon_hoc.ten(meta.get("mon") or mon_hoc.cua_tep(f.name) or first)}
+            for m in db.query(Memory).filter(Memory.user_id == row.user_id, Memory.loai.in_(("giao_an", "kiem_tra", "slide"))):
+                m.data = {**(m.data or {}), "mon": first}
+            row.mon = {"dang_chon": first} if used else {}
+
+
 def init_db() -> None:
     Base.metadata.create_all(engine)
     _add_missing_columns()
     _adopt_messages()
+    _sort_by_subject()
     if engine.dialect.name == "postgresql":
         # Supabase mở sẵn API công khai cho schema public. Bật RLS mà không có policy nào
         # nghĩa là API đó không đọc được gì; chỉ máy chủ MIMI (chủ sở hữu bảng) đọc được.

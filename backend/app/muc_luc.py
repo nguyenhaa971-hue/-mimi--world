@@ -10,13 +10,13 @@ from collections import Counter
 
 import pymupdf
 
-from . import khung_sach, may_doc
+from . import khung_sach, may_doc, mon_hoc
 from .sources import norm
 
 log = logging.getLogger("mimi")
 FRONT, BACK = 12, 5  # mục lục nằm ở mấy trang đầu, vài sách để cuối
 LESSON = re.compile(r"^\W*b[àaảáạ]i\s+([\dlI/|]{1,3})\s*[.:,]?\s+(.*)", re.I)
-GRADE = re.compile(r"\b(?:tin hoc|tin|toan|ngu van|tieng viet|tieng anh|vat li|hoa hoc|sinh hoc|lich su|dia li|cong nghe|khoa hoc tu nhien|giao duc cong dan|dao duc|lop) (1[0-2]|[1-9])\b")
+GRADE = re.compile(rf"\b(?:tin|toan|lop|{mon_hoc.RE}) (1[0-2]|[1-9])\b")
 
 
 def read(content: bytes, mime: str, total: int) -> dict | None:

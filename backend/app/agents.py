@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import re
 
-from . import config, docx_engine
+from . import config, docx_engine, mon_hoc
 
 AGENTS = {
     "mimi": {"ten": "MIMI", "vai": "Tổng quản", "viec": "Trò chuyện, đọc yêu cầu, hỏi lại khi thiếu thông tin, chọn mẫu, giao việc và bàn giao kết quả."},
@@ -37,8 +37,16 @@ def skill(name: str) -> str:
 def skill_for(spec: dict) -> str:
     if spec["loai"] == "hoat_dong":
         return skill("hoat_dong")
-    return skill("bai_hoc_tieu_hoc" if spec["cap"] == "tieu_hoc" else "bai_hoc_trung_hoc")
+    return skill("bai_hoc_tieu_hoc" if spec["cap"] == "tieu_hoc" else "bai_hoc_trung_hoc") + subject_guide(spec)
 
+
+def subject_guide(spec: dict, slide=False) -> str:
+    """Cách dạy đặc thù của môn, nối sau kĩ năng chung. Môn Tin học không thêm gì."""
+    guide = mon_hoc.huong_dan(spec.get("mon"))
+    if not guide:
+        return ""
+    note = "\nKĩ năng slide ở trên lấy ví dụ từ môn Tin học. Bài này là môn khác: những chỗ nói về code, dự đoán kết quả chạy lệnh thì thay bằng dạng câu hợp với môn; chỉ dùng trường code khi chính SGK có đoạn code." if slide else ""
+    return f"\n\nĐẶC THÙ MÔN HỌC\n{guide}{note}"
 
 def _system(agent: str, extra: str = "") -> str:
     a = AGENTS[agent]
