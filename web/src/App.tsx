@@ -6,6 +6,7 @@ import MemoryBook from "./MemoryBook";
 import { JobList, JobView } from "./Jobs";
 import SlideKit from "./SlideKit";
 import Animations from "./Animations";
+import Tools from "./Tools";
 import SettingsPage from "./SettingsPage";
 import Login from "./Login";
 import Team from "./Team";
@@ -30,7 +31,7 @@ export default function App() {
   return <Main onLogout={load} user={session.user} />;
 }
 
-const NAV: [string, string][] = [["", "Thành phố"], ["viec", "Công việc"], ["thu-vien", "Thư viện"], ["kho-slide", "Kho slide"], ["hoat-canh", "Hoạt cảnh"], ["ghi-nho", "Ghi nhớ"], ["doi-ngu", "Đội ngũ"], ["cai-dat", "Cài đặt"]];
+const NAV: [string, string][] = [["", "Thành phố"], ["viec", "Công việc"], ["thu-vien", "Thư viện"], ["kho-slide", "Kho slide"], ["hoat-canh", "Hoạt cảnh"], ["cong-cu", "Công cụ"], ["ghi-nho", "Ghi nhớ"], ["doi-ngu", "Đội ngũ"], ["cai-dat", "Cài đặt"]];
 
 function Main({ onLogout, user }: { onLogout: () => void; user: string }) {
   const route = useRoute();
@@ -58,6 +59,7 @@ function Main({ onLogout, user }: { onLogout: () => void; user: string }) {
           {page === "thu-vien" && <Library ready={!!settings.data?.ready} />}
           {page === "kho-slide" && <SlideKit ready={!!settings.data?.ready} />}
           {page === "hoat-canh" && <Animations route={route.slice(1)} />}
+          {page === "cong-cu" && <Tools key={route.slice(1).join("/")} route={route.slice(1)} />}
           {page === "ghi-nho" && <MemoryBook />}
           {page === "doi-ngu" && <Team focus={route[1] as AgentId | undefined} />}
           {page === "cai-dat" && <SettingsPage data={settings.data} reload={settings.reload} user={user} onLogout={onLogout} />}

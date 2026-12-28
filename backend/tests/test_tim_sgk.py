@@ -245,3 +245,21 @@ def test_cat_hinh_lay_tron_o_co_vien():
     cut = sources.crop(data, "application/pdf", 0, [260, 125, 330, 880])
     size = lambda c: (int.from_bytes(c[0][16:20], "big"), int.from_bytes(c[0][20:24], "big"))
     assert abs(size(whole)[1] - size(cut)[1]) < 12 and size(cut)[1] > 380
+
+
+def test_key_khong_duoc_tra_web_thi_noi_ro_va_khong_goi_lai(web_off, fake, monkeypatch):
+    """Google bỏ model tra web miễn phí: chỉ gọi một lần, nói đúng lí do, bấm soạn theo kiến thức chung là làm tiếp."""
+    from app import ai
+    api, asked = web_off, []
+    ok(api.put("/api/settings", json={"web_search": True}))
+    monkeypatch.setattr(ai, "_no_search", set())
+
+    def refuse(self, *a, **k):
+        asked.append(1)
+        raise ai._TryNext(ai.AIError("config", "no longer available to new users"))
+    monkeypatch.setattr(ai.Gateway, "_post", refuse)
+    job = wait(api, send(api, "Soạn bài 19 câu lệnh if Tin học 10")["job"]["id"], dong_y=False)
+    assert job["status"] == "WAITING_INFO" and "không cho key miễn phí này tra web" in job["question"]
+    ok(api.post(f"/api/jobs/{job['id']}/reply", json={"text": job["chon"][1]}))
+    job = wait(api, job["id"])
+    assert job["status"] == "WAITING_APPROVAL" and len(asked) == 1

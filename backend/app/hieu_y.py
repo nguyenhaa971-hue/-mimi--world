@@ -69,7 +69,9 @@ NOT_TITLE = r"(?:theo|có|kèm|trong|sách|bộ|sgk|lớp|khối|môn|tin|toán|
 def named(text: str, name: str) -> str:
     """Tên bài giáo viên đã gõ ngay sau số bài trong lời nhờ; không gõ thì rỗng."""
     number = _one(re.findall(r"\bbai (\d+)", norm(name)))
-    title = _title(re.split(r"(?i)\s+(?:sách|theo|kèm|khoảng|màu|\d+\s+(?:tiết|slide))\b", text)[0], number) if number else ""
+    # chỉ cắt phần sau số bài: “làm 10 slide địa 12, bài 2 thiên nhiên…” vẫn phải ra tên bài
+    at = re.search(rf"(?i)\bbài\s*{number}\b", unicodedata.normalize("NFC", text)) if number else None
+    title = _title(re.split(r"(?i)\s+(?:sách|theo|kèm|khoảng|màu|\d+\s+(?:tiết|slide))\b", unicodedata.normalize("NFC", text)[at.start():])[0], number) if at else ""
     return title if ". " in title and not re.match(rf"(?i){NOT_TITLE}\b", title.split(". ", 1)[1]) else ""
 
 

@@ -95,6 +95,20 @@ Nhắn `làm slide bài 19 tin học 10`, thêm số slide nếu muốn (`làm 2
 
 Phong cách nằm trong `backend/app/skills/slide.md` (cách dẫn dắt) và `backend/app/slide_layout.py` (phông, bố cục), `backend/app/slide_style.py` (bảng màu, đọc lời dặn về màu).
 
+## Công cụ theo môn
+
+Khi soạn giáo án hay làm slide, MIMI tự dùng công cụ hợp với môn:
+
+- **Toán, Lý, Hóa, Sinh, KHTN**: công thức và đồ thị là đối tượng thật của Word, PowerPoint, bấm vào sửa được.
+- **Lịch sử, Địa lí**: bản đồ Việt Nam (34 tỉnh hoặc 63 tỉnh trước 7/2025), các châu lục, thế giới; dòng thời gian; biểu đồ số liệu cho Địa lí.
+- **Tiếng Anh**: bài nghe nhiều giọng, thu thành mp3 ngay trên máy. Lần đầu tải bộ giọng khoảng 100 MB, sau đó dùng được cả khi không có mạng.
+
+Môn khác cần thì nhắn thêm, ví dụ `soạn bài 5 Ngữ văn 8, có dòng thời gian`; không cần thì nhắn `không cần đồ thị`. Có bài rồi vẫn nhắn `đổi đồ thị thành y = x^3 - 3x`, `bỏ bản đồ` được.
+
+Trang **Công cụ** để tự làm từng món rồi tải Word, PowerPoint, mp3, không tốn lượt AI.
+
+Hình do máy tính và vẽ từ số liệu, tên địa danh, lời thoại, không do AI vẽ. Biểu đồ số liệu không có nguồn, địa danh máy không biết thì MIMI báo lại chứ không đặt bừa. Bạn vẫn cần đối chiếu số liệu và mốc thời gian với SGK.
+
 ## Chuyển ảnh chụp và PDF thành Word
 
 Kẹp, dán (Ctrl+V) hoặc kéo thả ảnh, PDF vào khung chat rồi nhắn `chuyển sang word`. Muốn lấy vài trang của PDF thì nhắn `chuyển trang 3 đến 7 sang word`.
@@ -144,6 +158,7 @@ khoi-dong.py        mở web và tự cập nhật; thư mục có .git thì kh�
 backend/app/        FastAPI: main (API), workflow (điều phối), agents (câu lệnh cho AI),
                     ai (Gemini, OpenRouter, Ollama), chat (trò chuyện), exam_flow, exam_docx, exam_mix (ra đề, trộn đề), docx_engine (điền mẫu Word), anh_flow, anh_docx, pdf_blocks, may_doc (ảnh và PDF thành Word, đọc chữ tại máy), sources (đọc SGK)
 backend/app/skills/ kỹ năng soạn giáo án, viết bằng tiếng Việt, sửa trực tiếp được; skills/mon/ là gợi ý cách dạy từng môn
+backend/app/cong_cu/    công cụ theo môn: công thức, biểu đồ, bản đồ, dòng thời gian, bài nghe; bản đồ dựng bằng backend/scripts/make_maps.py
 backend/app/mon_hoc.py  danh sách môn dùng chung và cách nhận ra môn trong câu, trong tên tệp
 backend/static/     giao diện đã dựng sẵn, để người dùng không cần cài Node
 web/                mã nguồn giao diện: React, Three.js

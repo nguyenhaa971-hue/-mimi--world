@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import re
 
-from . import config, docx_engine, mon_hoc
+from . import config, cong_cu, docx_engine, mon_hoc
 
 AGENTS = {
     "mimi": {"ten": "MIMI", "vai": "Tổng quản", "viec": "Trò chuyện, đọc yêu cầu, hỏi lại khi thiếu thông tin, chọn mẫu, giao việc và bàn giao kết quả."},
@@ -67,7 +67,7 @@ def profile_text(profile: dict) -> str:
 def spec_text(spec: dict) -> str:
     kind = "Hoạt động giáo dục" if spec["loai"] == "hoat_dong" else "Bài học"
     blurred = ["Tên bài trên do máy đọc từ mục lục, có thể sai dấu: ghi lại đúng chính tả theo trang sách trong ảnh."] if spec.get("ten_may_doc") else []
-    rows = [f"{kind}: {spec['ten_bai']}", *blurred, f"Môn: {spec['mon']}", f"Lớp: {spec['lop']}", f"Bộ sách: {spec['bo_sach']}", f"Thời lượng: {spec['so_tiet'] or 'chưa rõ số'} tiết, mỗi tiết {spec['phut_moi_tiet']} phút", f"Yêu cầu thêm: {spec['yeu_cau_them'] or 'không'}"]
+    rows = [f"{kind}: {spec['ten_bai']}", *blurred, f"Môn: {spec['mon']}", f"Lớp: {spec['lop']}", f"Bộ sách: {spec['bo_sach']}", f"Thời lượng: {spec['so_tiet'] or 'chưa rõ số'} tiết, mỗi tiết {spec['phut_moi_tiet']} phút", f"Yêu cầu thêm: {spec['yeu_cau_them'] or 'không'}", *cong_cu.luat(spec)]
     return "\n".join(rows)
 
 
@@ -75,9 +75,14 @@ def _plan(plan: str) -> str:
     return f"PHÂN PHỐI CHƯƠNG TRÌNH CỦA GIÁO VIÊN\n<nguon ten=\"phân phối chương trình\">\n{plan}\n</nguon>" if plan else ""
 
 
+NO_SOURCE = """KHÔNG CÓ TÀI LIỆU NGUỒN. Viết theo kiến thức phổ thông chắc chắn đúng của bài, và:
+- Không ghi số trang, tập mấy, số thứ tự bài tập, "Hoạt động 1 SGK" hay lời trích của SGK. Bài toán, ví dụ tự soạn thì gọi là ví dụ, bài luyện tập, không gọi là bài trong SGK.
+- Không nêu tên bài liền sau, chỉ viết "đọc trước bài tiếp theo". Không đưa số liệu thống kê; cần số liệu thì chỉ dùng số giáo viên đã đưa trong yêu cầu."""
+
+
 def _sources(texts: list[dict]) -> str:
     if not texts:
-        return "KHÔNG CÓ TÀI LIỆU NGUỒN."
+        return NO_SOURCE
     return "TÀI LIỆU NGUỒN:\n" + "\n".join(f"<nguon ten=\"{t['ten']}\">\n{t['chu'].replace('</nguon>', '')}\n</nguon>" for t in texts)
 
 
@@ -192,7 +197,13 @@ PHẦN 3. hinh_sgk: chọn những vùng trên ảnh trang sách để CẮT RA 
 - anh: thứ tự ảnh, bắt đầu từ 1. box_2d: [trên, trái, dưới, phải], thang 0 đến 1000 theo chiều cao và chiều rộng của ảnh đó. Khung ôm trọn nội dung, không cắt ngang chữ, không lấn sang đoạn bên cạnh. Một đoạn code phải nằm trọn trong một khung. Cột trong giáo án chỉ rộng khoảng 8 cm nên khung càng hẹp chữ càng dễ đọc: bỏ biểu tượng ở lề và khoảng trống.
 - nhan: tên ngắn đúng như sách, ví dụ "Hoạt động 1. Khái niệm biểu thức lôgic".
 - hinh_thanh_thu: dùng ở hoạt động hinh_thanh thứ mấy trong kịch bản, bắt đầu từ 1.""" if images else ""
-    schema = obj(ho_so=BRIEF, kich_ban=SCRIPT, **({"hinh_sgk": PICTURES} if images else {}))
+    extra, how = cong_cu.phan_giao_an(spec)
+    if extra:
+        pictures += f"""
+
+PHẦN {4 if images else 3}. cong_cu: đồ thị, bản đồ, dòng thời gian, bài nghe để máy tự dựng rồi đặt vào giáo án. Chỉ làm khi bài thật sự cần, thường 0 đến 3 món; không cần thì để mảng rỗng. Mỗi món: loai; ten là tên ngắn để ghi dưới hình; hinh_thanh_thu là hoạt động hinh_thanh thứ mấy sẽ dùng, từ 1; và đặc tả nằm trong trường cùng tên với loai:
+{how}"""
+    schema = obj(["ho_so", "kich_ban", *(["hinh_sgk"] if images else [])], ho_so=BRIEF, kich_ban=SCRIPT, **({"hinh_sgk": PICTURES} if images else {}), **extra)
     prompt = f"""Chuẩn bị hồ sơ kiến thức và kịch bản tiết học để đồng nghiệp viết giáo án.
 
 {spec_text(spec)}
@@ -255,12 +266,21 @@ WRITING_RULES = """Cách viết noi_dung:
 def _pictures(pictures: list[dict]) -> str:
     if not pictures:
         return ""
-    rows = "\n".join(f"- [[{h['id']}]]: {h['nhan']} ({h['loai']}), dùng ở hoạt động hình thành kiến thức thứ {h['thu']}" for h in pictures)
+    made = [h for h in pictures if h.get("dac_ta")]
+    pictures = [h for h in pictures if not h.get("dac_ta")]
+    row = lambda h, kind: f"- [[{h['id']}]]: {h['nhan']} ({kind}), dùng ở hoạt động hình thành kiến thức thứ {h['thu']}"
+    tools = f"""HỌC LIỆU MÁY ĐÃ DỰNG SẴN, chương trình sẽ đặt vào chỗ bạn ghi mã
+{chr(10).join(row(h, cong_cu.TEN[h['loai']].lower()) for h in made)}
+- Đặt mỗi mã đúng một lần, riêng một dòng, tại chỗ học sinh cần dùng, kèm câu hỏi khai thác. Không vẽ lại, không chép lại số liệu, lời thoại của nó.
+""" if made else ""
+    if not pictures:
+        return tools
+    rows = "\n".join(row(h, h["loai"]) for h in pictures)
     return f"""HÌNH CẮT TỪ SGK, chương trình sẽ dán vào chỗ bạn đặt mã
 {rows}
 - Đặt mỗi mã đúng một lần, riêng một dòng, trong phần hình thành kiến thức tương ứng, tại chỗ học sinh cần nhìn vào. Mẫu có cột nội dung thì đặt trong cột nội dung.
 - Đề bài hay đoạn code đã có trong hình thì không chép lại; viết câu lệnh giao việc, rồi đáp án và kiến thức cần chốt ở dưới hình.
-"""
+{tools}"""
 
 
 def write(gw, spec, brief, script_, profile, template_text, wanted: list[str], worksheet: bool, pictures=(), problem="", rules="") -> tuple[dict, dict | None]:
@@ -278,13 +298,14 @@ KỊCH BẢN TIẾT HỌC (Mèo Lavender)
 {_j(script_)}
 
 {skill_for(spec)}
+{NO_SOURCE if brief.get("khop_nguon") == "khong" else ""}
 
 MẪU GIÁO ÁN. Dòng [giữ nguyên] đã có sẵn trong mẫu. Chỗ cần viết nằm trong << >>.
 {template_text}
 
 {rules}
 {WRITING_RULES}
-{'- Bài này có phiếu học tập đi kèm, có thể nhắc tới bằng tên "Phiếu học tập".' if worksheet else '- Không nhắc tới phiếu học tập đi kèm vì bài này không có.'}
+{'- Bài này có phiếu học tập đi kèm, chỉ có MỘT phiếu: gọi là "Phiếu học tập", không đánh số, và câu trong phiếu khớp với hoạt động dùng nó.' if worksheet else '- Không nhắc tới phiếu học tập đi kèm vì bài này không có.'}
 - Ghi số phút của từng hoạt động nếu mẫu có chỗ cho việc đó hoặc ngay đầu phần tổ chức thực hiện.
 - Khi mẫu và khung chuẩn khác nhau thì theo mẫu.
 
@@ -307,8 +328,13 @@ WHOLE = """- lam_lai_het: true CHỈ khi lời giáo viên cho thấy cả bản
 LEARN = """- ghi_nho: nhận xét cho thấy một ý thích hoặc lỗi sẽ gặp lại ở bài khác thì rút ra MỘT câu ngắn để lần sau làm đúng ngay, chỉ dựa trên lời giáo viên, không nhắc tên bài hay số câu. Nhận xét chỉ đúng cho riêng bài này thì để trống."""
 
 
-def revise(gw, spec, brief, names: dict, current: dict, fixed: list[str], notes: str, worksheet_: dict | None, problem="", rules="") -> dict:
+def revise(gw, spec, brief, names: dict, current: dict, fixed: list[str], notes: str, worksheet_: dict | None, problem="", rules="", made=()) -> dict:
     """{"muc": {mã: nội dung}, "phieu": phiếu mới | None, "chu": [{cu, moi}], "tra_loi": đã sửa gì hoặc vì sao không sửa được}"""
+    extra, how = cong_cu.phan_giao_an(spec, True)
+    tools = f"""- Mã dạng [[c1]] là học liệu máy dựng: {'; '.join(f"{h['id']}: {h['nhan']}, đặc tả {_j(h['dac_ta'])}" for h in made) or 'bài này chưa có'}. Muốn bỏ thì xóa mã khỏi mục.
+- cong_cu: chỉ dùng khi giáo viên muốn sửa hoặc thêm đồ thị, bản đồ, dòng thời gian, bài nghe. ma là mã đang có nếu sửa, để rỗng nếu thêm; loai; ten; đặc tả đầy đủ nằm trong trường cùng tên với loai. Món thêm mới thì ghi [[moi1]], [[moi2]]… theo thứ tự vào đúng chỗ trong muc.
+{how}
+""" if extra else ""
     prompt = f"""Sửa giáo án theo nhận xét của giáo viên.
 
 {spec_text(spec)}
@@ -338,9 +364,9 @@ Cách trả về:
 - tra_loi: một hoặc hai câu nói với giáo viên đã đổi những gì, giọng bình thường. khong_lam_duoc là true khi không sửa được gì; khi đó tra_loi nói rõ vì sao. Không đổi được phông chữ, cỡ chữ, lề, màu; tên giáo viên, trường, tổ lấy từ trang Cài đặt.
 {WHOLE}
 {LEARN}
-{'- phieu: phiếu học tập có phải đổi thì trả về trọn phiếu mới, không đổi thì bỏ trường này.' + chr(10) + WORKSHEET_RULES if worksheet_ else ''}
+{tools}{'- phieu: phiếu học tập có phải đổi thì trả về trọn phiếu mới, không đổi thì bỏ trường này.' + chr(10) + WORKSHEET_RULES if worksheet_ else ''}
 {problem}"""
-    schema = obj(["muc", "tra_loi"], muc=SLOTS["properties"]["muc"], chu_co_san=arr(obj(cu=S, moi=S)), **REVISED, **({"phieu": WORKSHEET} if worksheet_ else {}))
+    schema = obj(["muc", "tra_loi"], muc=SLOTS["properties"]["muc"], chu_co_san=arr(obj(cu=S, moi=S)), **REVISED, **extra, **({"phieu": WORKSHEET} if worksheet_ else {}))
     answer = gw.json("cao", _system("cao"), prompt, schema)
     return {**answer, "muc": _slots(answer, list(current)), "phieu": answer.get("phieu"), "chu": answer.get("chu_co_san") or []}
 
@@ -373,7 +399,7 @@ def review(gw, spec, brief, names: dict, slots, worksheet_, facts: list[str], ru
 HỒ SƠ KIẾN THỨC
 {_j(brief)}
 
-GIÁO ÁN, mỗi mục bắt đầu bằng << mã · tên mục >>. Mã dạng [[h1]] là hình cắt từ SGK do chương trình tự dán, không phải lỗi.
+GIÁO ÁN, mỗi mục bắt đầu bằng << mã · tên mục >>. Mã dạng [[h1]] là hình cắt từ SGK do chương trình tự dán, không phải lỗi.{' Mã dạng [[c1]] là đồ thị, bản đồ, dòng thời gian hoặc bài nghe máy đã dựng, cũng không phải lỗi.' if any(cong_cu.co(spec, k) for k in cong_cu.TEN) else ''}
 {_content(slots, names)}
 
 PHIẾU HỌC TẬP
@@ -409,7 +435,7 @@ def recheck(gw, spec, brief, names: dict, slots: dict, worksheet_, pending: list
 HỒ SƠ KIẾN THỨC
 {_j(brief)}
 
-CÁC MỤC CẦN ĐỐI CHIẾU, mỗi mục bắt đầu bằng << mã · tên mục >>. Mã dạng [[h1]] là hình cắt từ SGK do chương trình tự dán, không phải lỗi.
+CÁC MỤC CẦN ĐỐI CHIẾU, mỗi mục bắt đầu bằng << mã · tên mục >>. Mã dạng [[h1]] là hình cắt từ SGK do chương trình tự dán, không phải lỗi.{' Mã dạng [[c1]] là đồ thị, bản đồ, dòng thời gian hoặc bài nghe máy đã dựng, cũng không phải lỗi.' if any(cong_cu.co(spec, k) for k in cong_cu.TEN) else ''}
 {_content(slots, names) or 'không có'}
 {f'{chr(10)}PHIẾU HỌC TẬP{chr(10)}{_j(worksheet_)}' if worksheet_ else ''}
 

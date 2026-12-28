@@ -19,6 +19,7 @@ from pptx.oxml.ns import nsdecls, qn
 from pptx.util import Emu, Inches, Pt
 
 from . import slide_layout as L, slide_style
+from .cong_cu import bieu_do, toan_hoc
 
 MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 SHAPES = {"rect": MSO_SHAPE.RECTANGLE, "round": MSO_SHAPE.ROUNDED_RECTANGLE, "oval": MSO_SHAPE.OVAL, "thoi": MSO_SHAPE.FLOWCHART_DECISION, "binh_hanh": MSO_SHAPE.FLOWCHART_DATA,
@@ -75,7 +76,7 @@ def _master(prs, p, backdrop):
 
 def _slide(prs, layout, scene, pictures):
     slide = prs.slides.add_slide(layout)
-    named, moved, acting, capped = {}, [], {}, []
+    named, moved, acting, plates, capped = {}, [], {}, {}, []
     for item in scene["khoi"]:
         kind = item["loai"]
         if item.get("lam_nen"):
@@ -91,6 +92,13 @@ def _slide(prs, layout, scene, pictures):
             sp._element.nvPicPr.cNvPr.set("descr", item["ten"])
         elif kind == "bang":
             sp = _table(slide, item)
+        elif kind == "bieu_do":
+            sp = bieu_do.ve(slide.shapes, item["bd"], *(Inches(item[k]) for k in "xywh"), item["co"], font=L.FONT)
+            sp.name = item["ten"]
+        elif kind == "da_giac":
+            sp = _polygon(slide, item, plates)
+        elif kind == "am_thanh":
+            sp = _sound(slide, item, pictures)
         else:
             sp = _arrow(slide, item)
             moved.append((sp, item))
@@ -112,11 +120,109 @@ def _slide(prs, layout, scene, pictures):
     for sp, key in capped:  # tên bắt đầu bằng !! thì Morph luôn nối đúng hai khối này ở hai slide liền nhau
         sp.name = f"!!{key}"
     if scene.get("chuyen"):
-        slide._element.append(_transition(scene["chuyen"]))
+        turn, played = _transition(scene["chuyen"]), slide._element.find(qn("p:timing"))
+        slide._element.append(turn) if played is None else played.addprevious(turn)  # sai thứ tự thì PowerPoint báo tệp hỏng
     if scene.get("dien"):
         if scene["kieu"] == "hoat_canh":
             slide._element.set("showMasterSp", "0")  # hoạt cảnh kín cả trang, họa tiết nền của bộ slide chỉ làm rối
         slide._element.append(_timing(scene["dien"], acting))
+    _choices(slide._element)
+
+
+MC = "http://schemas.openxmlformats.org/markup-compatibility/2006"
+A14 = "http://schemas.microsoft.com/office/drawing/2010/main"
+P14 = "http://schemas.microsoft.com/office/powerpoint/2010/main"
+
+
+def _choices(root):
+    """Khung có công thức phải kèm bản chữ thường cho chương trình không đọc được công thức, đúng cách PowerPoint tự lưu."""
+    for math in list(root.iter(f"{{{A14}}}m")):
+        box = next(e for e in math.iterancestors() if e.tag in (qn("p:sp"), qn("p:graphicFrame")))
+        if box.getparent().tag == f"{{{MC}}}Choice":
+            continue
+        plain = etree.fromstring(etree.tostring(box))
+        for m in list(plain.iter(f"{{{A14}}}m")):
+            run = etree.Element(qn("a:r"))
+            font = next(iter(m.iter(qn("a:rPr"))), None)
+            if font is not None:
+                run.append(font)
+            etree.SubElement(run, qn("a:t")).text = m.get("chu")
+            m.getparent().replace(m, run)
+        both = etree.Element(f"{{{MC}}}AlternateContent", nsmap={"mc": MC})
+        box.getparent().replace(box, both)
+        choice = etree.SubElement(both, f"{{{MC}}}Choice", nsmap={"a14": A14})
+        choice.set("Requires", "a14")
+        choice.append(box)
+        etree.SubElement(both, f"{{{MC}}}Fallback").append(plain)
+    for m in root.iter(f"{{{A14}}}m"):
+        m.attrib.pop("chu", None)
+
+
+def _polygon(slide, item, plates):
+    """Một vùng trên bản đồ là một hình tự do; các vùng cùng bản đồ nằm chung một nhóm để kéo cả bản đồ một lần."""
+    group = item.get("nhom_hinh")
+    if group and group not in plates:
+        plates[group] = slide.shapes.add_group_shape()
+        plates[group].name = group
+    at = plates[group].shapes if group else slide.shapes
+    scale = 914400 / 1000
+    x0, y0 = round(item["x"] * 1000), round(item["y"] * 1000)
+    pen = None
+    for ring in item["vong"]:
+        pts = [(round((item["x"] + a) * 1000), round((item["y"] + b) * 1000)) for a, b in ring]
+        if pen is None:
+            pen = at.build_freeform(*pts[0], scale=scale)
+        else:
+            pen.move_to(*pts[0])
+        pen.add_line_segments(pts[1:], close=True)
+    shape = pen.convert_to_shape(0, 0)
+    if (style := shape._element.find(qn("p:style"))) is not None:
+        shape._element.remove(style)
+    _paint(shape, {**item, "dut": False})
+    shape.name = item["ten"] or "Vùng"
+    return shape
+
+
+def _sound(slide, item, pictures):
+    """Tệp mp3 nhúng trong slide, bấm vào nút là phát. Chưa thu được tiếng thì chỉ có nút, không gắn tệp giả."""
+    pic = slide.shapes.add_picture(io.BytesIO(play_button(item["mau"])), *(Inches(item[k]) for k in "xywh"))
+    pic.name = item["ten"]
+    pic._element.nvPicPr.cNvPr.set("descr", item["ten"])
+    sound = pictures.get(f"am:{item['am']}")
+    if not sound:
+        return pic
+    package = slide.part.package
+    part = Part(package.next_media_partname("mp3"), "audio/mpeg", package, sound) if hasattr(package, "next_media_partname") else Part(PackURI(f"/ppt/media/{item['am']}.mp3"), "audio/mpeg", package, sound)
+    link, media = slide.part.relate_to(part, RT.AUDIO), slide.part.relate_to(part, "http://schemas.microsoft.com/office/2007/relationships/media")
+    pic._element.nvPicPr.cNvPr.insert(0, parse_xml(f'<a:hlinkClick {nsdecls("a", "r")} r:id="" action="ppaction://media"/>'))
+    props = pic._element.nvPicPr.find(qn("p:nvPr"))
+    props.append(parse_xml(f'<a:audioFile {nsdecls("a", "r")} r:link="{link}"/>'))
+    props.append(parse_xml(f'<p:extLst {nsdecls("p", "r")}><p:ext uri="{{DAA4B4D4-6D71-4841-9C94-3DE7FCFB9230}}"><p14:media xmlns:p14="{P14}" r:embed="{media}"/></p:ext></p:extLst>'))
+    if slide._element.find(qn("p:timing")) is None:
+        spid = pic.shape_id
+        target = f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl>'
+        slide._element.append(parse_xml(
+            f'<p:timing {nsdecls("p")}><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst>'
+            f'<p:seq concurrent="1" nextAc="seek"><p:cTn id="2" restart="whenNotActive" fill="hold" evtFilter="cancelBubble" nodeType="interactiveSeq"><p:stCondLst><p:cond evt="onClick" delay="0">{target}</p:cond></p:stCondLst>'
+            f'<p:endSync evt="end" delay="0"><p:rtn val="all"/></p:endSync><p:childTnLst><p:par><p:cTn id="3" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst><p:par><p:cTn id="4" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst>'
+            f'<p:childTnLst><p:par><p:cTn id="5" presetID="2" presetClass="mediacall" presetSubtype="0" fill="hold" nodeType="clickEffect"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst><p:cmd type="call" cmd="togglePause"><p:cBhvr><p:cTn id="6" dur="1" fill="hold"/>{target}</p:cBhvr></p:cmd></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn>'
+            f'<p:nextCondLst><p:cond evt="onClick" delay="0">{target}</p:cond></p:nextCondLst></p:seq>'
+            f'<p:audio><p:cMediaNode vol="80000"><p:cTn id="7" fill="hold" display="0"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst><p:endCondLst><p:cond evt="onStopAudio" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:endCondLst></p:cTn>{target}</p:cMediaNode></p:audio>'
+            '</p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>'))
+    return pic
+
+
+def play_button(color: str) -> bytes:
+    """Nút phát hình tròn, vẽ to rồi thu nhỏ cho mịn nét."""
+    from PIL import Image, ImageDraw
+    n = 1200
+    pic = Image.new("RGB", (n, n), "white")  # nền trong suốt thì vài chương trình tô đen sau nút phát
+    pen = ImageDraw.Draw(pic)
+    pen.ellipse((8, 8, n - 8, n - 8), fill=f"#{color}")
+    pen.polygon([(n * 0.4, n * 0.27), (n * 0.4, n * 0.73), (n * 0.76, n * 0.5)], fill="white")
+    out = io.BytesIO()
+    pic.resize((400, 400), Image.LANCZOS).save(out, "PNG")
+    return out.getvalue()
 
 
 def _transition(kind):
@@ -247,9 +353,12 @@ def _joined(lines):
     out = []
     for n, line in enumerate(lines):
         if n and out:
-            out[-1] = {**out[-1], "t": out[-1]["t"] + " "}
+            if out[-1].get("ct"):
+                out.append({"t": " ", "c": out[-1]["c"]})
+            else:
+                out[-1] = {**out[-1], "t": out[-1]["t"] + " "}
         for r in line:
-            if out and out[-1]["c"] == r["c"] and out[-1].get("m") == r.get("m"):
+            if out and not r.get("ct") and not out[-1].get("ct") and out[-1]["c"] == r["c"] and out[-1].get("m") == r.get("m"):
                 out[-1] = {**out[-1], "t": out[-1]["t"] + r["t"]}
             else:
                 out.append(dict(r))
@@ -259,6 +368,11 @@ def _joined(lines):
 def _runs(para, parts, size, bold):
     glued = any(not r.get("m") for r in parts) or len(parts) == 1  # code xen trong câu thì không cho ngắt dòng giữa chừng
     for r in parts:
+        if r.get("ct"):
+            holder = etree.SubElement(para._p, f"{{{A14}}}m", nsmap={"a14": A14})
+            holder.set("chu", r["t"])  # tạm giữ bản chữ thường cho _choices
+            holder.append(toan_hoc.powerpoint(r["ct"], size, r["c"]))
+            continue
         run = para.add_run()
         run.text = r["t"].replace(" ", "\u00a0") if r.get("m") and glued else r["t"]
         font = run.font
@@ -405,18 +519,24 @@ def verify(content: bytes, scenes: list[dict]) -> list[str]:
         out.append(f"Tệp có {len(prs.slides)} slide, cần {len(scenes)}")
     flat = lambda t: re.sub(r"\s+", "", t)
     for n, (slide, scene) in enumerate(zip(prs.slides, scenes), 1):
-        have = flat("".join(s.text_frame.text for s in slide.shapes if s.has_text_frame) + "".join(c.text for s in slide.shapes if s.has_table for r in s.table.rows for c in r.cells))
+        have = flat("".join(t.text or "" for t in slide._element.iter(qn("a:t"))))  # đọc thẳng XML vì python-pptx không thấy khung có công thức
+        maths = [m for m in slide._element.iter(f"{{{A14}}}m")]
         for item in scene["khoi"]:
             rows = item.get("doan") or [c for r in item.get("o", []) for c in r]
             for lines in rows:
                 text = flat("".join(r["t"] for line in lines for r in line))
-                if text and text not in have:
+                if text and text not in have:  # bản chữ thường của công thức cũng nằm trong tệp nên so được cả dòng
                     out.append(f"Slide {n} mất chữ “{text[:30]}”")
-        want, got = sum(i["loai"] == "hinh" and not i.get("lam_nen") for i in scene["khoi"]), [s for s in slide.shapes if s.shape_type is not None and s._element.tag == qn("p:pic")]
+        if sum(bool(r.get("ct")) for i in scene["khoi"] for lines in i.get("doan") or [c for r in i.get("o", []) for c in r] for line in lines for r in line) != len(maths):
+            out.append(f"Slide {n} thiếu công thức")
+        if sum(i["loai"] == "bieu_do" for i in scene["khoi"]) != sum(1 for _ in slide._element.iter("{http://schemas.openxmlformats.org/drawingml/2006/chart}chart")):
+            out.append(f"Slide {n} thiếu biểu đồ")
+        want, got = sum(i["loai"] in ("hinh", "am_thanh") and not i.get("lam_nen") for i in scene["khoi"]), [s for s in slide.shapes if s.shape_type is not None and s._element.tag == qn("p:pic")]
         if want != len(got) or any(not s.image.blob for s in got):
             out.append(f"Slide {n} thiếu hình")
         if not any(i.get("cua_tep") for i in scene["khoi"]) and any(s.width * s.height > 0.9 * prs.slide_width * prs.slide_height for s in got):
             out.append(f"Slide {n} là một tấm ảnh nguyên trang")
-        if slide.shapes.title is None or not slide.shapes.title.text_frame.text.strip():
+        title = slide._element.xpath(".//p:sp[p:nvSpPr/p:nvPr/p:ph[@type='title' or @type='ctrTitle']]")
+        if not title or not "".join(t.text or "" for t in title[0].iter(qn("a:t"), "{http://schemas.openxmlformats.org/officeDocument/2006/math}t")).strip():
             out.append(f"Slide {n} không có tiêu đề")
     return out

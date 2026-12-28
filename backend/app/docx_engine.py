@@ -21,6 +21,8 @@ from docx.oxml.ns import qn
 from docx.shared import Cm
 from docx.text.paragraph import Paragraph
 
+from .cong_cu import word
+
 W_P, W_TBL, W_TC, W_TR, W_R, W_T = (qn(f"w:{n}") for n in ("p", "tbl", "tc", "tr", "r", "t"))
 DOTS = re.compile(r"\.{4,}|…{2,}|_{4,}|(?:\.\s){4,}")
 EMPTY = "(trống)"  # AI trả về chữ này khi muốn xóa thông tin cũ để giáo viên tự điền
@@ -334,11 +336,11 @@ def normalize_groups(blocks: list[Block], raw: list[dict], slots: list[dict]) ->
 
 # ---------- điền ----------
 
-PICTURE = re.compile(r"\[\[(h\d+)\]\]")
+PICTURE = re.compile(r"\[\[([hc]\d+)\]\]")
 
 
 def fill(content: bytes, slots: list[dict], values: dict[str, str], pictures: dict[str, tuple[bytes, float]] | None = None) -> bytes:
-    """pictures: mã hình -> (ảnh, bề ngang cm). Dòng chỉ có [[h1]] trong nội dung sẽ thành hình h1."""
+    """pictures: mã hình -> (ảnh, bề ngang cm), hoặc hàm dựng các phần tử Word (cong_cu.word.khoi). Dòng chỉ có [[h1]] trong nội dung sẽ thành hình h1."""
     doc = open_docx(content)
     doc.pictures = pictures or {}
     blocks = list_blocks(doc)
@@ -366,6 +368,7 @@ def fill(content: bytes, slots: list[dict], values: dict[str, str], pictures: di
             _cell_needs_paragraph(start.p.getparent())
         else:
             _replace_block(start.p, end.p, value, default, doc)
+    word.xong(doc.element.body)
     for b in blocks:  # khối chữ ký không bị tách sang hai trang
         if b.loc.startswith("bảng") and SIGNING.fullmatch(unicodedata.normalize("NFC", b.text)):
             row = next(el for el in _ancestors(b.p) if el.tag == W_TR)
@@ -673,6 +676,25 @@ def _picture(doc, key, room):
     return p
 
 
+_HINH = r"(?i)(?:đồ thị|biểu đồ|bản đồ|lược đồ|hình|bảng|dòng thời gian|bài nghe|học liệu)\s*$"
+
+
+def unmark(line: str, drop=lambda key: True) -> str:
+    """Bỏ mã hình đứng giữa câu mà câu vẫn đọc xuôi: “Khai thác đồ thị [[c1]] cho…”, “Quan sát [[c1]] và…”."""
+    out, at = "", 0
+    for m in PICTURE.finditer(line):
+        if not drop(m[1]):
+            continue
+        out += line[at:m.start()]
+        at = m.end()
+        before = out.strip(" -*•+")
+        if before and re.match(r"\s*[\w(]", line[at:]) and not re.search(_HINH, out) and before[-1] not in ".:;?!,":
+            out += "hình"
+        elif out.endswith(" ") and re.match(r"\s|[.,;:?!]|$", line[at:]):
+            out = out[:-1]
+    return out + line[at:]
+
+
 def _build(value: str, sample, doc, room=0) -> list:
     out, lines, k = [], [], 0
     for line in value.split("\n"):  # tách mã hình lẫn trong câu thành dòng riêng, bỏ mã không có hình
@@ -680,13 +702,17 @@ def _build(value: str, sample, doc, room=0) -> list:
         if not found or line.strip().startswith("|"):
             lines.append(PICTURE.sub("", line))
             continue
-        if rest := PICTURE.sub("", line).strip(" -*•"):
+        if rest := unmark(line).strip(" -*•"):
             lines.append(rest)
         lines += [f"[[{key}]]" for key in found if key in doc.pictures]
     while k < len(lines):
         line = lines[k]
         if m := PICTURE.fullmatch(line.strip()):
-            out.append(_picture(doc, m.group(1), room))
+            made = doc.pictures[m.group(1)]
+            if callable(made):  # đồ thị, bản đồ, dòng thời gian, bài nghe: cong_cu.word.khoi
+                out += made(doc, room, lambda text, bold: _paragraph(text, sample, bold=bold), lambda rows: _table(rows, sample))
+            else:
+                out.append(_picture(doc, m.group(1), room))
             k += 1
             continue
         if line.strip().startswith("```"):

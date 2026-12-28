@@ -22,7 +22,7 @@ export function JobList({ jobs, error, settings, reload }: { jobs: JobSummary[] 
   );
 }
 
-const ROLE: Record<string, string> = { giao_an: "Giáo án", phieu: "Phiếu học tập", bia: "Bìa", ma_tran: "Ma trận, đặc tả", de_goc: "Đề gốc", ma_de: "Mã", dap_an: "Hướng dẫn chấm", de_cuong: "Đề cương", tron_bo: "Tất cả (.zip)", slide: "Slide PowerPoint", anh_word: "Tệp Word" };
+const ROLE: Record<string, string> = { giao_an: "Giáo án", phieu: "Phiếu học tập", bia: "Bìa", ma_tran: "Ma trận, đặc tả", de_goc: "Đề gốc", ma_de: "Mã", dap_an: "Hướng dẫn chấm", de_cuong: "Đề cương", tron_bo: "Tất cả (.zip)", slide: "Slide PowerPoint", anh_word: "Tệp Word", bai_nghe: "Bài nghe (mp3)" };
 const MAKING: Record<Viec, string> = { giao_an: "Giáo án sẽ hiện ở đây khi Cáo Cam viết xong.", de_thi: "Ma trận, đề gốc và các mã đề sẽ hiện ở đây khi Thỏ Mây soát xong.", ma_tran: "Ma trận và bản đặc tả sẽ hiện ở đây.", de_cuong: "Đề cương sẽ hiện ở đây khi Thỏ Mây soát xong.", tron_de: "Các mã đề và đáp án sẽ hiện ở đây.", bia: "Bìa sẽ hiện ở đây.", slide: "Slide sẽ hiện ở đây khi Thỏ Mây soát xong và MIMI xuất tệp.", anh_word: "Tệp Word sẽ hiện ở đây khi Thỏ Mây dò xong với bản gốc." };
 const HINT: Record<Viec, string> = { giao_an: "phần khởi động đổi thành trò chơi", de_thi: "lấy câu hỏi trong đề cương của mình, hoặc đổi câu 3 đề 2 dễ hơn", ma_tran: "bớt 1 câu ở Bài 5, thêm vào Bài 7", de_cuong: "thêm 5 câu về Bài 7", tron_de: "trộn thành 6 mã, đừng đảo phương án", bia: "đổi tên khoa trên bìa", slide: "đổi màu cam, hoặc slide 5 viết ngắn lại, hoặc cắt thêm câu 2 Luyện tập trong SGK", anh_word: "chữ ở dòng 3 phải là “Hà Nội”, hoặc đổi cỡ chữ thành 13" };
 /* Tên ngắn của một tệp: “Mã 101”, “Đề gốc 02” */
@@ -54,7 +54,7 @@ export function JobView({ id, onChange }: { id: string; onChange: () => void }) 
   const versions = job.ban ?? [], shown = picked ?? job.version, isLast = shown === job.version;
   const about = versions.find((b) => b.so === shown);
   const latest = job.files.filter((f) => f.version === shown).sort((a, b) => (a.meta.thu_tu ?? 0) - (b.meta.thu_tu ?? 0));
-  const docs = latest.filter((f) => f.meta.vai_tro !== "tron_bo");
+  const docs = latest.filter((f) => f.meta.vai_tro !== "tron_bo" && f.meta.vai_tro !== "bai_nghe");
   const groups = [...new Set(latest.map((f) => f.meta.nhom ?? ""))];
   const lesson = latest.find((f) => f.meta.vai_tro === "giao_an");
   const serious = job.review?.van_de.filter((v) => v.muc_do === "nghiem_trong") ?? [], minor = job.review?.van_de.filter((v) => v.muc_do === "nen_sua") ?? [];

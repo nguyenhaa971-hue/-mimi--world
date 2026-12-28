@@ -353,3 +353,16 @@ details ul { padding-left: 20px; margin-top: 8px; display: grid; gap: 6px; }
 .row label select { width: auto; max-width: 190px; padding: 4px 8px; }
 .chat-mon { display: flex; align-items: center; gap: 6px; font-weight: 400; font-size: .9rem; min-width: 0; }
 .chat-mon select { width: auto; max-width: 150px; padding: 4px 6px; font-size: .9rem; }
+
+/* Công cụ theo môn */
+.tool { display: grid; grid-template-columns: minmax(280px, 360px) minmax(0, 1fr); gap: 28px; align-items: start; margin-top: 16px; }
+.tool-form, .tool-view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.tool-form textarea { resize: vertical; line-height: 1.5; }
+.tool-acts { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; }
+.tool-old { opacity: .45; }
+.tool audio { width: 100%; }
+@media (max-width: 860px) { .tool { grid-template-columns: minmax(0, 1fr); } }
+.math-line { display: flex; align-items: center; white-space: pre; line-height: 1; }
+.math-line math { font-family: "Cambria Math", "STIX Two Math", "Latin Modern Math", math; }
+.sound { cursor: pointer; }
+.sound:focus-visible circle { stroke: var(--yellow); stroke-width: 8; }

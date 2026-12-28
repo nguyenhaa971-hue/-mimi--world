@@ -492,7 +492,7 @@ def hints(values, slots, rules, old: tuple[str, str], title: str) -> list[str]:
 # ---------- đối chiếu tệp Word đã dựng với mẫu ----------
 
 def _looks(doc) -> tuple[set, list, list]:
-    fonts = {(f.get(qn("w:ascii")) or "").strip() for f in doc.element.body.iter(qn("w:rFonts"))} - {""}
+    fonts = {(f.get(qn("w:ascii")) or "").strip() for f in doc.element.body.iter(qn("w:rFonts"))} - {"", "Cambria Math"}  # phông công thức của Word, không phải phông chữ lạ
     pages = [(s.page_width, s.page_height, s.left_margin, s.right_margin, s.top_margin, s.bottom_margin) for s in doc.sections]
     return fonts, pages, [len(t.findall(qn("w:tr"))) for t in doc.element.body.iter(qn("w:tbl"))]
 

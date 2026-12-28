@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import re
 
-from .slide_layout import BODY_MAX, BODY_MIN, CHAM, DAI, DO, H, LA, MO, NAVY, NHAT, TRANG, VANG, W, XANH, KINDS, Page, flow, ink, plain, runs, width, wrap
+from .slide_layout import BODY_MAX, BODY_MIN, CHAM, DAI, DO, H, LA, MO, NAVY, NHAT, TRANG, VANG, W, XANH, KINDS, Page, flow, ink, line_step, plain, runs, tall_of, width, wrap
 
 
-def lines_of(text, w, size) -> int:
-    return len(wrap(runs(text), w * 0.97, size, True, False)[0])
+def lines_of(text, w, size) -> float:
+    """Số dòng; dòng có phân số, căn được tính cao hơn một dòng."""
+    return sum(line_step(line) for line in wrap(runs(text), w * 0.97, size, True, False)[0])
 
 
 class Dang(Page):
@@ -51,7 +52,7 @@ class Dang(Page):
         s = float(size)
         while True:
             fitted = [wrap(runs(r), (w - indent) * 0.97, s, True, False) for r in rows]
-            tall = [max(0.85, len(a) * s * 1.25 / 72 + pad) for a, _ in fitted]
+            tall = [max(0.85, tall_of(a, s) + pad) for a, _ in fitted]
             if sum(tall) + gap * (len(rows) - 1) <= h and not any(b for _, b in fitted):
                 break
             if s - 1 < BODY_MIN:
@@ -74,7 +75,7 @@ class Dang(Page):
             return False
         lines, gap = -(-n // cols), 0.45
         cw, ch = (w - gap * (cols - 1)) / cols, min(5.6, (h - gap * (lines - 1)) / lines)
-        room = lambda s: all((lambda g: not g[1] and len(g[0]) * s * 1.25 / 72 <= ch - 1.35)(wrap(runs(r), (cw - 0.7) * 0.97, s, True, False)) for r in rows)
+        room = lambda s: all((lambda g: not g[1] and tall_of(g[0], s) <= ch - 1.35)(wrap(runs(r), (cw - 0.7) * 0.97, s, True, False)) for r in rows)
         size = next((s for s in range(BODY_MAX, BODY_MIN - 1, -1) if room(s)), None)
         if not size:
             return False
@@ -143,7 +144,7 @@ class Dang(Page):
         cw, ch = (w - gap * (cols - 1)) / cols, min(2.3, (h - gap * (n - 1)) / n)
         y += max(0, (h - ch * n - gap * (n - 1)) / 2)
         texts = [re.sub(r"^\s*[A-F][.)]\s+", "", c) for c in choices]
-        room = lambda s: all(not wide and len(rows) * s * 1.25 / 72 <= ch - 0.15 for rows, wide in (wrap(runs(c), (cw - 2.0) * 0.97, s, True, False) for c in texts))
+        room = lambda s: all(not wide and tall_of(rows, s) <= ch - 0.15 for rows, wide in (wrap(runs(c), (cw - 2.0) * 0.97, s, True, False) for c in texts))
         size = next((s for s in range(BODY_MAX, BODY_MIN - 1, -1) if room(s)), BODY_MIN)
         for i, c in enumerate(texts):
             cx, cy = x + (i % cols) * (cw + gap), y + (i // cols) * (ch + gap)
@@ -196,6 +197,9 @@ class Dang(Page):
 
     def _page(self, chip, wide=False):
         return self.shell(chip, self.s["tieu_de"], wide)
+
+    def _area(self, chip):
+        return self._page(chip, True)
 
     def _wide_code(self):
         return max(map(len, (self.s.get("code") or "").expandtabs(4).split("\n"))) > 34
@@ -839,7 +843,7 @@ class OLuoi(Dang):
             a, b = (len(plain(r)) for r in pair)
             left = (w - gap) * (0.58 if a >= b else 0.42)
             spots += [(x, left, k), (x + left + gap, w - gap - left, k)]
-        room = lambda s: all(not wide and len(lines) * s * 1.25 / 72 <= high - 0.4 for r, (_, tw, _k) in zip(rows, spots) for lines, wide in [wrap(runs(r), (tw - 1.75) * 0.97, s, True, False)])
+        room = lambda s: all(not wide and tall_of(lines, s) <= high - 0.4 for r, (_, tw, _k) in zip(rows, spots) for lines, wide in [wrap(runs(r), (tw - 1.75) * 0.97, s, True, False)])
         size = next((s for s in range(BODY_MAX, BODY_MIN - 1, -1) if room(s)), None)
         if not size or w < 10 and n > 1:
             size, at = self.stack(rows, w, h, 1.8, 0.4, gap)
