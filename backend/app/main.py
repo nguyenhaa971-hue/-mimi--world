@@ -11,7 +11,8 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func
 
-from . import agents, ai, chat, config, docx_engine, exam_docx, hieu_y, lam_lai, hoat_canh, hoat_canh_bai, kho_hinh, mon_hoc, quy_tac, security, slide_flow, slide_layout, slide_pptx, slide_style, sources, tri_nho, workflow
+from . import agents, ai, chat, config, cong_cu, docx_engine, exam_docx, hieu_y, lam_lai, hoat_canh, hoat_canh_bai, kho_hinh, mon_hoc, quy_tac, security, slide_flow, slide_layout, slide_pptx, slide_style, sources, tri_nho, workflow
+from .cong_cu import bai_nghe, nhap, toan_hoc, word
 from .db import Conversation, File, Job, JobStep, Memory, Message, Palette, Session, Setting, UsageLog, User, init_db, now
 
 COOKIE = "mimi_session"
@@ -774,6 +775,101 @@ def animation_file(lop: int, bai: int, ma: str = "", mau: str = "xanh", uid: str
     return Response(content, media_type=slide_pptx.MIME, headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}.pptx"})
 
 
+# ---------- công cụ theo môn: tự làm, không gọi AI ----------
+
+class ToolIn(BaseModel):
+    loai: Literal["cong_thuc", "bieu_do", "ban_do", "dong_tg", "bai_nghe"]
+    o: dict[str, str | bool] = Field(default_factory=dict)  # những ô đã gõ, xem cong_cu/nhap
+
+
+def _tool(body: ToolIn) -> dict:
+    """Đặc tả của việc vừa gõ, đã kiểm được."""
+    if any(isinstance(v, str) and len(v) > 12000 for v in body.o.values()):
+        raise HTTPException(400, "Nội dung dài quá, bạn chia nhỏ ra nhé.")
+    try:
+        if body.loai == "cong_thuc":
+            text = str(body.o.get("chu") or "").strip()
+            if not toan_hoc.co_cong_thuc(text):
+                raise ValueError("chưa có công thức nào. Đặt công thức giữa hai dấu $, ví dụ $x^2 + 1$")
+            if wrong := toan_hoc.loi_trong(text):
+                raise ValueError("; ".join(wrong))
+            return {"chu": text, "ten": str(body.o.get("ten") or "").strip()}
+        spec = nhap.doc(body.loai, body.o)
+        cong_cu.kiem(body.loai, spec)
+        return spec
+    except ValueError as exc:
+        text = str(exc)
+        raise HTTPException(400, text[:1].upper() + text[1:] + ("" if text.endswith((".", "?")) else ".")) from exc
+
+
+def _tool_name(loai: str, spec: dict) -> str:
+    """Tên khi giáo viên để trống ô tên."""
+    if loai == "bieu_do":
+        return cong_cu.bieu_do.DANG[spec["dang"]].capitalize()
+    return {"cong_thuc": "Công thức", **cong_cu.TEN, "bai_nghe": "Listening"}[loai]
+
+
+def _tool_scenes(loai: str, spec: dict, look: dict) -> list[dict]:
+    title = spec.get("ten") or _tool_name(loai, spec)
+    if loai == "cong_thuc":
+        slides = [{"kieu": "khai_niem", "tieu_de": title, "y": nhap.dong(spec["chu"])}]
+    else:
+        slides = [{"kieu": loai, "tieu_de": title, loai: {**spec, "ten": ""} if loai == "bieu_do" else spec, "y": spec.get("cau_hoi") or [], "dap_an": spec.get("dap_an") or ""}]
+    _, scenes, faults = slide_layout.compose(slides, {"ten_bai": title, "ten_ngan": title[:70], "hinh": {}, "phong_cach": look, "cong_thuc": loai == "cong_thuc"})
+    if faults:
+        raise HTTPException(400, f"Nội dung chưa vừa một slide: {faults[0]['loi']}.")
+    return [x for x in scenes if x["kieu"] == slides[0]["kieu"]]  # bố cục tự thêm trang tên bài và trang cảm ơn, ở đây không cần
+
+
+@app.post("/api/cong-cu")
+def tool_preview(body: ToolIn, uid: str = Depends(user_id)):
+    spec = _tool(body)
+    made = cong_cu.kiem(body.loai, spec) if body.loai != "cong_thuc" else {}
+    key = bai_nghe.khoa(made) if body.loai == "bai_nghe" else ""
+    return {"slide": _tool_scenes(body.loai, spec, _look(uid, "xanh", "goc")), "ghi": made.get("ghi") or [], "am": key, "da_thu": bool(key) and bai_nghe.tep(key).is_file(), "da_co_giong": bai_nghe.da_co()}
+
+
+@app.post("/api/cong-cu/tep/{dang}")
+def tool_file(dang: Literal["pptx", "docx"], body: ToolIn, uid: str = Depends(user_id)):
+    spec = _tool(body)
+    title = spec.get("ten") or _tool_name(body.loai, spec)
+    if dang == "docx":
+        content, mime = word.tai_lieu(body.loai, spec if body.loai == "cong_thuc" else cong_cu.kiem(body.loai, spec), title), workflow.DOCX
+    else:
+        look = _look(uid, "xanh", "goc")
+        scenes = _tool_scenes(body.loai, spec, look)
+        media = {i["anh"]: slide_style.picture(slide_layout.ASSETS, i["anh"]) for s in scenes for i in s["khoi"] if i["loai"] == "hinh"}
+        if body.loai == "bai_nghe":
+            path = bai_nghe.tep(key := bai_nghe.khoa(cong_cu.kiem("bai_nghe", spec)))
+            if not path.is_file():
+                raise HTTPException(409, "Bạn bấm “Thu bài nghe” trước, để tệp PowerPoint có sẵn tiếng.")
+            media[f"am:{key}"] = path.read_bytes()
+        content, mime = slide_pptx.build(scenes, title, media, look), slide_pptx.MIME
+    name = re.sub(r'[\\/:*?"<>|\n\t]+', " ", title).strip()[:90]
+    return Response(content, media_type=mime, headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}.{dang}"})
+
+
+@app.post("/api/cong-cu/thu")
+def tool_record(body: ToolIn, uid: str = Depends(user_id)):
+    """Bắt đầu thu bài nghe ở phía sau. Trang hỏi lại tiến độ bằng mã trả về."""
+    if body.loai != "bai_nghe":
+        raise HTTPException(400, "Chỉ thu được bài nghe.")
+    return bai_nghe.thu(cong_cu.kiem("bai_nghe", _tool(body)))
+
+
+@app.get("/api/cong-cu/thu/{key}")
+def tool_progress(key: str, uid: str = Depends(user_id)):
+    return bai_nghe.tien_do(key)
+
+
+@app.get("/api/cong-cu/bai-nghe/{key}.mp3")
+def tool_sound(key: str, ten: str = "", uid: str = Depends(user_id)):
+    if not re.fullmatch(r"[0-9a-f]{24}", key) or not (path := bai_nghe.tep(key)).is_file():
+        raise HTTPException(404, "Chưa có tệp tiếng của bài nghe này.")
+    name = " ".join(re.sub(r'[\\/:*?"<>|\n\t]+', " ", ten).split())[:90]
+    return FileResponse(path, media_type="audio/mpeg", headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}.mp3"} if name else None)
+
+
 @app.get("/api/jobs/{job_id}/xem-mau")
 def job_recolored(job_id: str, mau: str, kieu: str, uid: str = Depends(user_id)):
     look = _look(uid, mau, kieu)
@@ -945,7 +1041,7 @@ def _touch(db, uid, talk_id, title) -> str:
 
 def _message(m: Message, jobs: dict):
     job = jobs.get(m.job_id)
-    return {"id": m.id, "phien": m.conversation_id, "role": m.role, "text": m.text, "files": m.data.get("tep", []), "goi_y": m.data.get("goi_y", []), "mau": m.data.get("mau", []), "nho": m.data.get("nho", []), "job": {"id": job.id, "title": job.title, "status": job.status} if job else None, "created_at": _iso(m.created_at)}
+    return {"id": m.id, "phien": m.conversation_id, "role": m.role, "text": m.text, "files": m.data.get("tep", []), "goi_y": m.data.get("goi_y", []), "mau": m.data.get("mau", []), "nho": m.data.get("nho", []), "mo": m.data.get("mo"), "job": {"id": job.id, "title": job.title, "status": job.status} if job else None, "created_at": _iso(m.created_at)}
 
 
 @app.get("/api/chat")
@@ -977,7 +1073,7 @@ def chat_send(body: ChatIn, uid: str = Depends(user_id)):
         talk_id = _touch(db, uid, talk_id, text or files[0]["name"])
         db.add(Message(user_id=uid, conversation_id=talk_id, role="user", text=text, data={"tep": files, **({"kin": True} if answer.get("kin") else {})}))
         db.flush()
-        db.add(Message(user_id=uid, conversation_id=talk_id, role="mimi", text=answer["text"], job_id=answer["job"], data={k: answer[k] for k in ("goi_y", "hoi_sua", "mau", "cho", "kin", "het_kin", "nho") if answer.get(k)}))
+        db.add(Message(user_id=uid, conversation_id=talk_id, role="mimi", text=answer["text"], job_id=answer["job"], data={k: answer[k] for k in ("goi_y", "hoi_sua", "mau", "cho", "kin", "het_kin", "nho", "mo") if answer.get(k)}))
     return chat_history(talk_id, uid)
 
 

@@ -31,6 +31,7 @@ NAM_ = set("tom john peter david mark minh nam nick jack mike michael tony james
 DAI_NHAT = 700  # số từ, khoảng năm phút
 _lock = threading.Lock()
 _may = {}
+_dang_thu: dict[str, dict] = {}  # mã bài nghe -> tiến độ, cho trang Công cụ
 
 
 class LoiBaiNghe(ValueError):
@@ -223,6 +224,34 @@ def tao(bn: dict, bao=lambda text: None) -> tuple[bytes, float]:
     part.write_bytes(data)
     os.replace(part, path)
     return data, len(sound) / rate
+
+
+def tien_do(key: str) -> dict:
+    """{ma, xong, bao, loi} của bài đang thu ở phía sau."""
+    if re.fullmatch(r"[0-9a-f]{24}", key) and tep(key).is_file():
+        return {"ma": key, "xong": True, "bao": "", "loi": ""}
+    return {"ma": key, "xong": False, "bao": "", "loi": "Chưa thu bài này.", **_dang_thu.get(key, {})}
+
+
+def thu(bn: dict) -> dict:
+    """Thu ở phía sau. Bấm hai lần cùng một bài thì vẫn chỉ thu một lần."""
+    key = khoa(bn)
+    now = tien_do(key)
+    if now["xong"] or key in _dang_thu and not now["loi"]:
+        return now
+    _dang_thu[key] = {"bao": "Đang chuẩn bị thu", "loi": ""}
+
+    def work():
+        try:
+            tao(bn, lambda text: _dang_thu[key].update(bao=text))
+            _dang_thu.pop(key, None)
+        except Exception as exc:
+            if not isinstance(exc, LoiBaiNghe):
+                log.exception("Thu bài nghe lỗi")
+            text = str(exc) if isinstance(exc, LoiBaiNghe) else "máy gặp lỗi lúc thu, bạn thử lại nhé"
+            _dang_thu[key] = {"bao": "", "loi": text[:1].upper() + text[1:] + "."}
+    threading.Thread(target=work, daemon=True).start()
+    return tien_do(key)
 
 
 def loi_thoai(bn: dict) -> list[str]:

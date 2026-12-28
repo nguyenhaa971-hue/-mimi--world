@@ -424,6 +424,9 @@ def pretty(text: str) -> str:
 # ---------- biểu đồ số liệu ----------
 
 def _data(s, kind):
+    if kind == "diem" and s.get("diem") and not s.get("day"):  # các cặp (x, y) đo được
+        pairs = sorted((_num(p.get("x"), "điểm đo"), _num(p.get("y"), "điểm đo")) for p in s["diem"])
+        s = {**s, "nhan": [str(x) for x, _ in pairs], "day": [{"ten": s.get("truc_y") or "", "gia_tri": [y for _, y in pairs]}]}
     labels = [str(x).strip() for x in s.get("nhan") or []]
     rows = [r for r in s.get("day") or [] if r.get("gia_tri")]
     if len(labels) < 2 and kind != "cot" or not labels:

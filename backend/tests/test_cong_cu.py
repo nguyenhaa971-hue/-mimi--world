@@ -213,3 +213,78 @@ def test_schema_gui_ai_co_dang_moi_khi_can():
     spec = {"mon": "Địa lí", "cong_cu": ["bieu_do", "ban_do", "dong_tg"]}
     out = json.dumps(cong_cu.mo_rong(slide_flow.PART, spec))
     assert all(k in out for k in spec["cong_cu"]) and "bai_nghe" not in out and "ban_do" not in json.dumps(slide_flow.PART)
+
+
+# ---------- trang Công cụ: tự làm, không gọi AI ----------
+
+GO = {
+    "cong_thuc": {"ten": "Hóa", "chu": "Phản ứng $\\ce{2H2 + O2 -> 2H2O}$\nNghiệm $x = \\frac{1}{2}$"},
+    "bieu_do": {"dang": "ket_hop", "bang": "Tháng\tLượng mưa (mm)\tNhiệt độ (°C)\n1\t18\t16,4\n2\t26\t17", "nguon": "SGK"},
+    "ban_do": {"vung": "viet_nam", "nhom": "Tây Bắc: Điện Biên, Sơn La", "diem": "Điện Biên Phủ\nTrường em (21,0; 105,8)", "duong": "Hành trình: Huế → Đà Nẵng"},
+    "dong_tg": {"moc": "7/5/1954: Toàn thắng\n1950: Chiến dịch Biên giới"},
+    "bai_nghe": {"ten": "Hi", "loi": "Tom: Hi, Lan.\nLan: Hello: how are you?", "cau_hoi": "Who is Tom?"},
+}
+
+
+@pytest.mark.parametrize("loai", list(GO))
+def test_trang_cong_cu_xem_thu_va_tai_tep(api, fake, loai):
+    body = {"loai": loai, "o": GO[loai]}
+    made = ok(api.post("/api/cong-cu", json=body))
+    assert len(made["slide"]) == 1 and made["slide"][0]["khoi"]
+    doc = api.post("/api/cong-cu/tep/docx", json=body)
+    assert doc.status_code == 200, doc.text
+    n = word.dem(doc.content)
+    assert n[{"cong_thuc": "cong_thuc", "bieu_do": "bieu_do", "ban_do": "hinh"}.get(loai, "cong_thuc")] == {"cong_thuc": 2, "bieu_do": 1, "ban_do": 1}.get(loai, 0)
+    ppt = api.post("/api/cong-cu/tep/pptx", json=body)
+    assert ppt.status_code == (409 if loai == "bai_nghe" else 200), ppt.text
+    assert fake.calls == []
+
+
+@pytest.mark.parametrize("loai, o, loi", [
+    ("cong_thuc", {"chu": "không có gì"}, "hai dấu $"), ("bieu_do", {"dang": "ham_so", "ham": "y = a x + 1"}, ""), ("bieu_do", {"dang": "cot", "bang": "Năm; Lúa\n2010; "}, "ô trống"), ("bieu_do", {"dang": "cot", "bang": "Năm; Lúa\n2010; 5"}, "nguồn"),
+    ("bieu_do", {"dang": "ham_so", "ham": "x", "diem": "A 1 2"}, "A(1; 0)"), ("ban_do", {"diem": "Xứ Không Có Thật"}, "Xứ Không Có Thật"), ("ban_do", {"nhom": "Điện Biên"}, "Tên nhóm"), ("dong_tg", {"moc": "năm ấy"}, "7/5/1954")])
+def test_go_sai_thi_bao_dung_cho(api, loai, o, loi):
+    res = api.post("/api/cong-cu", json={"loai": loai, "o": o})
+    assert res.status_code == 400 and loi in res.json()["detail"]
+
+
+def test_thu_bai_nghe_phia_sau(api, monkeypatch, tmp_path):
+    import time
+    monkeypatch.setattr(bai_nghe, "tep", lambda key: tmp_path / f"{key}.mp3")
+    monkeypatch.setattr(bai_nghe, "tao", lambda bn, bao=None: ((tmp_path / f"{bai_nghe.khoa(bn)}.mp3").write_bytes(b"ID3x"), 1.0))
+    body = {"loai": "bai_nghe", "o": GO["bai_nghe"]}
+    p = ok(api.post("/api/cong-cu/thu", json=body))
+    for _ in range(100):
+        if (p := ok(api.get(f"/api/cong-cu/thu/{p['ma']}")))["xong"]:
+            break
+        time.sleep(0.02)
+    assert p["xong"] and api.get(f"/api/cong-cu/bai-nghe/{p['ma']}.mp3?ten=Hi").content == b"ID3x"
+    assert api.post("/api/cong-cu/tep/pptx", json=body).status_code == 200
+    assert api.get("/api/cong-cu/bai-nghe/..%2f..%2fmimi.mp3").status_code in (404, 422)
+
+
+def test_diem_do_thuc_nghiem_theo_cap_x_y():
+    made = cong_cu.kiem("bieu_do", {"dang": "diem", "diem": [{"x": 2, "y": 0.41}, {"x": 1, "y": 0.2}], "nguon": "SGK"})
+    assert made["loat"][0]["diem"] == [[1, 0.2], [2, 0.41]]
+
+
+def test_ai_khong_duoc_tu_cho_toa_do():
+    made, bad = cong_cu.lay([{"loai": "ban_do", "ten": "X", "ban_do": {"vung": "viet_nam", "toa_do_gv": True, "diem": [{"ten": "Xứ Không Có Thật", "lat": 21, "lon": 105}]}}])
+    assert not made and "Xứ Không Có Thật" in bad[0]
+
+
+# ---------- trò chuyện ----------
+
+@pytest.mark.parametrize("text, duong", [
+    ("Vẽ đồ thị hàm số y = x^2 - 4x + 3", "/cong-cu/bieu_do/x%5E2%20-%204x%20%2B%203"), ("vẽ giúp mình biểu đồ cột", "/cong-cu/bieu_do"), ("làm bài nghe tiếng Anh", "/cong-cu/bai_nghe"), ("tạo bản đồ Việt Nam", "/cong-cu/ban_do"),
+    ("vẽ thêm đồ thị y = 2x", None), ("làm slide bài 5 toán 7 có đồ thị", None), ("vẽ đồ thị vào giáo án", None), ("soạn bài 5 toán 7, có đồ thị", None), ("đồ thị là gì?", None), ("vẽ sơ đồ tư duy", None), ("vẽ bản đồ tư duy", None)])
+def test_chat_moi_sang_trang_cong_cu(text, duong):
+    from app import chat
+    made = chat.tool_page(text)
+    assert (made and made["mo"]["duong"]) == duong
+
+
+def test_chat_co_nut_mo_cong_cu(api, fake):
+    from test_de_thi import send
+    said = send(api, "Vẽ đồ thị hàm số y = x^2")
+    assert said["mo"]["duong"].startswith("/cong-cu/bieu_do/") and said["job"] is None and fake.calls == []

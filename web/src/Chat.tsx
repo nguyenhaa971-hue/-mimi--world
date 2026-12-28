@@ -148,6 +148,7 @@ function Row({ m, job, last, send, hint, open, busy }: { m: ChatMessage; last: b
     <>
       <Bubble text={m.text} files={m.files} mine={m.role === "user"} />
       {!!m.nho?.length && <p className="noted">Đã ghi nhớ: {m.nho.join(" ")} <a href="#/ghi-nho">Xem hoặc sửa</a></p>}
+      {m.mo && <a className="job-card" href={`#${m.mo.duong}`}><span>{m.mo.ten}</span></a>}
       {job && (
         <a className="job-card" href={`#/viec/${job.id}`}>
           <b>{job.title}{(job.version ?? 0) > 1 && last && `, bản ${job.version}`}</b><StatusChip status={job.status} />

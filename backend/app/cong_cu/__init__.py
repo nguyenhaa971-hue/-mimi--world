@@ -121,7 +121,7 @@ def luat(spec: dict) -> list[str]:
             "Quy tắc này thay cho dòng “không dùng LaTeX” ở trên. Chương trình đổi thành công thức sửa được của Word, PowerPoint. Mỗi công thức mở và đóng $ trên cùng một dòng; chữ tiếng Việt để ngoài $; số đếm, đơn vị đơn giản thì viết chữ thường. Trong JSON, dấu \\ phải viết thành \\\\."]
 
 
-_CHUAN = {"bieu_do": bieu_do.chuan, "ban_do": ban_do.chuan, "dong_tg": dong_tg.chuan, "bai_nghe": bai_nghe.chuan}
+_CHUAN = {"bieu_do": bieu_do.chuan, "ban_do": lambda s: ban_do.chuan(s, s.get("toa_do_gv") is True), "dong_tg": dong_tg.chuan, "bai_nghe": bai_nghe.chuan}
 
 
 def kiem(name: str, value) -> dict:
@@ -152,10 +152,11 @@ def lay(raw: list, start=1) -> tuple[list[dict], list[str]]:
             continue
         title = (x.get("ten") or TEN[name]).strip()[:140]
         try:
-            made = kiem(name, {**(x.get(name) or {}), "ten": title})
+            made = kiem(name, {**(x.get(name) or {}), "ten": title, "toa_do_gv": False})
         except ValueError as exc:
             bad.append(f"Chưa làm được {TEN[name].lower()} “{title}”: {exc}.")
             continue
+        x[name].pop("toa_do_gv", None)  # tọa độ chỉ nhận từ tay giáo viên
         good.append({"id": f"c{start + len(good)}", "nhan": title, "loai": name, "thu": max(1, int(x.get("hinh_thanh_thu") or 1)), "dac_ta": {**x[name], "ten": title}, "ghi": made.get("ghi") or []})
     return good, bad
 

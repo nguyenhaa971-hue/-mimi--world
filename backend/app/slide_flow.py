@@ -443,6 +443,8 @@ def clean(s: dict) -> dict:
     for k in ("y", "lua_chon"):
         if k in s:
             s[k] = [re.sub(r"^\s*(?:[-•*]\s+|\d+[.)]\s+)", "", x).strip() for x in s[k] if x.strip()]
+    if isinstance(s.get("ban_do"), dict):
+        s["ban_do"].pop("toa_do_gv", None)  # tọa độ chỉ nhận từ tay giáo viên
     if s.get("nhan"):  # model nhỏ hay gõ sai dấu ở nhãn: “CÂU HOỎI”
         s["nhan"] = re.sub(r"^[^\d:.]+", lambda m: _label(m.group(0)), s["nhan"])
     if len(s.get("ghi_chu") or "") > MAX_NOTE:  # lời dẫn lan man: bỏ câu lặp, giữ những câu đầu

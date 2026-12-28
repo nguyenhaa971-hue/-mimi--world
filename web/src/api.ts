@@ -4,7 +4,7 @@ export interface JobSummary { id: string; title: string; status: JobStatus; ques
 /* Một bản đã xuất: ra đời từ yêu cầu nào và đã đổi những gì */
 export interface Version { so: number; yeu_cau: string; da_doi: string[]; loi_nhan: string }
 export type Viec = "giao_an" | "de_thi" | "ma_tran" | "de_cuong" | "tron_de" | "bia" | "slide" | "anh_word";
-export interface ChatMessage { id: number; role: "user" | "mimi"; text: string; files: { id: string; name: string }[]; goi_y?: string[]; mau?: string[]; phien: string; nho?: string[]; job: { id: string; title: string; status: JobStatus } | null; created_at: string }
+export interface ChatMessage { id: number; role: "user" | "mimi"; text: string; files: { id: string; name: string }[]; goi_y?: string[]; mau?: string[]; phien: string; nho?: string[]; mo?: { duong: string; ten: string } | null; job: { id: string; title: string; status: JobStatus } | null; created_at: string }
 /* Một phiên trò chuyện. "moi" là phiên chưa có tin nào, máy chủ tạo khi gửi tin đầu tiên */
 export interface TalkInfo { id: string; title: string; updated_at: string }
 export const NEW_TALK = "moi";

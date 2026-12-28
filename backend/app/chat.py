@@ -6,8 +6,9 @@ from __future__ import annotations
 
 import re
 from datetime import timedelta
+from urllib.parse import quote
 
-from . import agents, ai, anh_flow, docx_engine, exam_bank, exam_flow, hieu_y, hoat_canh_ghep, kho_hinh, lam_lai, mon_hoc, slide_style, tri_nho, workflow
+from . import agents, ai, anh_flow, cong_cu, docx_engine, exam_bank, exam_flow, hieu_y, hoat_canh_ghep, kho_hinh, lam_lai, mon_hoc, slide_style, tri_nho, workflow
 from .agents import I, S, arr, enum, obj
 from .db import File, Job, Message, Session, Setting, now
 from .sources import norm
@@ -182,6 +183,28 @@ def quick_exam(text: str, profile: dict) -> dict | None:
     return raw if exam_flow.missing(spec) in ("", exam_flow.how_many(spec)) else None
 
 
+def tool_page(text: str) -> dict | None:
+    """“Vẽ đồ thị y = x^2 - 4x + 3”, “làm bài nghe”: việc máy tự làm được, mời sang trang Công cụ, không tốn lượt AI.
+    Nhắc tới giáo án, slide, bài học hay bản đang có thì không phải việc này."""
+    t = norm(text)
+    if "?" in text or len(t.split()) > 30 or not re.match(r"(mimi |oi |a |hay |giup |minh |em |cho |muon |can |nho )*(tao|lam|ve|dung|thu|viet|soan|go)\b", t) or re.search(rf"\b({SLIDES}|giao an|khbd|phieu|de|bai \d+|them|sua|doi|thay|vao|trong|ban nay|vua)\b", t):
+        return None
+    kinds = [k for k in cong_cu.nhac(text)[0]]
+    if len(kinds) != 1:
+        return None
+    kind, start = kinds[0], ""
+    if kind == "bieu_do" and (m := re.search(r"(?:\by|f\s*\(\s*x\s*\))\s*=\s*([^,;\n]+)", text)):
+        body = m[1].strip(" .")
+        try:
+            cong_cu.kiem("bieu_do", {"dang": "ham_so", "ham": [body]})
+            start = body
+        except ValueError:
+            pass  # để giáo viên tự gõ lại hàm ở trang Công cụ
+    name = {cong_cu.CONG_THUC: "Công thức", **cong_cu.TEN}[kind]
+    said = f"Khởi bẩm hoàng thượng, đồ thị y = {start} nô tài đã vẽ sẵn, mời hoàng thượng mở ra xem rồi tải về Word hoặc PowerPoint." if start else f"Khởi bẩm hoàng thượng, việc này có sẵn ở trang Công cụ, mục {name}. Hoàng thượng điền nội dung là máy dựng ngay, không tốn lượt AI."
+    return {"text": f"{said} Muốn đặt thẳng vào giáo án hay slide thì cứ nhắn nô tài tên bài ạ.", "job": None, "mo": {"duong": f"/cong-cu/{kind}" + (f"/{quote(start, safe='')}" if start else ""), "ten": f"Mở {name.lower()}"}}
+
+
 def _count(raw, spec, said="", quick=()) -> dict:
     """Chưa nói số đề gốc thì hỏi, và nhớ phiếu việc để câu trả lời ngắn “2 đề, 8 mã” là đủ."""
     quick = list(quick) or ([f"{n} đề gốc" for n in (1, 2) if n <= spec["so_ma"]] if spec["so_ma"] else ["2 đề gốc, trộn thành 8 mã đề", "2 đề gốc, không trộn", "1 đề gốc, không trộn"])
@@ -265,6 +288,8 @@ def reply(user_id: str, text: str, attached: list[str], talk_id: str | None = No
         if raw := quick_exam(text, profile):
             spec = exam_flow.fill_spec(raw, profile)
             return _count(raw, spec) if exam_flow.missing(spec) else start_exam(user_id, text, raw, profile)
+        if done := tool_page(text):
+            return done
     if not ai.is_ready(user_id):
         return {"text": "Khởi bẩm hoàng thượng, nô tài chưa được kết nối AI nên chưa trò chuyện được. Mời hoàng thượng vào Cài đặt dán API key miễn phí.", "job": None}
     codes = {f"t{n}": f for n, f in enumerate(files, 1)}
