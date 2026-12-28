@@ -76,7 +76,7 @@ def _master(prs, p, backdrop):
 
 def _slide(prs, layout, scene, pictures):
     slide = prs.slides.add_slide(layout)
-    named, moved, acting, plates = {}, [], {}, {}
+    named, moved, acting, plates, capped = {}, [], {}, {}, []
     for item in scene["khoi"]:
         kind = item["loai"]
         if item.get("lam_nen"):
@@ -104,6 +104,8 @@ def _slide(prs, layout, scene, pictures):
             moved.append((sp, item))
         if "id" in item:
             acting[item["id"]] = sp
+        if "cap" in item:
+            capped.append((sp, item["cap"]))
     for sp, item in moved:  # mũi tên dính vào khối: kéo khối thì mũi tên chạy theo
         for tag, end in (("a:stCxn", item["tu"]), ("a:endCxn", item["den"])):
             if end and end[0] in named and sp._element.tag == qn("p:cxnSp"):
@@ -115,8 +117,14 @@ def _slide(prs, layout, scene, pictures):
             sp.name = f"Khối {name[4:]}"
     if scene["ghi_chu"]:
         slide.notes_slide.notes_text_frame.text = scene["ghi_chu"]
+    for sp, key in capped:  # tên bắt đầu bằng !! thì Morph luôn nối đúng hai khối này ở hai slide liền nhau
+        sp.name = f"!!{key}"
+    if scene.get("chuyen"):
+        turn, played = _transition(scene["chuyen"]), slide._element.find(qn("p:timing"))
+        slide._element.append(turn) if played is None else played.addprevious(turn)  # sai thứ tự thì PowerPoint báo tệp hỏng
     if scene.get("dien"):
-        slide._element.set("showMasterSp", "0")  # hoạt cảnh kín cả trang, họa tiết nền của bộ slide chỉ làm rối
+        if scene["kieu"] == "hoat_canh":
+            slide._element.set("showMasterSp", "0")  # hoạt cảnh kín cả trang, họa tiết nền của bộ slide chỉ làm rối
         slide._element.append(_timing(scene["dien"], acting))
     _choices(slide._element)
 
@@ -217,8 +225,20 @@ def play_button(color: str) -> bytes:
     return out.getvalue()
 
 
+def _transition(kind):
+    """Hiệu ứng chuyển vào slide. Morph cần PowerPoint 2019 hoặc 365, bản cũ hơn tự thay bằng mờ dần."""
+    plain = {"push": '<p:push dir="l"/>', "wipe": '<p:wipe dir="l"/>'}.get(kind, "<p:fade/>")
+    if kind == "morph":
+        ns, need, long, body = 'xmlns:p159="http://schemas.microsoft.com/office/powerpoint/2015/09/main"', "p159", 1200, '<p159:morph option="byObject"/>'
+    else:
+        ns, need, long, body = "", "p14", 700, plain
+    p14 = 'xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main"'
+    return parse_xml(f'<mc:AlternateContent {nsdecls("p")} xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" {p14}><mc:Choice {ns} Requires="{need}"><p:transition spd="slow" p14:dur="{long}">{body}</p:transition></mc:Choice>'
+                     f'<mc:Fallback><p:transition spd="slow">{plain}</p:transition></mc:Fallback></mc:AlternateContent>')
+
+
 def _timing(clicks, acting):
-    """Hiệu ứng của hoạt cảnh (hoat_canh.py): mỗi cú bấm một nhóm, các hiệu ứng trong nhóm chạy theo độ trễ."""
+    """Hiệu ứng bấm từng bước (hoat_canh.py, slide_hieu_ung.py): mỗi cú bấm một nhóm, các hiệu ứng trong nhóm chạy theo độ trễ."""
     ids, uses, builds, out = itertools.count(3), {}, [], []
 
     def one(who, kind, delay, dur, *move, first):

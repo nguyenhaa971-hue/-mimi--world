@@ -12,7 +12,7 @@ from .sources import norm
 
 KIEU = hoat_canh.KIEU
 MOST = 3  # tự chèn chừng này; muốn đủ cả bài thì nhắn “thêm hoạt cảnh”
-CALLED = re.compile(r"\b(hoat canh|hieu ung|hinh dong|slide dong|animation)\b")
+CALLED = re.compile(r"\b(hoat canh|hieu ung dong|hinh dong|slide dong)\b")
 GONE = re.compile(r"\b(bỏ|xóa|xoá|gỡ|tắt|xoa)\b|\b(không|đừng|khong|ko)\s+(cần|thêm|chèn|dùng|muốn|lấy|can|them|muon|hoạt cảnh|hiệu ứng|hoat canh|hieu ung)\b")
 FIX = re.compile(r"\b(doi|sua|chinh|thay)\b")
 HOLDS = {"khai_niem": 1.0, "vi_du": 0.8, "so_do": 0.8, "hinh_sgk": 0.5, "so_sanh": 0.5, "bang": 0.4, "ghi_nho": 0.3}  # dạng slide giảng kiến thức: hoạt cảnh đứng ngay sau
