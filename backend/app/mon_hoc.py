@@ -52,7 +52,7 @@ _LONG = sorted(_ALIAS, key=len, reverse=True)  # tên dài trước, để “l�
 RE = "(?:" + "|".join(_LONG) + ")"  # dùng trên chữ đã qua norm(mo_rong(...))
 _FIND = re.compile(rf"\b({'|'.join(_LONG)})\b")
 _WEAK = {"cong_nghe", "dao_duc", "lich_su", "dia_li", "am_nhac"}  # “kiểu cửa sổ công nghệ”, “lịch sử trò chuyện”: phải có dấu hiệu khác mới chắc là môn học
-TEN_RE = "(?:" + "|".join(sorted({re.escape(t) for t, _, _ in MON.values()} | {"Vật lý", "Địa lý", "Hoá học", "Mỹ thuật"}, key=len, reverse=True)) + ")"  # dùng trên chữ còn dấu
+TEN_LOP = "(?:" + "|".join(sorted({re.escape(t) for k, (t, _, _) in MON.items() if k != "toan"} | {"Vật lý", "Địa lý", "Hoá học", "Mỹ thuật", r"(?<!thuật )(?<!bài )(?<!phép )Toán"}, key=len, reverse=True)) + r")(?= (?:lớp |khối )?\d)"  # tên môn đứng trước số lớp, dùng trên chữ còn dấu
 
 # Cách gọi một chữ, dễ lẫn với từ khác khi bỏ dấu (hình ảnh, học sinh, vẫn, sự…): (chữ có dấu, chữ không dấu, tên đầy đủ)
 _SHORT = [
@@ -78,12 +78,12 @@ def mo_rong(text: str) -> str:
         forms = word if word == ascii_ or not plain else f"{word}|{ascii_}"
 
         def swap(m, word=word, full=full):
-            before = re.findall(r"[^\W_]+", low[:m.start()].lower())[-1:]
-            last = norm(before[0]) if before else ""
+            before = [norm(x) for x in re.findall(r"[^\W_]+", low[:m.start()].lower())[-2:]]
+            last = "" if before == ["giao", "an"] else before[-1] if before else ""
             graded = bool(m["lop"])
             if last == "mon":
                 return full + (m["lop"] or "")
-            if word == "toán" and re.match(r"\s*(?:học|hoc)\b", low[m.end():]):
+            if word == "toán" and re.match(r"\s*(?:học|hoc|tử|hạng|rời rạc)\b", low[m.end():]):
                 return m[0]
             if word == "toán":  # “toàn bộ”, “thuật toán”, “bài toán 5” không phải môn Toán
                 sure = graded and (last not in _NOT_MATH or last == "bai" and re.search(r"(?i)l[ớo]p|kh[ốo]i", m["lop"]))
@@ -107,19 +107,19 @@ def _hits(t: str) -> list[tuple[str, bool, bool]]:
     return out
 
 
-def trong_cau(text: str) -> list[str]:
-    """Mã các môn được nhắc trong câu, theo thứ tự xuất hiện."""
+def trong_cau(text: str, chac=False) -> list[str]:
+    """Mã các môn được nhắc trong câu, theo thứ tự xuất hiện. chac: chỉ lấy khi đi kèm số lớp hoặc chữ “môn”, “SGK”…"""
     t = norm(mo_rong(text))
     hits = _hits(t)
     if any(sure for _, sure, _ in hits):
         hits = [h for h in hits if h[1]]
     short = len(t.split()) <= 4
-    return list(dict.fromkeys(k for k, sure, lesson in hits if sure or lesson or short or k not in _WEAK))
+    return list(dict.fromkeys(k for k, sure, lesson in hits if sure or not chac and (lesson or short or k not in _WEAK)))
 
 
-def mot_mon(text: str) -> str:
+def mot_mon(text: str, chac=False) -> str:
     """Mã môn khi câu chỉ nhắc đúng một môn."""
-    found = trong_cau(text)
+    found = trong_cau(text, chac)
     return found[0] if len(found) == 1 else ""
 
 

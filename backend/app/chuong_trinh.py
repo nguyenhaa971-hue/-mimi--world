@@ -9,7 +9,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
-from .sources import norm
+from . import mon_hoc
 
 CODE = re.compile(r"\b\d\.\d\.[A-Z]{2}\d[a-z]?\b")
 
@@ -54,7 +54,7 @@ def digital_name(code: str) -> str:
 
 def requirements(subject: str, grade) -> str:
     """Yêu cầu cần đạt của môn Tin học ở lớp này. Môn khác thì chưa có dữ liệu."""
-    if not norm(subject).startswith("tin"):
+    if mon_hoc.ma(subject) != "tin":
         return ""
     topics = _read("chuong_trinh_tin_hoc")["lop"].get(str(_grade(grade)), {})
     return "\n".join(f"[{name}]\n" + "\n".join(f"- {x}" for x in rows) for name, rows in topics.items())

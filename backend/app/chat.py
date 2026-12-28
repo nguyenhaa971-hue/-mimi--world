@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from datetime import timedelta
 
-from . import agents, ai, anh_flow, docx_engine, exam_bank, exam_flow, hieu_y, hoat_canh_ghep, kho_hinh, lam_lai, slide_style, tri_nho, workflow
+from . import agents, ai, anh_flow, docx_engine, exam_bank, exam_flow, hieu_y, hoat_canh_ghep, kho_hinh, lam_lai, mon_hoc, slide_style, tri_nho, workflow
 from .agents import I, S, arr, enum, obj
 from .db import File, Job, Message, Session, Setting, now
 from .sources import norm
@@ -53,10 +53,10 @@ SLIDES = r"(?:bo |bai )?(?:slides?|pptx?|power ?point|(?:bai )?(?:trinh chieu|gi
 
 def quick_slide(text: str, profile: dict) -> dict | None:
     """“Làm slide bài 19 Tin học 10”: đủ thông tin thì khỏi hỏi AI. kem_giao_an khi nhờ làm cả hai."""
-    t = re.sub(r"\btin (?=\d|lop)", "tin hoc ", norm(text))
+    t = re.sub(r"\btin (?=\d|lop)", "tin hoc ", norm(mon_hoc.mo_rong(text)))
     if "?" in text or is_edit(text) or not re.search(rf"\b{SLIDES}\b", t) or re.search(r"\b(khong|dung|chua) (can |phai |muon |lam )*(slide|trinh chieu|power ?point)", t):
         return None
-    both = bool(re.search(rf"\b(giao an|khbd)( bai \d+)?( tin hoc| tin)?( lop)?( \d+)? (va|kem|kem theo|cung|voi|cong)( ca)?( lam| soan| tao)? {SLIDES}\b|\b{SLIDES} (va|kem|kem theo|cung|voi) (ca )?(giao an|khbd)\b", t))
+    both = bool(re.search(rf"\b(giao an|khbd)( bai \d+)?( mon)?( {mon_hoc.RE}| tin)?( lop)?( \d+)? (va|kem|kem theo|cung|voi|cong)( ca)?( lam| soan| tao)? {SLIDES}\b|\b{SLIDES} (va|kem|kem theo|cung|voi) (ca )?(giao an|khbd)\b", t))
     count = re.search(r"\b(\d{1,2}) (?:slides?|trang slide)\b", t)
     if count and count.start() and re.search(r"\bbai $", t[:count.start()]):
         count = None  # “bài 19 slide” là số bài
@@ -172,9 +172,9 @@ def quick_exam(text: str, profile: dict) -> dict | None:
     scope = [] if f.get("dot") else exam_flow.told_scope(text)
     if not (f.get("dot") or scope) or not f.get("lop"):
         return None
-    subjects = {v for k, v in workflow.SUBJECTS.items() if re.search(rf"\b{k}\b", t)} or ({"Tin học"} if re.search(r"\btin\b", t) else set())
+    subjects = mon_hoc.trong_cau(text) or (["tin"] if re.search(r"\btin\b", t) else [])
     find = lambda pattern: int(m.group(1)) if (m := re.search(pattern, t)) else 0
-    raw = {"viec": viec, "mon": subjects.pop() if len(subjects) == 1 else "", "lop": f["lop"], "dot": f.get("dot") or "khac", "pham_vi": scope, "hoc_ki": f.get("hoc_ki"), "nam_hoc": f.get("nam_hoc"),
+    raw = {"viec": viec, "mon": mon_hoc.ten(subjects[0]) if len(subjects) == 1 else "", "lop": f["lop"], "dot": f.get("dot") or "khac", "pham_vi": scope, "hoc_ki": f.get("hoc_ki"), "nam_hoc": f.get("nam_hoc"),
            "so_de_goc": find(r"\b(\d) de(?: thi| kiem tra)? goc\b") or (1 if re.search(r"\b(1|mot) de\b", t) and not re.search(r"\btron\b", t) else 0), "so_ma": find(r"\btron (?:ra |thanh |lay |cho )*(\d{1,2}) (?:ma |de|phien ban)") or find(r"\b(\d{1,2}) (?:ma de|de tron)\b"), "phut": find(r"\b(\d{2,3}) phut\b"), "yeu_cau_them": text.strip()}
     if viec == "de_thi" and re.search(r"\btron\b", t) and not raw["so_ma"]:
         return None
@@ -212,11 +212,20 @@ def _about_private(user_id, talk_id, text, hidden) -> bool:
     return bool(anh_flow.THAY.search(text) or is_edit(text) or ABOUT_DOC.search(norm(text)))
 
 
+def _talking_of(history, profile) -> str:
+    """Môn giáo viên vừa nhắc trong phiên này: “Toán lớp 7 nhé” rồi “soạn bài 5 lớp 7” thì vẫn là Toán. Đổi môn đang chọn sau đó thì theo môn mới chọn."""
+    since = profile.get("mon_tu_luc") or ""
+    for m in reversed(history):
+        if m.role == "user" and (not since or m.created_at.isoformat() > since) and (key := mon_hoc.mot_mon(m.text, chac=True)):
+            return mon_hoc.ten(key)
+    return ""
+
+
 def reply(user_id: str, text: str, attached: list[str], talk_id: str | None = None, about: str = "") -> dict:
     """Trả về {"text", "job": id | None}. Mọi thay đổi đều qua cùng các hàm mà nút bấm dùng. talk_id: phiên trò chuyện, None là phiên mới."""
     with Session() as db:
         row = db.get(Setting, user_id)
-        profile = dict(row.profile) if row else {}
+        profile = mon_hoc.ho_so(row)
         history = db.query(Message).filter_by(user_id=user_id, conversation_id=talk_id).order_by(Message.id.desc()).limit(MEMORY).all()[::-1] if talk_id else []
         jobs = db.query(Job).filter_by(user_id=user_id).order_by(Job.created_at.desc()).limit(8).all()
         hidden = {j.id for j in db.query(Job).filter_by(user_id=user_id) if anh_flow.is_local(j.options)}  # mọi việc cũ, không chỉ các việc gần đây
@@ -224,6 +233,8 @@ def reply(user_id: str, text: str, attached: list[str], talk_id: str | None = No
         files = [f for f in files if f.kind != "output" or (f.meta or {}).get("vai_tro") == "de_goc"][:70]
         for f in files:
             f.meta  # đọc trước khi đóng phiên
+    if talking := _talking_of(history, profile):
+        profile["mon"] = talking
     asked = next((m for m in reversed(history) if m.role == "mimi"), None)
     if about and (done := _pressed(user_id, text, about)):
         return {**done, "kin": about in hidden}
@@ -333,7 +344,7 @@ def _amend(user_id, job, changed, text) -> dict | None:
             if job.status in BUSY:
                 main.cancel(job.id, user_id)
             options, data = hieu_y.amended(job, changed, text)
-            options.pop("template_id", None) if "lop" in changed else None
+            options.pop("template_id", None) if {"lop", "mon"} & set(changed) else None
             fixed = _create(user_id, f"{job.title} · {what}", job.request, options, {k: v for k, v in data.items() if k != "answers"})
             said = f"Dạ nô tài hiểu rồi, {what} ạ. " + (f"Nô tài cho đội làm bản cho {what}, bản cũ vẫn giữ nguyên." if done else "Nô tài đã dừng việc hiểu nhầm và cho đội làm lại ngay.")
         else:
@@ -452,6 +463,8 @@ def agents_answer(user_id, text, attached, profile, history, codes, names) -> di
     def about(f):
         m = f.meta or {}
         bits = [kinds[f.kind] if f.kind != "exam" else loai.get(m.get("loai"), "khác")]
+        if m.get("mon"):
+            bits.append(f"môn {m['mon']}")
         if m.get("lop"):
             bits.append(f"lớp {m['lop']}")
         if m.get("dot"):
@@ -529,7 +542,7 @@ def _do(user_id, text, attached, profile, answer, what, said, quick, raw, picked
     told = [text, *(m.text for m in reversed(history) if m.role == "user")][:6]
     if what in ("giao_an", "slide"):
         raw = {"loai": "bai_hoc", "ten_bai": "", "mon": "", "lop": "", "bo_sach": "", "so_tiet": 0, **raw}
-        raw["mon"] = raw["mon"].strip() or (profile.get("mon") or "").strip()
+        raw["mon"] = mon_hoc.ten(raw["mon"].strip() or (profile.get("mon") or "").strip())
         if not raw["ten_bai"].strip():
             return {"text": _ask(said, f"Hoàng thượng muốn {'làm slide' if what == 'slide' else 'soạn'} bài nào ạ?", history), "job": None, "goi_y": quick}
         if raw["loai"] == "bai_hoc":
@@ -540,7 +553,7 @@ def _do(user_id, text, attached, profile, answer, what, said, quick, raw, picked
             maybe = sorted(set(re.findall(r"\d+", profile.get("lop") or "")), key=int)
             lop = maybe[0] if len(maybe) == 1 else ""
         grade = int(lop or 0)
-        spec = {"loai": raw["loai"], "ten_bai": raw["ten_bai"].strip(), "mon": raw["mon"], "lop": str(grade), "cap": "tieu_hoc" if grade < 6 else "thcs" if grade < 10 else "thpt", "bo_sach": raw["bo_sach"].strip() or (profile.get("bo_sach") or "").strip(),
+        spec = {"loai": raw["loai"], "ten_bai": raw["ten_bai"].strip(), "mon": raw["mon"], "lop": str(grade), "cap": "tieu_hoc" if grade < 6 else "thcs" if grade < 10 else "thpt", "bo_sach": raw["bo_sach"].strip() or mon_hoc.bo_sach(profile, raw["mon"]),
                 "so_tiet": raw["so_tiet"], "phut_moi_tiet": raw.get("phut_moi_tiet") or (35 if grade < 6 else 45), "yeu_cau_them": wish, "cau_hoi": ""}
         slides = what == "slide" or bool(raw.get("kem_slide"))
         if slides:
@@ -552,7 +565,7 @@ def _do(user_id, text, attached, profile, answer, what, said, quick, raw, picked
         if lop != guess and re.search(rf"\blop {guess}\b", norm(said)):
             said = ""  # câu nhận việc của AI nói sai lớp
         if same := _asked_again(spec, "slide" if slides else "giao_an", names):
-            changed = {k: spec[k] for k in ("lop", "mon", "ten_bai") if norm(str(spec[k])) != norm(str((same.data.get("spec") or same.data.get("phieu") or {}).get(k) or ""))}
+            changed = {k: spec[k] for k in ("lop", "mon", "ten_bai") if not (k == "mon" and mon_hoc.ma(spec[k]) == mon_hoc.ma((same.data.get("spec") or same.data.get("phieu") or {}).get(k))) and norm(str(spec[k])) != norm(str((same.data.get("spec") or same.data.get("phieu") or {}).get(k) or ""))}
             if done := _amend(user_id, same, changed or {"lop": lop}, text):
                 return done
         if what == "slide" or raw.get("kem_slide"):
@@ -678,7 +691,7 @@ def _meant(text, what, said, raw, answer, names, history):
         spec, viec = j.data.get("spec") or {}, j.options.get("viec") or "giao_an"
         if viec != what and not (what in ("ma_tran", "tron_de", "bia") and viec == "de_thi"):
             continue
-        same = lambda k: not raw.get(k) or not spec.get(k) or norm(str(raw[k])) == norm(str(spec[k])) or k == "lop" and re.findall(r"\d+", str(raw[k])) == re.findall(r"\d+", str(spec[k]))
+        same = lambda k: not raw.get(k) or not spec.get(k) or k == "mon" and mon_hoc.ma(raw[k]) == mon_hoc.ma(spec[k]) or norm(str(raw[k])) == norm(str(spec[k])) or k == "lop" and re.findall(r"\d+", str(raw[k])) == re.findall(r"\d+", str(spec[k]))
         number = lambda name: re.findall(r"\bbai (\d+)", norm(name or ""))
         if all(map(same, ("lop", "mon", "dot", "hoc_ki"))) and (what not in ("giao_an", "slide") or not raw.get("ten_bai") or number(raw["ten_bai"]) == number(spec.get("ten_bai")) and (number(raw["ten_bai"]) or same("ten_bai"))):
             return j

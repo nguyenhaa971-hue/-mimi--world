@@ -341,3 +341,12 @@ details ul { padding-left: 20px; margin-top: 8px; display: grid; gap: 6px; }
   .rows > li > a b { flex-basis: 100%; }
 }
 @media (prefers-reduced-motion: reduce) { *, ::before { animation: none !important; transition: none !important; } }
+
+/* ---------- môn học ---------- */
+.subjects { display: grid; gap: 8px; }
+.subject-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.subject-bar select { width: auto; }
+.subjects summary { cursor: pointer; }
+.row label select { width: auto; max-width: 190px; padding: 4px 8px; }
+.chat-mon { display: flex; align-items: center; gap: 6px; font-weight: 400; font-size: .9rem; min-width: 0; }
+.chat-mon select { width: auto; max-width: 150px; padding: 4px 6px; font-size: .9rem; }

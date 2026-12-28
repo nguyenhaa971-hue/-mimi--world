@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 
-from . import agents, chuong_trinh, docx_engine
+from . import agents, chuong_trinh, docx_engine, mon_hoc
 from .agents import S, arr, obj
 from .db import File, Session
 from .docx_engine import DOTS, EMPTY, PICTURE, W_R, W_T, qn
@@ -23,7 +23,7 @@ LASTING = re.compile(r"\b(tu nay|tu gio|lan sau|cac (bai|de) sau|luon luon)\b")
 
 
 # "Soạn bài 19 lớp 10": lệnh giao việc trơn, không phải lời dặn để đối chiếu
-ORDER = re.compile(r"(?:(?:mimi|hay|oi|nhe|a|soan|lam|ra|tao|viet|cho|giup|minh|toi|em|giao an|de cuong|de|thi|kiem tra|ma tran|bai|lop|mon|tin hoc|tin|tiet|hoc ki|hk|giua|cuoi|ki|\d+)\W*)+")
+ORDER = re.compile(r"(?:(?:mimi|hay|oi|nhe|a|soan|lam|ra|tao|viet|cho|giup|minh|toi|em|giao an|de cuong|de|thi|kiem tra|ma tran|bai|lop|mon|tin hoc|tin|toan|" + mon_hoc.RE + r"|tiet|hoc ki|hk|giua|cuoi|ki|\d+)\W*)+")
 
 
 # ---------- quy tắc AI rút ra, lưu cùng tệp mẫu ----------

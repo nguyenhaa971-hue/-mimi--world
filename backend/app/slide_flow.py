@@ -13,7 +13,7 @@ import json
 import logging
 import re
 
-from . import agents, ai, chay_code, docx_engine, hieu_y, hoat_canh_ghep, khung_sach, kho_hinh, lam_lai, quy_tac, slide_layout, slide_pptx, slide_style, sources
+from . import agents, ai, chay_code, docx_engine, hieu_y, hoat_canh_ghep, khung_sach, kho_hinh, lam_lai, mon_hoc, quy_tac, slide_layout, slide_pptx, slide_style, sources
 from .agents import I, S, arr, enum, obj
 from .db import File, Job, Session
 from .sources import norm
@@ -88,7 +88,7 @@ hinh_sgk: những khối CẮT NGUYÊN từ trang sách để dán vào slide, t
 {agents._plan(plan)}
 {lesson}
 
-{agents.skill('slide')}
+{agents.skill('slide')}{agents.subject_guide(spec, slide=True)}
 
 {KINDS_HELP}
 
@@ -194,7 +194,7 @@ CÁC Ý CHÍNH CỦA BÀI
 DÀN Ý CẢ BỘ
 {chr(10).join(line(n, r) for n, r in enumerate(rows, 1))}
 
-{agents.skill('slide')}
+{agents.skill('slide')}{agents.subject_guide(spec, slide=True)}
 
 {KINDS_HELP}
 
@@ -336,7 +336,7 @@ BỘ SLIDE
 MÁY ĐÃ PHÁT HIỆN
 {chr(10).join('- ' + f for f in facts) or '- Không có lỗi kĩ thuật.'}
 
-{agents.skill('slide')}
+{agents.skill('slide')}{agents.subject_guide(spec, slide=True)}
 
 {KINDS_HELP}
 
@@ -385,7 +385,7 @@ HÌNH ĐÃ CẮT TỪ SGK, dùng được ở trường hinh: {'; '.join(f"{k}: 
 YÊU CẦU CỦA GIÁO VIÊN
 {note}
 
-{agents.skill('slide')}
+{agents.skill('slide')}{agents.subject_guide(spec, slide=True)}
 
 {KINDS_HELP}
 
@@ -632,7 +632,7 @@ def deck_of(user_id: str, d: dict, look: dict | None = None) -> dict:
     name, stock = d["spec"]["ten_bai"], kho_hinh.items(user_id)
     look = look or d["phong_cach"]
     return {"ten_bai": name, "ten_ngan": name[:70], "chu_de": d.get("chu_de") or "", "hinh": d.get("hinh") or {}, "phong_cach": look, "mau_tep": kho_hinh.pages(user_id, look["kieu"]),
-            "gan_hinh": lambda slides: kho_hinh.dress(slides, stock, d.get("robot") or kho_hinh.MIMI, "tin" in norm(d["spec"].get("mon") or "tin").split())}
+            "gan_hinh": lambda slides: kho_hinh.dress(slides, stock, d.get("robot") or kho_hinh.MIMI, mon_hoc.ma(d["spec"].get("mon") or "tin") == "tin")}
 
 
 SAMPLE = [
@@ -837,7 +837,7 @@ class SlideRunner(Runner):
         with Session() as db:
             for job in db.query(Job).filter(Job.user_id == self.user_id, Job.status.in_(("WAITING_APPROVAL", "COMPLETED"))).order_by(Job.created_at.desc()).limit(40):
                 other = job.data.get("spec") or {}
-                if job.options.get("viec", "giao_an") != "giao_an" or not job.data.get("script") or re.findall(r"\d+", other.get("lop") or "") != re.findall(r"\d+", spec["lop"]) or norm(other.get("mon") or "") != norm(spec["mon"]):
+                if job.options.get("viec", "giao_an") != "giao_an" or not job.data.get("script") or re.findall(r"\d+", other.get("lop") or "") != re.findall(r"\d+", spec["lop"]) or mon_hoc.ma(other.get("mon")) != mon_hoc.ma(spec["mon"]):
                     continue
                 if number and number == re.findall(r"\bbai (\d+)", norm(other["ten_bai"])) or not number and norm(other["ten_bai"]) == norm(spec["ten_bai"]):
                     self.data["giao_an"] = job.title

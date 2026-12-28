@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { api, ApiError, AGENT, STATUS, isActive, type AgentId, type JobStatus } from "./api";
+import { api, ApiError, AGENT, STATUS, isActive, type AgentId, type JobStatus, type Subjects } from "./api";
 
 /* Tải dữ liệu, tự hỏi lại máy chủ khi `every` khác null */
 export function useData<T>(path: string, every: number | null = null) {
@@ -72,6 +72,19 @@ export function ConfirmButton({ label, ask, onYes, disabled }: { label: string; 
   const [open, setOpen] = useState(false);
   if (!open) return <button className="btn-text danger" disabled={disabled} onClick={() => setOpen(true)}>{label}</button>;
   return <span className="confirm">{ask}<button className="btn-text danger" onClick={() => { setOpen(false); onYes(); }}>{label}</button><button className="btn-text" autoFocus onClick={() => setOpen(false)}>Thôi</button></span>;
+}
+/* Chọn một môn: môn của bạn đứng trước. "none" là chữ cho lựa chọn trống */
+export function SubjectPick({ all, value, none, onChange, disabled, label = "Môn" }: { all: Subjects | null; value: string; none: string; onChange: (ma: string) => void; disabled?: boolean; label?: string }) {
+  const mine = all?.cua_ban ?? [], others = (all?.tat_ca ?? []).filter((s) => !mine.some((m) => m.ma === s.ma));
+  const known = !value || mine.some((m) => m.ma === value) || others.some((m) => m.ma === value);
+  return (
+    <select aria-label={label} value={value} disabled={disabled || !all} onChange={(e) => onChange(e.target.value)}>
+      <option value="">{none}</option>
+      {!known && <option value={value}>{value}</option>}
+      {mine.length > 0 && <optgroup label="Môn của bạn">{mine.map((m) => <option key={m.ma} value={m.ma}>{m.ten}</option>)}</optgroup>}
+      <optgroup label="Môn khác">{others.map((m) => <option key={m.ma} value={m.ma}>{m.ten}</option>)}</optgroup>
+    </select>
+  );
 }
 export function go(path: string) { location.hash = path; }
 export function useRoute() {

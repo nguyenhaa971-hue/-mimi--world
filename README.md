@@ -35,6 +35,8 @@ macOS và Linux: chạy `./chay-mimi.sh`.
 3. **Thư viện, SGK và tài liệu**: tải SGK và phân phối chương trình. Nên ghi **Lớp** cho SGK bản scan; bỏ trống thì đội đoán theo tên tệp, rồi theo bìa sách.
 4. Về **Thành phố**, nhắn MIMI như nói chuyện thường ngày, ví dụ `Soạn bài 19 Tin học 10`. MIMI nhớ các câu trước, nên bạn có thể nhắn từng mẩu và kẹp tệp ngay trong khung chat.
 
+**Mỗi môn một bộ riêng.** Đầu trang **Thư viện** có hàng chọn môn: mỗi môn có mẫu giáo án, SGK, đề kiểm tra, bộ sách và cách dạy của riêng mình. Tệp ghi rõ môn trong tên thì được xếp vào môn đó; xếp nhầm thì chọn lại môn ngay ở dòng tệp. Môn đang chọn (cũng đổi được dưới khung chat) dùng cho lời nhắn không nói môn; nhắn `soạn bài 5 Toán 7` thì đội theo môn Toán. Môn chưa có mẫu thì MIMI hỏi bạn muốn mượn thể thức mẫu môn khác hay dùng mẫu tạm. Khi nâng cấp từ bản cũ, tệp chưa ghi môn được xếp vào Tin học.
+
 Khi SGK là PDF hoặc ảnh, đội cắt bài luyện, đoạn code, sơ đồ từ trang sách rồi dán vào phần Hình thành kiến thức.
 
 **MIMI hỏi trước, không tự bịa.** Thư viện chưa có SGK, ma trận hay phụ lục cần dùng, hoặc đề cương thiếu câu, thì đội dừng lại, nói rõ đang thiếu gì và đưa sẵn vài nút trả lời. Bấm nút hoặc gõ ý của bạn, đội làm tiếp từ chỗ đang dở. Đội đang xin SGK thì kẹp thẳng sách vào khung chat cũng được. Chỉ nói `bài 19` mà không mở được SGK thì MIMI hỏi tên bài, không tự đoán.
@@ -49,7 +51,7 @@ Khi SGK là PDF hoặc ảnh, đội cắt bài luyện, đoạn code, sơ đồ
 
 Trong lúc làm, các bot diễn lại đúng tiến trình thật: MIMI nhận lệnh rồi đi giao việc, từng bạn làm ở bàn của mình, chạy đi nộp bài, Thỏ Mây soát. Không có lỗi nặng thì cả nhóm được khen; có lỗi nặng thì bị phạt và về sửa. Hoạt cảnh và lời thoại không gọi AI nên không tốn lượt, và không đi vào giáo án.
 
-Chưa có mẫu riêng thì web dùng một mẫu tạm và ghi rõ là mẫu tạm.
+Thư viện chưa có mẫu nào thì web dùng một mẫu tạm và ghi rõ là mẫu tạm.
 
 ## Đối chiếu với mẫu trước khi xuất tệp
 
@@ -140,7 +142,8 @@ Giữ lại giá trị `MIMI_SECRET` Render tạo ra: mất nó thì phải dán
 khoi-dong.py        mở web và tự cập nhật; thư mục có .git thì không tự cập nhật
 backend/app/        FastAPI: main (API), workflow (điều phối), agents (câu lệnh cho AI),
                     ai (Gemini, OpenRouter, Ollama), chat (trò chuyện), exam_flow, exam_docx, exam_mix (ra đề, trộn đề), docx_engine (điền mẫu Word), anh_flow, anh_docx, pdf_blocks, may_doc (ảnh và PDF thành Word, đọc chữ tại máy), sources (đọc SGK)
-backend/app/skills/ kỹ năng soạn giáo án, viết bằng tiếng Việt, sửa trực tiếp được
+backend/app/skills/ kỹ năng soạn giáo án, viết bằng tiếng Việt, sửa trực tiếp được; skills/mon/ là gợi ý cách dạy từng môn
+backend/app/mon_hoc.py  danh sách môn dùng chung và cách nhận ra môn trong câu, trong tên tệp
 backend/static/     giao diện đã dựng sẵn, để người dùng không cần cài Node
 web/                mã nguồn giao diện: React, Three.js
 ```

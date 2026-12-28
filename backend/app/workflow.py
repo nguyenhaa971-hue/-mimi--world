@@ -10,7 +10,7 @@ from contextlib import contextmanager
 
 from sqlalchemy.orm.attributes import flag_modified
 
-from . import agents, ai, chuong_trinh, config, docx_engine, hieu_y, khung_sach, lam_lai, muc_luc, quy_tac, sources, tri_nho, worksheet
+from . import agents, ai, chuong_trinh, config, docx_engine, hieu_y, khung_sach, lam_lai, mon_hoc, muc_luc, quy_tac, sources, tri_nho, worksheet
 from .db import File, Job, JobStep, Session, Setting, now
 
 log = logging.getLogger("mimi")
@@ -39,6 +39,19 @@ SOURCE_CHOICES = [("tai_lai", "Mình đã tải SGK lên, tìm lại", AGAIN), (
 
 
 LEFT_CHOICES = [("sua", "Sửa thêm một lượt nữa", r"^(sua|lam|thu)( them| lai| tiep| di| nhe| mot luot| nua)*$"), ("xuat", "Cứ xuất tệp, mình tự sửa chỗ đó", r"\b(cu xuat|xuat (di|luon|tep|file)|(minh|toi|em) tu sua|de (vay|nguyen)|giu nguyen|bo qua)\b|^(xuat|ok|duoc( roi)?)$")]
+
+
+def form_choices(others: list[str]) -> list[tuple]:
+    """Mỗi môn đang có mẫu là một nút; câu gõ tay không nêu môn thì `lender` chọn."""
+    lend = [("muon", f"Mượn thể thức mẫu {other} của mình", r"\bmuon\b|\b(theo|dung|lay|nhu) (tam )?(the thuc )?(cua )?(mau|giao an) (?!tam)") for other in others[:3]]
+    return [*lend, ("tam", "Dùng mẫu tạm có sẵn", r"\bmau (tam|co san)\b"), ("tai_lai", "Mình đã tải mẫu lên, tìm lại", AGAIN)]
+
+
+def lender(told: str, others: list[str]) -> str:
+    """Môn cho mượn thể thức: môn được nêu trong lời đáp, không nêu thì môn có mẫu mới nhất."""
+    said = {mon_hoc.ten(m) for m in mon_hoc.trong_cau(told)}
+    words = f" {sources.norm(told)} "
+    return next((o for o in others if o in said or f" {sources.norm(mon_hoc.ten_ngan(o))} " in words), others[0])
 
 
 def lesson_text(told: str) -> bool:
@@ -165,12 +178,18 @@ class Runner:
                 raise Cancelled
             self.user_id, self.request, self.options, self.data = job.user_id, job.request, dict(job.options), dict(job.data)
             row = db.get(Setting, self.user_id)
-            self.profile = dict(row.profile) if row else {}
-        self.learned = tri_nho.wishes(self.user_id, self.options.get("viec") or "giao_an")
-        if self.learned:  # sổ ghi nhớ đi cùng yêu cầu riêng của giáo viên, nên vừa được làm theo vừa được soát
-            self.profile["so_thich"] = "\n".join([self.profile.get("so_thich") or "", *self.learned]).strip()
+            self.profile = mon_hoc.ho_so(row)
+        self.own_wish = self.profile.get("so_thich") or ""
+        self._load_wishes()
         self.step_id = None
         self.gw = ai.Gateway(self.user_id, job_id, on_wait=self._note, cancelled=self._check)
+
+    def _load_wishes(self) -> None:
+        """Lời dặn cho đúng môn của việc này. Gọi lại khi vừa biết môn. Sổ ghi nhớ và cách dạy đi cùng yêu cầu riêng của giáo viên, nên vừa được làm theo vừa được soát."""
+        mon = (self.data.get("spec") or self.data.get("phieu") or self.options.get("phieu") or {}).get("mon") or ""
+        taught = [x.strip(" -•\t") for x in mon_hoc.cach_day(self.profile, mon).split("\n") if x.strip(" -•\t")] if mon else []
+        self.learned = [*tri_nho.wishes(self.user_id, self.options.get("viec") or "giao_an", mon), *taught]
+        self.profile["so_thich"] = "\n".join([self.own_wish, *self.learned]).strip()
 
     # ---- hạ tầng ----
 
@@ -353,7 +372,10 @@ class Runner:
                 raise NeedInfo
             spec["so_tiet"] = max(0, min(int(spec["so_tiet"]), 12))
             spec["phut_moi_tiet"] = max(10, min(int(spec["phut_moi_tiet"]), 240))
+            spec["mon"] = mon_hoc.ten(spec["mon"])
+            spec["bo_sach"] = spec["bo_sach"] if spec["bo_sach"] and spec["bo_sach"] != (self.profile.get("bo_sach") or "").strip() else mon_hoc.bo_sach(self.profile, spec["mon"])
             self.data["spec"] = spec
+            self._load_wishes()
             place = " ".join(x for x in (spec["mon"], f"lớp {re.sub(r'(?i)^lớp ', '', spec['lop'])}") if x)
             done["summary"] = f"{spec['ten_bai']}, {place}" + (f", {spec['so_tiet']} tiết" if spec["so_tiet"] else "")
             self._set(title=f"{spec['ten_bai']} ({place})"[:300], question=None)
@@ -407,7 +429,7 @@ class Runner:
         if "template" not in d or "script" in d or d.get("nhap") or self.options.get("template_id") or not (need := _digits(d["spec"]["lop"])):
             return
         with Session() as db:
-            own = [(f.id, f.name, (f.meta or {}).get("map")) for f in db.query(File).filter_by(user_id=self.user_id, kind="template")]
+            own = [(f.id, f.name, (f.meta or {}).get("map")) for f in db.query(File).filter_by(user_id=self.user_id, kind="template") if _same_subject(f.meta, d["spec"])]
         usable = [f for f in own if (not f[2] or f[2]["dung_cho"] in (d["spec"]["loai"], "ca_hai")) and not PLAN_FILE.search(sources.norm(f[1]))]
         right = {f[0] for f in usable if template_grade(*f) == need}
         if right and d["template"]["file_id"] not in right:
@@ -421,12 +443,21 @@ class Runner:
             with Session() as db:
                 files = db.query(File).filter_by(user_id=self.user_id, kind="template").order_by(File.created_at.desc()).all()
                 own = [(f.id, f.name, (f.meta or {}).get("map")) for f in files]
-            chosen = None
+                mine = {f.id for f in files if _same_subject(f.meta, spec)}
+                others = list(dict.fromkeys(mon_hoc.ten(f.meta["mon"]) for f in files if f.id not in mine and not PLAN_FILE.search(sources.norm(f.name))))
+            chosen, lent = None, ""
             if wanted and not wanted.startswith("builtin:"):
                 chosen = next((f for f in own if f[0] == wanted), None)
                 if chosen is None:
                     raise docx_engine.TemplateError("Mẫu bạn chọn đã bị xóa khỏi Thư viện.")
             elif not wanted:
+                forms = [f for f in own if f[0] in mine and not PLAN_FILE.search(sources.norm(f[1]))]
+                if forms:
+                    own = forms
+                elif others:  # Thư viện chỉ có mẫu của môn khác: không lặng lẽ lấy dùng
+                    code, told = self.ask("mau_mon", f"Thư viện chưa có mẫu giáo án môn {spec['mon']}, chỉ có mẫu môn {', '.join(others[:4])}. Đội soạn “{spec['ten_bai']}” theo mẫu nào ạ? Hoàng thượng cũng có thể tải mẫu môn {spec['mon']} lên Thư viện.", form_choices(others))
+                    lent = "" if code == "tam" else lender(told, others)
+                    own = [f for f in own if lent and mon_hoc.ten(next(x.meta or {} for x in files if x.id == f[0]).get("mon")) == lent]
                 own = [f for f in own if not PLAN_FILE.search(sources.norm(f[1]))] or own
                 # Ưu tiên mẫu của giáo viên: mẫu mới nhất đã phân tích và hợp loại; nếu chưa có thì mẫu mới nhất
                 fit = [f for f in own if f[2] and f[2]["dung_cho"] in (spec["loai"], "ca_hai")]
@@ -454,6 +485,8 @@ class Runner:
                 self.data["template"] = {"file_id": f"builtin:{key}", "ten": meta["ten"], "slots": meta["slots"], "tam": True}
             t = self.data["template"]
             done["summary"] = f"Dùng “{t['ten']}”, {len(t['slots'])} chỗ thay đổi theo bài"
+            if lent and chosen:
+                done["summary"] += f". Mượn thể thức mẫu môn {lent} vì Thư viện chưa có mẫu môn {spec['mon']}"
             has, need = template_grade(chosen[0], chosen[1], map_) if chosen else "", "".join(re.findall(r"\d+", spec["lop"])[:1])
             if has and need and has != need:
                 done["summary"] += f". Đây là mẫu lớp {has}: Thư viện chưa có mẫu lớp {need}, muốn theo thể thức lớp {need} thì tải mẫu lên rồi soạn lại"
@@ -1158,7 +1191,7 @@ class Runner:
         lesson = d.pop("bai_hoc", "")
         if changes and quy_tac.remember(self.user_id, d.get("quy_tac_tep"), note):
             said = f"{said.strip()} Lời dặn này đã ghi vào quy tắc của mẫu, các bài sau đội tự làm theo.".strip()
-        elif changes and (kept := tri_nho.from_revision(self.user_id, self.id, self.options.get("viec") or "giao_an", note, lesson)):
+        elif changes and (kept := tri_nho.from_revision(self.user_id, self.id, self.options.get("viec") or "giao_an", note, lesson, (d.get("spec") or {}).get("mon") or "")):
             said = f"{said.strip()} MIMI đã ghi nhớ cho lần sau: {kept}".strip()
         if changes:
             d["dang_sua"] = {"yeu_cau": asked, "da_doi": changes, "loi_nhan": said.strip()}
@@ -1262,8 +1295,12 @@ def _fits(f, spec) -> bool:
     grade, wanted = re.findall(r"\d+", meta.get("lop") or ""), re.findall(r"\d+", spec["lop"])
     if grade and wanted and not set(grade) & set(wanted):
         return False
-    have, want = (" ".join(re.sub(r"\b(sgk|mon|lop|khoi|\d+)\b", " ", sources.norm(x or "")).split()) for x in (meta.get("mon"), spec["mon"]))
-    return not (have and want) or have in want or want in have
+    return mon_hoc.khop(meta.get("mon"), spec["mon"])
+
+
+def _same_subject(meta: dict | None, spec: dict) -> bool:
+    """Mẫu giáo án dùng được cho việc này theo môn. Hoạt động giáo dục, sinh hoạt lớp không thuộc môn nào nên mẫu nào cũng xét."""
+    return spec["loai"] == "hoat_dong" or mon_hoc.khop((meta or {}).get("mon"), spec["mon"])
 
 
 def _profile_slot(name: str) -> str | None:
@@ -1308,26 +1345,23 @@ def fit_minutes(parts: list[dict], total: int) -> None:
             longest["phut"] = int(longest["phut"]) + gap
 
 
-SUBJECTS = {"tin hoc": "Tin học", "toan": "Toán", "ngu van": "Ngữ văn", "tieng viet": "Tiếng Việt", "tieng anh": "Tiếng Anh", "vat li": "Vật lí", "vat ly": "Vật lí", "hoa hoc": "Hóa học", "sinh hoc": "Sinh học", "lich su": "Lịch sử", "dia li": "Địa lí", "dia ly": "Địa lí", "cong nghe": "Công nghệ", "khoa hoc tu nhien": "Khoa học tự nhiên", "giao duc cong dan": "Giáo dục công dân", "dao duc": "Đạo đức", "am nhac": "Âm nhạc", "mi thuat": "Mĩ thuật", "my thuat": "Mĩ thuật"}
-
-
 def quick_spec(request: str, profile: dict) -> dict | None:
     """Câu quen thuộc như “Soạn bài 19 Tin học 10” thì tự hiểu, khỏi tốn một lượt AI. Không chắc thì trả None để MIMI đọc."""
-    text = sources.norm(request)
+    text = sources.norm(mon_hoc.mo_rong(request))
     lessons = re.findall(r"\bbai (\d{1,2})\b", text)
-    if len(lessons) != 1 or not re.match(r"(hay |giup minh |giup em |giup toi )?(soan|lam|viet)( (cho|giup) (minh|em|toi))?( giao an| khbd| ke hoach bai day)?( tin hoc| tin)? bai \d", text) or re.search(r"\b(hoat dong trai nghiem|sinh hoat|ngoai khoa|on tap|kiem tra)\b", text):
+    if len(lessons) != 1 or not re.match(rf"(hay |giup minh |giup em |giup toi )?(soan|lam|viet)( (cho|giup) (minh|em|toi))?( giao an| khbd| ke hoach bai day)?( mon)?( {mon_hoc.RE}| tin)?( lop)?( \d+)? bai \d", text) or re.search(r"\b(hoat dong trai nghiem|sinh hoat|ngoai khoa|on tap|kiem tra)\b", text):
         return None
-    subjects = {v for k, v in SUBJECTS.items() if re.search(rf"\b{k}\b", text)}
+    subjects = mon_hoc.trong_cau(request)
     if len(subjects) > 1:
         return None
-    subject = subjects.pop() if subjects else (profile.get("mon") or "").strip()
-    grades = set(re.findall(r"\b(?:lop|khoi|" + "|".join(SUBJECTS) + r") (1[0-2]|[1-9])\b", text)) or set(re.findall(r"\b(1[0-2]|[1-9])\b", profile.get("lop") or ""))
+    subject = mon_hoc.ten(subjects[0]) if subjects else (profile.get("mon") or "").strip()
+    grades = set(re.findall(rf"\b(?:lop|khoi|{mon_hoc.RE}) (1[0-2]|[1-9])\b", text)) or set(re.findall(r"\b(1[0-2]|[1-9])\b", profile.get("lop") or ""))
     if not subject or "," in subject or len(grades) != 1:
         return None
     grade = int(grades.pop())
     periods = re.search(r"\b(\d{1,2}) tiet\b", text)
     level = "tieu_hoc" if grade < 6 else "thcs" if grade < 10 else "thpt"
-    return {"loai": "bai_hoc", "ten_bai": f"Bài {lessons[0]}", "mon": subject, "lop": str(grade), "cap": level, "bo_sach": (profile.get("bo_sach") or "").strip(), "so_tiet": int(periods.group(1)) if periods else 0,
+    return {"loai": "bai_hoc", "ten_bai": f"Bài {lessons[0]}", "mon": subject, "lop": str(grade), "cap": level, "bo_sach": mon_hoc.bo_sach(profile, subject), "so_tiet": int(periods.group(1)) if periods else 0,
             "phut_moi_tiet": 35 if grade < 6 else 45, "yeu_cau_them": request.strip(), "cau_hoi": ""}
 
 

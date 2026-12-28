@@ -10,14 +10,17 @@ export interface TalkInfo { id: string; title: string; updated_at: string }
 export const NEW_TALK = "moi";
 export const currentTalk = () => localStorage.getItem("mimi-phien") ?? "";
 export type Scope = "chung" | "giao_an" | "kiem_tra" | "slide" | "tra_cuu";
-export interface MemoryItem { id: string; nd: string; loai: Scope; nguon: string; tu: "mimi" | "ban"; job: { id: string; title: string } | null; created_at: string }
+export interface MemoryItem { id: string; nd: string; loai: Scope; nguon: string; tu: "mimi" | "ban"; mon: string; job: { id: string; title: string } | null; created_at: string }
 export interface Step { id: number; key: string; agent: AgentId; status: "running" | "done" | "failed"; summary: string; started_at: string; finished_at: string | null }
 export interface Slot { id: string; ten: string; kind: string }
 /* Quy tắc rút từ mẫu; "ban" là điều giáo viên tự thêm hoặc sửa */
 export interface Rules { da_doc?: boolean; dong: { nd: string; tu: "mau" | "ban" }[] }
 export interface Compared { mau: string; dong: { ten: string; dat: boolean; ghi: string; tu?: "mau" | "ban" | "yeu_cau" }[] }
 export interface TemplateMap { slots: Slot[]; nhan_xet: string; dung_cho: string; lop?: string; nhom?: unknown[]; ghi_chu?: string[] }
-export interface FileItem { id: string; kind: "template" | "source" | "exam" | "output"; name: string; size: number; mime: string; version: number; job_id: string | null; created_at: string; meta: { map?: TemplateMap; quy_tac?: Rules; mon?: string; lop?: string; so_trang?: number; scan?: boolean; kin?: boolean; vai_tro?: string; nhom?: string; thu_tu?: number; loai?: string; dot?: string; hoc_ki?: number; so_de?: number; so_slide?: number; muc_luc?: { bai: { so: number; ten: string; trang: number }[] } } }
+export interface FileItem { id: string; kind: "template" | "source" | "exam" | "output"; mon: string; name: string; size: number; mime: string; version: number; job_id: string | null; created_at: string; meta: { map?: TemplateMap; quy_tac?: Rules; mon?: string; lop?: string; so_trang?: number; scan?: boolean; kin?: boolean; vai_tro?: string; nhom?: string; thu_tu?: number; loai?: string; dot?: string; hoc_ki?: number; so_de?: number; so_slide?: number; muc_luc?: { bai: { so: number; ten: string; trang: number }[] } } }
+/* Môn học: "khop" là các mã môn dùng chung tài liệu được (Khoa học tự nhiên với Vật lí, Hóa, Sinh) */
+export interface Subject { ma: string; ten: string; khop: string[]; so_tep: { template: number; source: number; exam: number }; cach_day: string; bo_sach: string }
+export interface Subjects { dang_chon: string; cua_ban: Subject[]; tat_ca: { ma: string; ten: string }[] }
 export interface Builtin { id: string; name: string; meta: { map: TemplateMap } }
 export interface Issue { muc_do: "nghiem_trong" | "nen_sua"; o_dau: string; van_de: string; cach_sua: string }
 export interface Job extends JobSummary {
