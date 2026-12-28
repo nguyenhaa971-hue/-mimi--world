@@ -299,3 +299,22 @@ def test_slide_bai_nghe_co_chuyen_trang_van_dung_thu_tu():
     from pptx import Presentation
     tags = [e.tag.split("}")[1] for e in Presentation(io.BytesIO(slide_pptx.build(scenes, "Bài 5", media, look))).slides[at]._element]
     assert tags.index("AlternateContent") < tags.index("timing")
+
+
+def test_loi_thay_khi_thu_voi_gemini_that():
+    """Những lỗi lộ ra ở giáo án Toán 10 Bài 16 và slide Địa 12 Bài 2 làm bằng Gemini thật."""
+    from app import docx_engine, hieu_y, workflow
+    assert hieu_y.named("làm 10 slide địa lí 12, bài 2 thiên nhiên nhiệt đới ẩm gió mùa, sách kết nối tri thức", "Bài 2") == "Bài 2. Thiên nhiên nhiệt đới ẩm gió mùa"
+    assert hieu_y.named("bài 19 làm 20 slide", "Bài 19") == ""
+    swaps, left = workflow.swap_subject(["Kế hoạch bài dạy môn Tin", "a) Năng lực tin học", "KHOA TIN HỌC", "Thông tin chung"], "Tin học", "Toán")
+    assert swaps == {"Kế hoạch bài dạy môn Tin": "Kế hoạch bài dạy môn Toán", "a) Năng lực tin học": "a) Năng lực toán học"} and left == ["KHOA TIN HỌC"]
+    assert workflow.cited_book({"a": "Xem SGK Toán 10 Tập 1. Đọc SGK và làm bài 3 phút."}, None) == ["SGK Toán 10 Tập 1"]
+    assert docx_engine.unmark("Khai thác đồ thị [[c1]] cho y") == "Khai thác đồ thị cho y" and docx_engine.unmark("Quan sát [[c1]] và trả lời") == "Quan sát hình và trả lời"
+
+
+def test_ten_diem_khong_de_len_do_thi():
+    from app.cong_cu import bieu_do
+    bd = cong_cu.kiem("bieu_do", {"dang": "ham_so", "ham": ["x^2-4x+3"], "x_tu": -1, "x_den": 5, "diem": [{"ten": t, "x": x, "y": y} for t, x, y in (("I", 2, -1), ("A", 0, 3), ("B", 1, 0), ("C", 3, 0), ("D", 4, 3))], "ten": "Đồ thị y = x^2 - 4x + 3"})
+    assert bd["ten"] == "Đồ thị y = x² − 4x + 3" and bd["y"][0] == -2  # có chỗ ghi tên đỉnh
+    spots = bieu_do._cho_ten(bd, 380, 235, 12)
+    assert spots[0][0] == "BELOW" and spots[2][0] == "RIGHT" and spots[2][2] < 0 and spots[3][0] == "LEFT"

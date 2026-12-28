@@ -75,9 +75,14 @@ def _plan(plan: str) -> str:
     return f"PHÂN PHỐI CHƯƠNG TRÌNH CỦA GIÁO VIÊN\n<nguon ten=\"phân phối chương trình\">\n{plan}\n</nguon>" if plan else ""
 
 
+NO_SOURCE = """KHÔNG CÓ TÀI LIỆU NGUỒN. Viết theo kiến thức phổ thông chắc chắn đúng của bài, và:
+- Không ghi số trang, tập mấy, số thứ tự bài tập, "Hoạt động 1 SGK" hay lời trích của SGK. Bài toán, ví dụ tự soạn thì gọi là ví dụ, bài luyện tập, không gọi là bài trong SGK.
+- Không nêu tên bài liền sau, chỉ viết "đọc trước bài tiếp theo". Không đưa số liệu thống kê; cần số liệu thì chỉ dùng số giáo viên đã đưa trong yêu cầu."""
+
+
 def _sources(texts: list[dict]) -> str:
     if not texts:
-        return "KHÔNG CÓ TÀI LIỆU NGUỒN."
+        return NO_SOURCE
     return "TÀI LIỆU NGUỒN:\n" + "\n".join(f"<nguon ten=\"{t['ten']}\">\n{t['chu'].replace('</nguon>', '')}\n</nguon>" for t in texts)
 
 
@@ -293,13 +298,14 @@ KỊCH BẢN TIẾT HỌC (Mèo Lavender)
 {_j(script_)}
 
 {skill_for(spec)}
+{NO_SOURCE if brief.get("khop_nguon") == "khong" else ""}
 
 MẪU GIÁO ÁN. Dòng [giữ nguyên] đã có sẵn trong mẫu. Chỗ cần viết nằm trong << >>.
 {template_text}
 
 {rules}
 {WRITING_RULES}
-{'- Bài này có phiếu học tập đi kèm, có thể nhắc tới bằng tên "Phiếu học tập".' if worksheet else '- Không nhắc tới phiếu học tập đi kèm vì bài này không có.'}
+{'- Bài này có phiếu học tập đi kèm, chỉ có MỘT phiếu: gọi là "Phiếu học tập", không đánh số, và câu trong phiếu khớp với hoạt động dùng nó.' if worksheet else '- Không nhắc tới phiếu học tập đi kèm vì bài này không có.'}
 - Ghi số phút của từng hoạt động nếu mẫu có chỗ cho việc đó hoặc ngay đầu phần tổ chức thực hiện.
 - Khi mẫu và khung chuẩn khác nhau thì theo mẫu.
 

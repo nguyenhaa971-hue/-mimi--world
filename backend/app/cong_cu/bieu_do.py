@@ -28,6 +28,7 @@ _FN = {
     "sqrt": np.sqrt, "ln": np.log, "log": np.log10, "lg": np.log10, "exp": np.exp, "abs": np.abs,
 }
 _SUPER = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺", "0123456789-+")
+_LEN = str.maketrans("0123456789-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁻")
 _TOKEN = re.compile(r"\s*(?:(\d+(?:\.\d+)?|\.\d+)|(arcsin|arccos|arctan|cotg|sqrt|sin|cos|tan|cot|tg|exp|abs|log|ln|lg|pi|frac|π)|([a-zA-Z])|(.))")
 
 
@@ -358,6 +359,12 @@ def _functions(s):
                 lo, hi = min(lo, _num(p["y"], "tọa độ điểm")), max(hi, _num(p["y"], "tọa độ điểm"))
         lo, hi = min(lo, 0), max(hi, 0)
         yaxis = truc(lo, hi, 10)
+        if marks:  # điểm nằm sát mép thì nới một nấc cho có chỗ ghi tên
+            ys = [_num(p["y"], "tọa độ điểm") for p in marks if p["y"] not in (None, "")]
+            if ys and min(ys) - yaxis[0] < yaxis[2] * 0.5:
+                yaxis[0] = _tidy(yaxis[0] - yaxis[2])
+            if ys and yaxis[1] - max(ys) < yaxis[2] * 0.5:
+                yaxis[1] = _tidy(yaxis[1] + yaxis[2])
     out, notes = [], []
     for n, (r, f) in enumerate(zip(rows, fs)):
         parts, poles = _branches(f, a, b, (yaxis[0], yaxis[1]))
@@ -419,6 +426,12 @@ def pretty(text: str) -> str:
     tex = re.sub(r"\\sqrt\s*\(([^()]*)\)", r"\\sqrt{\1}", tex)
     tex = re.sub(r"\^\(([^()]*)\)", r"^{\1}", tex)
     return toan_hoc.phang(tex) if not toan_hoc.loi(tex) else body
+
+
+def dep(text: str) -> str:
+    """Tên hình có lẫn biểu thức gõ thô: “Đồ thị y = x^2 - 4x + 3” → “Đồ thị y = x² − 4x + 3”."""
+    text = re.sub(r"\^\(?(-?\d+)\)?", lambda m: m[1].translate(_LEN), text.replace("$", "").strip())
+    return re.sub(r"(?<=[\w)²³⁴]) - (?=[\dx(])", " − ", text) if "=" in text else text
 
 
 # ---------- biểu đồ số liệu ----------
@@ -490,7 +503,7 @@ def chuan(s: dict) -> dict:
     out = _functions(s) if kind == "ham_so" else _data(s, kind)
     if kind != "ham_so" and not (s.get("nguon") or "").strip():
         raise LoiBieuDo("số liệu chưa ghi nguồn")
-    return {**out, "loai_bd": kind, "ten": (s.get("ten") or "").strip()[:140], "nguon": (s.get("nguon") or "").strip()[:200]}
+    return {**out, "loai_bd": kind, "ten": dep(s.get("ten") or "")[:140], "nguon": (s.get("nguon") or "").strip()[:200]}
 
 
 # ---------- biểu đồ thật của Office ----------
@@ -557,12 +570,14 @@ def ve(shapes, bd: dict, x, y, w, h, size=20, ink="222222", font=None, grid="DDE
                 marker.format.fill.fore_color.rgb = marker.format.line.color.rgb = rgb(r["to"])
             else:
                 marker.style = XL_MARKER_STYLE.NONE
+            spots = _cho_ten(bd, w / 12700, h / 12700, size) if r.get("chu") else []
             for n, text in enumerate(r.get("chu") or []):
                 label = series.points[n].data_label
-                label.position = getattr(POS, _side(bd, r["diem"][n], text, w / 12700, h / 12700, size))
+                label.position = getattr(POS, spots[n][0])
                 label.text_frame.text = text
                 run = label.text_frame.paragraphs[0].runs[0]
                 run.font.size, run.font.bold, run.font.color.rgb = Pt(size), True, rgb(r["to"])
+                _nudge(label, *spots[n][1:])
     elif kind == "tron":
         series = plot.series[0]
         for n, color in enumerate(bd["to_phan"]):
@@ -626,22 +641,53 @@ def ve(shapes, bd: dict, x, y, w, h, size=20, ink="222222", font=None, grid="DDE
     return frame
 
 
-def _side(bd, dot, text, w, h, size) -> str:
-    """Đặt tên điểm ở phía ít đè lên đường cong và trục nhất."""
+def _cho_ten(bd, w, h, size) -> list[tuple[str, float, float]]:
+    """Chỗ đặt tên từng điểm (phía, lệch ngang, lệch dọc theo tỉ lệ khung), tránh đường cong, trục, chấm và tên các điểm khác."""
     (x0, x1, _), (y0, y1, _) = bd["x"], bd["y"]
-    px = lambda p: ((p[0] - x0) / (x1 - x0) * w * 0.9, (p[1] - y0) / (y1 - y0) * h * 0.8)
-    cx, cy = px(dot)
-    long, high = len(text) * size * 0.56, size * 1.2
-    ink = [px(p) for r in bd["loat"] if r["kieu"] != "diem" for p in r["diem"]]
-    ink += [(t * w * 0.9 / 60, px((0, 0))[1] - size * 0.8) for t in range(61)] * (y0 <= 0 <= y1)  # hàng số của trục
-    ink += [(t * w * 0.9 / 60, px((0, 0))[1]) for t in range(61)] * (y0 <= 0 <= y1) + [(px((0, 0))[0], t * h * 0.8 / 40) for t in range(41)] * (x0 <= 0 <= x1)
+    wide, tall = w * 0.86, h * (0.66 if bd["chu_giai"] else 0.76)
+    px = lambda p: ((p[0] - x0) / (x1 - x0) * wide, (p[1] - y0) / (y1 - y0) * tall)
+    ink = []
+    for r in bd["loat"]:
+        if r["kieu"] != "diem":
+            for a, b in zip(r["diem"], r["diem"][1:]):  # chấm dày theo nét vẽ, kẻo đoạn thẳng dài lọt qua giữa hai điểm
+                (ax, ay), (bx, by) = px(a), px(b)
+                n = max(1, int(math.hypot(bx - ax, by - ay) / 3))
+                ink += [(ax + (bx - ax) * k / n, ay + (by - ay) * k / n) for k in range(n)]
+    zero = px((0, 0))
+    soft = [(t * wide / 60, zero[1] - d) for t in range(61) for d in (0, size * 0.8)] * (y0 <= 0 <= y1) + [(zero[0] - d, t * tall / 40) for t in range(41) for d in (0, size * 0.6)] * (x0 <= 0 <= x1)  # trục và hàng số
+    marks = [(px(d), text) for r in bd["loat"] if r["kieu"] == "diem" for d, text in zip(r["diem"], r["chu"])]
+    taken, out = [(cx - 5, cy - 5, cx + 5, cy + 5) for (cx, cy), _ in marks], []
+    for n, ((cx, cy), text) in enumerate(marks):
+        long, high, gap = len(text) * size * 0.52, size * 1.2, 7
+        slant = high * 0.75
+        best = None
+        for cost, side, dy in ((0, "ABOVE", 0), (0, "BELOW", 0), (0, "RIGHT", 0), (0, "LEFT", 0), (1, "RIGHT", slant), (1, "RIGHT", -slant), (1, "LEFT", slant), (1, "LEFT", -slant)):
+            left = {"RIGHT": cx + gap, "LEFT": cx - gap - long}.get(side, cx - long / 2)
+            low = {"ABOVE": cy + gap, "BELOW": cy - gap - high}.get(side, cy - high / 2) + dy
+            box = (left, low, left + long, low + high)
+            inside = lambda q: box[0] <= q[0] <= box[2] and box[1] <= q[1] <= box[3]
+            cost += 4 * sum(map(inside, ink)) + sum(map(inside, soft)) + 60 * sum(a < box[2] and c > box[0] and b < box[3] and d > box[1] for k, (a, b, c, d) in enumerate(taken) if k != n)
+            cost += 200 * (left < 0 or box[2] > w * 0.95 or low < -size or box[3] > tall + size)
+            if best is None or cost < best[0]:
+                best = (cost, side, dy, box)
+        taken.append(best[3])
+        out.append((best[1], 0.0, -best[2] / h))
+    return out
 
-    def hits(side):
-        left = {"RIGHT": cx + 6, "LEFT": cx - 6 - long}.get(side, cx - long / 2)
-        low = {"ABOVE": cy + 6, "BELOW": cy - 6 - high}.get(side, cy - high / 2)
-        out = left < 0 or left + long > w * 0.92 or low < 0 or low + high > h * 0.82
-        return sum(left <= a <= left + long and low <= b <= low + high for a, b in ink) + 50 * out
-    return min(("ABOVE", "BELOW", "RIGHT", "LEFT"), key=hits)
+
+def _nudge(label, dx, dy):
+    """Dời tên điểm khỏi vị trí chuẩn một chút, và không cho Office ngắt tên làm hai dòng."""
+    node = label._dLbl
+    for body in node.iter("{http://schemas.openxmlformats.org/drawingml/2006/main}bodyPr"):
+        body.set("wrap", "none")
+    if dx or dy:
+        for old in node.findall(_q("layout")):
+            node.remove(old)
+        layout = etree.Element(_q("layout"))
+        manual = etree.SubElement(layout, _q("manualLayout"))
+        for tag, v in (("x", dx), ("y", dy)):
+            etree.SubElement(manual, _q(tag)).set("val", f"{v:.4f}")
+        node.find(_q("idx")).addnext(layout)
 
 
 def _second_axis(chart, bd, rgb, lines, size):
@@ -820,10 +866,9 @@ def svg(bd: dict, w: float, h: float, size=20, ink="222222", grid="DDE1E6", font
             if r["kieu"] in ("diem", "do"):
                 for a, b in pts:
                     put(f'<circle cx="{a:.1f}" cy="{b:.1f}" r="{size * 0.24:.1f}" fill="#{r["to"]}"/>')
-            for p, (a, b), name in zip(r["diem"], pts, r.get("chu") or []):
-                side = _side(bd, p, name, w, h, size)
+            for (side, _, down), (a, b), name in zip(_cho_ten(bd, w, h, size) if r.get("chu") else [], pts, r.get("chu") or []):
                 dx, dy, at = {"ABOVE": (0, -0.6, "middle"), "BELOW": (0, 1.3, "middle"), "RIGHT": (0.5, 0.35, "start"), "LEFT": (-0.5, 0.35, "end")}[side]
-                text(a + dx * size, b + dy * size, name, at, fill=f"#{r['to']}", font_weight="700", stroke="#fff", stroke_width="4", paint_order="stroke")
+                text(a + dx * size, b + dy * size + down * h, name, at, fill=f"#{r['to']}", font_weight="700", stroke="#fff", stroke_width="4", paint_order="stroke")
     else:
         n, step = len(cats), ((low - top) if flat else (right - left)) / (max(1, len(cats) - 1) if kind == "mien" else len(cats))
         spot = lambda k: left + step * (k if kind == "mien" else k + 0.5)

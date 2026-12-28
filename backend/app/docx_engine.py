@@ -676,6 +676,25 @@ def _picture(doc, key, room):
     return p
 
 
+_HINH = r"(?i)(?:đồ thị|biểu đồ|bản đồ|lược đồ|hình|bảng|dòng thời gian|bài nghe|học liệu)\s*$"
+
+
+def unmark(line: str, drop=lambda key: True) -> str:
+    """Bỏ mã hình đứng giữa câu mà câu vẫn đọc xuôi: “Khai thác đồ thị [[c1]] cho…”, “Quan sát [[c1]] và…”."""
+    out, at = "", 0
+    for m in PICTURE.finditer(line):
+        if not drop(m[1]):
+            continue
+        out += line[at:m.start()]
+        at = m.end()
+        before = out.strip(" -*•+")
+        if before and re.match(r"\s*[\w(]", line[at:]) and not re.search(_HINH, out) and before[-1] not in ".:;?!,":
+            out += "hình"
+        elif out.endswith(" ") and re.match(r"\s|[.,;:?!]|$", line[at:]):
+            out = out[:-1]
+    return out + line[at:]
+
+
 def _build(value: str, sample, doc, room=0) -> list:
     out, lines, k = [], [], 0
     for line in value.split("\n"):  # tách mã hình lẫn trong câu thành dòng riêng, bỏ mã không có hình
@@ -683,7 +702,7 @@ def _build(value: str, sample, doc, room=0) -> list:
         if not found or line.strip().startswith("|"):
             lines.append(PICTURE.sub("", line))
             continue
-        if rest := PICTURE.sub("", line).strip(" -*•"):
+        if rest := unmark(line).strip(" -*•"):
             lines.append(rest)
         lines += [f"[[{key}]]" for key in found if key in doc.pictures]
     while k < len(lines):

@@ -76,7 +76,8 @@ def build(data: dict, spec: dict) -> bytes:
     p.paragraph_format.tab_stops.add_tab_stop(Cm(17), WD_TAB_ALIGNMENT.RIGHT, WD_TAB_LEADER.DOTS)
     p.add_run("Họ và tên: \tLớp: \t")
     _para(doc, "PHIẾU HỌC TẬP", True, 18, INK, WD_ALIGN_PARAGRAPH.CENTER, after=0)
-    _para(doc, data["tieu_de"], True, 14, None, WD_ALIGN_PARAGRAPH.CENTER, after=6)
+    if name := re.sub(r"(?i)^\W*phiếu học tập\s*(?:số\s*\d+\s*)?[.:–-]*\s*", "", data["tieu_de"]):  # tiêu đề lớn ở trên đã ghi rồi
+        _para(doc, name[0].upper() + name[1:], True, 14, None, WD_ALIGN_PARAGRAPH.CENTER, after=6)
     if data["loi_dan"].strip():
         _para(doc, data["loi_dan"], after=6)
 

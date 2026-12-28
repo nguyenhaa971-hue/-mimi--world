@@ -107,7 +107,7 @@ def khoi(loai: str, spec: dict, doc, room: int, paragraph, table, size=12, font=
     out = []
     if loai == "bieu_do":
         width = min(room, Cm(13.5))
-        out.append(_drawing(bieu_do.word(doc, spec, int(width), int(width * (0.62 if room > Cm(9) else 0.75)), size if room > Cm(9) else size - 2, font)))
+        out.append(_drawing(bieu_do.word(doc, spec, int(width), int(width * (0.62 if room > Cm(9) else 0.95 if spec["loai_bd"] == "ham_so" else 0.75)), size if room > Cm(9) else size - 2, font)))
     elif loai == "ban_do":
         data, cm = ban_do_png(spec)
         out.append(_drawing(_image(doc, data, min(room, Cm(cm)))))

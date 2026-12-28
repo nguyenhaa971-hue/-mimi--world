@@ -56,6 +56,30 @@ def lender(told: str, others: list[str]) -> str:
     return next((o for o in others if o in said or f" {sources.norm(mon_hoc.ten_ngan(o))} " in words), others[0])
 
 
+def swap_subject(lines: list[str], old: str, new: str) -> tuple[dict[str, str], list[str]]:
+    """Mượn mẫu môn khác: “môn Tin học”, “Năng lực tin học” có sẵn trong mẫu đổi sang môn đang soạn. Trả về (chữ cần đổi, dòng còn tên môn cũ)."""
+    name, was = mon_hoc.ten(new), "|".join(re.escape(x) for x in sorted({mon_hoc.ten(old), mon_hoc.ten_ngan(old)}, key=len, reverse=True))
+    ability = {"Toán": "toán học"}.get(name, name.lower())
+
+    def put(m):
+        said = ability if m[1].lower() == "năng lực" else name
+        return m[1] + m[2] + (said.upper() if m[3].isupper() else said)
+    swaps, left = {}, []
+    for line in lines:
+        made = re.sub(rf"(?i)\b(môn(?: học)?|năng lực)(\s*:?\s*)({was})(?!\w)", put, line)
+        if made != line:
+            swaps[line] = made
+        if re.search(rf"(?<!\w)({was}|{was.upper()})(?!\w)", made):
+            left.append(made)
+    return swaps, left
+
+
+def cited_book(slots: dict, sheet) -> list[str]:
+    """Những chỗ bài soạn dẫn tập, trang, bài tập SGK."""
+    text = "\n".join([*slots.values(), json.dumps(sheet or {}, ensure_ascii=False)])
+    return list(dict.fromkeys(" ".join(m[0].split()) for m in re.finditer(r"(?i)(?:\bbài(?: tập)? \d+\.\d+\b[^.;\n\"]{0,30})?\b(?:SGK|sách giáo khoa)\b(?:(?! và )[^.;\n\"]){0,25}?\b(?:tập|trang|tr\.?|bài)\s*\d+(?:\.\d+)?|\bbài(?: tập)? \d+\.\d+[^.;,\n\"]{0,20}\bSGK\b", text)))
+
+
 def lesson_text(told: str) -> bool:
     """Lời đáp có phải là nội dung bài học không. “Mình kẹp SGK lên rồi đó bạn xem lại giúp mình nhé” thì không: lấy nó làm nguồn là AI tự bịa cả bài."""
     words = sources.norm(told).split()
@@ -500,6 +524,8 @@ class Runner:
             t = self.data["template"]
             done["summary"] = f"Dùng “{t['ten']}”, {len(t['slots'])} chỗ thay đổi theo bài"
             if lent and chosen:
+                self.data["thay_chu"], left = swap_subject(docx_engine.fixed_lines(template_bytes(self.user_id, t["file_id"]), t["slots"], self.profile.get("ho_ten", "")), lent, spec["mon"])
+                self.data["con_mon_cu"] = left
                 done["summary"] += f". Mượn thể thức mẫu môn {lent} vì Thư viện chưa có mẫu môn {spec['mon']}"
             has, need = template_grade(chosen[0], chosen[1], map_) if chosen else "", "".join(re.findall(r"\d+", spec["lop"])[:1])
             if has and need and has != need:
@@ -887,12 +913,12 @@ class Runner:
                 continue
             inline = s["kind"] == "line"
 
-            def once(m):
-                if inline or m.group(1) in seen or fresh and s.get("lan") and s["lan"] != part.get(m.group(1), s["lan"]):
-                    return ""
-                seen.add(m.group(1))
-                return m.group(0)
-            values[s["id"]] = docx_engine.PICTURE.sub(once, values[s["id"]])
+            def extra(key):
+                if inline or key in seen or fresh and s.get("lan") and s["lan"] != part.get(key, s["lan"]):
+                    return True
+                seen.add(key)
+                return False
+            values[s["id"]] = "\n".join(docx_engine.unmark(line, extra) for line in values[s["id"]].split("\n"))
         for h in self.data.get("hinh") or []:
             if h["id"] in seen:
                 continue
@@ -1174,7 +1200,10 @@ class Runner:
             fixed.setdefault(x.split(": ", 1)[0], x)
         picked = [f"{c} ({chuong_trinh.digital_name(c)})" for c in d.get("ma_tu_chon") or [] if c in self._digital()]
         codes = f"Mã năng lực số {', '.join(picked)} do MIMI chọn từ bảng 3456/BGDĐT-GDPT, vì Thư viện chưa có phân phối chương trình ghi mã cho bài này. Bạn xem đã hợp chưa." if picked else ""
-        d["review"] = {"nhan_xet_chung": k["nhan_xet"], "van_de": [{"muc_do": "nghiem_trong", **{x: self._named(v)[x] for x in ("o_dau", "van_de", "cach_sua")}} for v in k["loi"]] + [v for v in k["nho"] if v["o_dau"] not in fixed], "da_sua": list(fixed.values()), "may_kiem": self._facts() + [x for x in (codes, late) if x]}
+        lent = f"Mẫu mượn của môn khác còn ghi: {'; '.join(f'“{x[:80]}”' for x in d['con_mon_cu'][:4])}. Bạn sửa lại tên tổ, tên khoa cho đúng." if d.get("con_mon_cu") else ""
+        cited = cited_book(d["slots"], d["worksheet"]) if (d.get("sources") or {}).get("muc") == "khong" else []
+        cited = f"Đội không có SGK của bài này, bạn dò lại các chỗ dẫn sách: {'; '.join(f'“{x}”' for x in cited[:6])}." if cited else ""
+        d["review"] = {"nhan_xet_chung": k["nhan_xet"], "van_de": [{"muc_do": "nghiem_trong", **{x: self._named(v)[x] for x in ("o_dau", "van_de", "cach_sua")}} for v in k["loi"]] + [v for v in k["nho"] if v["o_dau"] not in fixed], "da_sua": list(fixed.values()), "may_kiem": self._facts() + [x for x in (codes, late, lent, cited) if x]}
         content, slots, rules, _ = self._mold()
         base = docx_engine.replace_fixed(content, slots, d.get("thay_chu") or {})
         rows = quy_tac.compare_file(base, slots, self._render(d["slots"])) + quy_tac.format_rows(slots, rules, self._machine(), d["ten_muc"], self._digital(), asked)
