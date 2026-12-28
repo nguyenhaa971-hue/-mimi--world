@@ -53,17 +53,16 @@ def lines(content: bytes, mime: str, page: int) -> tuple:
 
 
 def _rows(found):
-    """Những mẩu nằm cùng một hàng ngang là một dòng."""
+    """Những mẩu nằm cùng một hàng ngang là một dòng, chữ xếp từ trái sang phải."""
     rows = []
     for text, x0, y0, x1, y1 in sorted(found, key=lambda r: (r[2] + r[4]) / 2):
         mid = (y0 + y1) / 2
         if rows and rows[-1][2] < mid < rows[-1][4] and abs(mid - (rows[-1][2] + rows[-1][4]) / 2) < 6:
-            a = rows[-1]
-            parts = sorted([(a[1], a[0]), (x0, text)])
-            rows[-1] = (" ".join(t for _, t in parts), min(a[1], x0), min(a[2], y0), max(a[3], x1), max(a[4], y1))
+            parts, a0, b0, a1, b1 = rows[-1]
+            rows[-1] = (sorted([*parts, (x0, text)]), min(a0, x0), min(b0, y0), max(a1, x1), max(b1, y1))
         else:
-            rows.append((text, x0, y0, x1, y1))
-    return rows
+            rows.append(([(x0, text)], x0, y0, x1, y1))
+    return [(" ".join(t for _, t in parts), *box) for parts, *box in rows]
 
 
 def _like(said: str, line: str) -> float:

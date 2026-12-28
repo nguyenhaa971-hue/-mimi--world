@@ -8,7 +8,7 @@ from test_hoi_y import gesture
 from test_slide import deck, output, s, slide_answers, slide_job, words
 from test_sua_bai import exam_job
 
-from app import hieu_y, lam_lai
+from app import workflow, hieu_y, lam_lai
 from app.docx_engine import plain_text
 
 TIN = "bài 5: an toàn thông tin mà, bạn làm lại đi"  # cùng dạng câu giáo viên đã nhắn cho Bài 19
@@ -56,8 +56,14 @@ def wrong_then_right(fixed=True):
     return answers
 
 
+@pytest.fixture
+def old_version(monkeypatch):
+    """Bộ slide sai tên do bản web cũ làm ra, khi đội chưa biết hỏi tên bài."""
+    monkeypatch.setattr(workflow.Runner, "_need_name", lambda *a, **k: None)
+
+
 @pytest.mark.parametrize("whip", [True, False])
-def test_dung_doan_chat_trong_anh(api, fake, whip):
+def test_dung_doan_chat_trong_anh(api, fake, old_version, whip):
     """Slide ra sai bài, nhắn tên bài đúng rồi bảo làm lại: bản 2 phải là bài đúng, đọc lại sách, không chỉ đổi một slide."""
     fake.answers = wrong_then_right()
     job = slide_job(api)
@@ -81,7 +87,7 @@ def test_dung_doan_chat_trong_anh(api, fake, whip):
     assert TIN in plan and "Lần này: Soạn đúng bài An toàn thông tin." in plan
 
 
-def test_ai_van_lac_bai_thi_khong_giao(api, fake):
+def test_ai_van_lac_bai_thi_khong_giao(api, fake, old_version):
     fake.answers = wrong_then_right(fixed=False)
     job = slide_job(api)
     send(api, TIN)

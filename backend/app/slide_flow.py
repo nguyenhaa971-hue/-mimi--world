@@ -846,16 +846,16 @@ class SlideRunner(Runner):
 
     def plan_slides(self):
         d, spec = self.data, self.data["spec"]
-        if "dan_y" not in (d.get("nhap") or {"dan_y": 1}):  # bản nháp của phiên bản trước
+        if d.get("nhap") and "dan_y" not in d["nhap"]:  # bản nháp của phiên bản trước
             d.pop("nhap")
         with self.step("research", "tho", "Tìm bài trong Thư viện") as done:
             general = understand(d.get("y_ban", {}).get("nguon", ""), SOURCE_CHOICES) == "chung"
             self.seen, searched = [], "tra web cũng không ra"
             if not (d.get("nhap") and general):
                 self.look_again()
-            texts, images, used, places = ([], [], [], []) if d.get("nhap") and general else self._reading(spec)
+            texts, images, used, places = ([], [], [], []) if general and (d.get("nhap") or d.get("khac_bai")) else self._reading(spec)
             plan, web, notes_ = self._plan_rows(spec), [], []
-            if not texts and not images and not d.get("nhap"):
+            if not texts and not images and not d.get("nhap") and not (general and d.get("khac_bai")):
                 if self.gw.can_search():
                     self._note("Thư viện chưa có bài này, đang tra cứu web")
                     try:
@@ -871,16 +871,19 @@ class SlideRunner(Runner):
                     searched = "phần tra web đang tắt"
                     notes_.append("Tra cứu web đang tắt hoặc chưa có key Gemini.")
             if not texts and not images and not d.get("nhap") and spec["loai"] == "bai_hoc":
-                code, told = self.ask("nguon", f"{missing_source(spec, self.seen, searched)} Đội lấy nội dung bài từ đâu để làm slide ạ? Có thể gõ luôn nội dung chính của bài vào đây.", SOURCE_CHOICES)
+                code, told = self._ask_source(f"{missing_source(spec, self.seen, searched)} Đội lấy nội dung bài từ đâu để làm slide ạ?")
                 if not code:
                     texts.append({"ten": "Lời dặn của giáo viên", "chu": told})
                     used.append("Nội dung bạn nhắn")
+            if not d.get("nhap"):
+                self._need_name(bool(texts or images) and "Nội dung bạn nhắn" not in used)
             d["trang"], d["van_ban"] = places, texts
             done["summary"] = "Đã mở " + "; ".join(used) if used else f"Tra web, {len(web)} nguồn" if web else "Không có nguồn khớp bài này, đang dựa vào hiểu biết chung của AI"
         with self.step("script", "meo", "Lập dàn ý từng slide") as done:
             answer = d.get("nhap") or self._outline(texts, images, plan)
-            if answer["khop_nguon"] == "khong" and (texts or images) and spec["loai"] == "bai_hoc" and not general:
-                d["nhap"], d["nham"] = answer, sorted({p[0] for p in places})
+            other = not d.get("nhap") and bool(texts or images) and spec["loai"] == "bai_hoc" and self._wrong_lesson(answer)
+            if answer["khop_nguon"] == "khong" and (texts or images) and spec["loai"] == "bai_hoc" and (other or not general):
+                d["nhap"], d["khac_bai"], d["nham"] = None if other else answer, other, sorted({p[0] for p in places})
                 d.get("y_ban", {}).pop("nguon", None)
                 self.ask("nguon", f"Đội có đọc {'; '.join(used) or 'vài trang web'} nhưng không phải “{spec['ten_bai']}”. Đội lấy nội dung bài từ đâu ạ?", SOURCE_CHOICES)
             questions = [q.strip() for q in answer.get("can_hoi") or [] if q.strip()][:3]
@@ -899,6 +902,7 @@ class SlideRunner(Runner):
                 raise ai.AIError("output", "AI chỉ lập được dàn ý vài slide.")
             exact = answer["ten_bai_chinh_xac"].strip()
             if answer["khop_nguon"] == "co" and exact and len(exact) < 200:
+                spec.pop("ten_may_doc", None)
                 spec["ten_bai"] = exact
                 self._set(title=f"Slide {exact} ({spec['mon']} lớp {re.sub(r'(?i)^lớp ', '', spec['lop'])})"[:300])
             spec["so_tiet"] = spec["so_tiet"] or max(1, min(int(answer["so_tiet_ppct"]), 12))
@@ -908,6 +912,9 @@ class SlideRunner(Runner):
             d["brief"] = {"can_giao_vien_xac_nhan": answer["can_giao_vien_xac_nhan"]}
             d["y_chinh"], d["chu_de"] = answer["y_chinh"], answer["chu_de"].strip()[:140] if matched else ""
             d["hinh"] = self._cut(answer.get("hinh_sgk") or [], places) if matched else {}
+            for r in rows:
+                if r["kieu"] == "mo_dau" and spec["loai"] == "bai_hoc" and not self._same_lesson(slide_layout.plain(r["tieu_de"])):
+                    r["tieu_de"] = spec["ten_bai"]
             d["dan_y"], d["viet"] = rows, {}
             done["summary"] = f"Dàn ý {len(rows)} slide: " + ", ".join(slide_layout.plain(r["tieu_de"]) for r in rows if r["kieu"] == "chia_phan")[:400]
             self._set()

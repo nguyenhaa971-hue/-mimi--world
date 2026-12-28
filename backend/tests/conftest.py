@@ -59,6 +59,12 @@ def exam_answers(kind, prompt):
     return {"dong": [row("Bài 10. Sơ đồ tư duy", [4, 2, 0], [1, 1, 0], [0, 1, 0]), row("Bài 11. Định dạng văn bản", [4, 1, 1], [1, 1, 0], [0, 0, 1])], "ghi_chu": []}
 
 
+def lesson_named(prompt):
+    """Tên bài AI giả trả về: đúng tên được giao, như AI thật đọc trúng bài."""
+    name = re.search(r"^Bài học: (Bài \d+)(.*)", prompt, re.M)
+    return (name[1] + (name[2] if len(name[2].strip(" .:")) > 3 else ". An toàn thông tin")) if name else "Bài 5. An toàn thông tin"
+
+
 def default_answers(kind, prompt, body):
     if kind == "intake":
         return {"loai": "bai_hoc", "ten_bai": "Bài 5", "mon": "Tin học", "lop": "7", "cap": "thcs", "bo_sach": "", "so_tiet": 1, "phut_moi_tiet": 45, "yeu_cau_them": "", "cau_hoi": ""}
@@ -69,7 +75,7 @@ def default_answers(kind, prompt, body):
     if kind == "search":
         return "Bài 5 nói về an toàn thông tin.", [("Trang A", "https://example.com/a")]
     if kind == "plan":
-        out = {"ho_so": {"ten_bai_chinh_xac": "Bài 5. An toàn thông tin", "khop_nguon": "co", "yeu_cau_can_dat": ["x"], "kien_thuc": [{"y": "a", "chi_tiet": "b"}], "thuat_ngu": [], "cho_de_sai": [], "lien_he_thuc_te": [], "can_giao_vien_xac_nhan": [], "bai_tap_sgk": [], "nang_luc_so": [], "so_tiet_ppct": 1},
+        out = {"ho_so": {"ten_bai_chinh_xac": lesson_named(prompt), "khop_nguon": "co", "yeu_cau_can_dat": ["x"], "kien_thuc": [{"y": "a", "chi_tiet": "b"}], "thuat_ngu": [], "cho_de_sai": [], "lien_he_thuc_te": [], "can_giao_vien_xac_nhan": [], "bai_tap_sgk": [], "nang_luc_so": [], "so_tiet_ppct": 1},
                "kich_ban": {"y_tuong": "", "hoat_dong": [activity("Mở đầu", "mo_dau", 5), activity("Phần 1", "hinh_thanh", 15), activity("Phần 2", "hinh_thanh", 10), activity("Luyện tập", "luyen_tap", 10), activity("Vận dụng", "van_dung", 5)], "do_dung": [], "phan_hoa": ""}}
         if "hinh_sgk" in body["generationConfig"]["responseJsonSchema"]["properties"]:
             box = lambda anh, b, thu, nhan: {"anh": anh, "box_2d": b, "loai": "bai_tap", "nhan": nhan, "hinh_thanh_thu": thu}
@@ -156,6 +162,9 @@ def wait(api, job_id, *until, dong_y=True):
         job = ok(api.get(f"/api/jobs/{job_id}"))
         if dong_y and job["status"] == "WAITING_INFO" and (go := [c for c in job["chon"] if c.startswith(("Viết theo yêu cầu cần đạt", "Soạn theo kiến thức chung"))]):
             ok(api.post(f"/api/jobs/{job_id}/reply", json={"text": go[0]}))
+            continue
+        if dong_y and job["status"] == "WAITING_INFO" and "tên đầy đủ là gì" in (job["question"] or ""):
+            ok(api.post(f"/api/jobs/{job_id}/reply", json={"text": "An toàn thông tin"}))
             continue
         if job["status"] in until:
             return job

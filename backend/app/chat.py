@@ -64,7 +64,7 @@ def quick_slide(text: str, profile: dict) -> dict | None:
         t = t.replace(count[0], "slide", 1)
     rest = re.sub(rf"\b{SLIDES}\b", " ", t)
     rest = re.sub(r"\b(dua |bam |dua tren |dua vao |theo )*(giao an|khbd|sgk|sach giao khoa)( va| kem| voi| cung| da soan)?\b", " ", rest)
-    rest = re.sub(r"^\s*((mimi|oi|a|hay|giup|minh|em|cho|muon|can|nho|lam|tao|soan|thiet ke|dung|viet|ra|voi) +)+", "", " ".join(rest.split()) + " ")
+    rest = re.sub(r"^\s*((mimi|oi|a|hay|giup|minh|em|toi|cho|muon|can|nho|lam|tao|soan|thiet ke|dung|viet|ra|voi) +)+", "", " ".join(rest.split()) + " ")
     spec = workflow.quick_spec(f"soan {rest}", profile)
     return spec and {**spec, "yeu_cau_them": text.strip(), "so_slide": int(count[1]) if count else 0, "kem_giao_an": both}
 
@@ -229,6 +229,8 @@ def reply(user_id: str, text: str, attached: list[str], talk_id: str | None = No
         return {**done, "kin": about in hidden}
     if not attached and (done := _answered(user_id, text, asked, jobs, profile, history, hidden)):
         return {**done, "kin": done["job"] in hidden}
+    if attached and (done := _given_book(user_id, text, attached, jobs, history, hidden)):
+        return done
     if done := _photos(user_id, text, attached, history):
         return done
     if not attached and asked and not asked.data.get("het_kin") and (asked.data.get("kin") or asked.job_id in hidden) and (done := _private(user_id, text, [j for j in jobs if j.id in hidden], history, profile)):
@@ -345,6 +347,25 @@ def _amend(user_id, job, changed, text) -> dict | None:
     return {"text": said, "job": fixed, "nho": [kept] if kept else []}
 
 
+def _given_book(user_id, text, attached, jobs, history, hidden) -> dict | None:
+    """Đội đang xin SGK mà giáo viên kẹp tệp vào chat: giao đúng tệp đó cho việc đang chờ rồi làm tiếp. Không để AI đọc câu kèm theo thành nội dung bài."""
+    from . import main
+    waiting = [j for j in _waiting(jobs) if j.id not in hidden and (j.data.get("dang_hoi") or {}).get("khoa") in ("nguon", "ten_bai")]
+    job = _latest(waiting, history) if waiting else None
+    if not job or wants_word(text) or workflow.quick_spec(text, {}) or remake(text):
+        return None
+    with Session.begin() as db:
+        books = [f for f in db.query(File).filter(File.user_id == user_id, File.id.in_(attached)) if f.kind == "source"]
+        if not books:
+            return None
+        row = db.get(Job, job.id)
+        row.options = {**row.options, "tep_them": [*(row.options.get("tep_them") or []), *({"id": f.id, "pages": ""} for f in books)][-5:]}
+        names = ", ".join(f"“{f.name}”" for f in books)
+    more = f"\n{text}" if len(text.split()) >= 8 and workflow.lesson_text(text) else ""
+    main.reply(job.id, main.TextIn(text=workflow.SOURCE_CHOICES[0][1] + more), user_id)
+    return {"text": f"Tuân lệnh hoàng thượng! Nô tài đưa {names} cho đội mở ra làm tiếp “{job.title}” ngay.", "job": job.id}
+
+
 def _pressed(user_id, text, job_id) -> dict | None:
     """Bấm nút trả lời ngay trên thẻ của một việc: trả lời đúng việc đó, không cần đoán."""
     from fastapi import HTTPException
@@ -382,6 +403,10 @@ def _answered(user_id, text, asked, jobs, profile, history=(), hidden=()) -> dic
         from . import main
         main.reply(waiting[0].id, main.TextIn(text=text), user_id)
         return {"text": "Tuân lệnh hoàng thượng! Nô tài điền đúng như lời hoàng thượng rồi xuất tệp ngay.", "job": waiting[0].id}
+    if len(waiting) == 1 and (waiting[0].data.get("dang_hoi") or {}).get("khoa") == "ten_bai" and "?" not in text and len(text.split()) <= 20 and not (is_edit(text) or workflow.quick_spec(text, profile) or quick_slide(text, profile) or quick_exam(text, profile)):
+        from . import main
+        main.reply(waiting[0].id, main.TextIn(text=text), user_id)
+        return {"text": f"Dạ nô tài nhớ rồi. Đội làm tiếp “{waiting[0].title}” theo đúng tên bài này ngay.", "job": waiting[0].id}
     if asked and (asked.data.get("cho") or {}).get("phieu"):
         if done := _lesson_grade(user_id, text, asked, profile):
             return done
@@ -507,6 +532,8 @@ def _do(user_id, text, attached, profile, answer, what, said, quick, raw, picked
         raw["mon"] = raw["mon"].strip() or (profile.get("mon") or "").strip()
         if not raw["ten_bai"].strip():
             return {"text": _ask(said, f"Hoàng thượng muốn {'làm slide' if what == 'slide' else 'soạn'} bài nào ạ?", history), "job": None, "goi_y": quick}
+        if raw["loai"] == "bai_hoc":
+            raw["ten_bai"] = hieu_y.only_said(raw["ten_bai"], told)
         guess = "".join(re.findall(r"\d+", raw["lop"])[:1])
         lop, maybe = hieu_y.grade_for(user_id, raw["ten_bai"], raw["mon"], guess, told, profile) if raw["loai"] == "bai_hoc" else (guess, [])
         if raw["loai"] != "bai_hoc" and not lop:

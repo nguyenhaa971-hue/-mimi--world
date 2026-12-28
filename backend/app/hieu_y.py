@@ -64,6 +64,34 @@ def _title(text: str, number: str) -> str:
     return f"Bài {number}" + (f". {rest[0].upper()}{rest[1:]}" if len(rest.split()) > 1 else "")
 
 
+NOT_TITLE = r"(?:theo|có|kèm|trong|sách|bộ|sgk|lớp|khối|môn|tin|toán|với|và|slide|màu|kiểu|phong|khoảng|gồm|đúng|nhanh|gấp|giúp|để|thật|nhiều|ngắn|thêm|dùng|bằng|kết nối|đi|cho|của|là|này|đó|ở|từ|nhé|\d+)"
+
+
+def named(text: str, name: str) -> str:
+    """Tên bài giáo viên đã gõ ngay sau số bài trong lời nhờ; không gõ thì rỗng."""
+    number = _one(re.findall(r"\bbai (\d+)", norm(name)))
+    title = _title(re.split(r"(?i)\s+(?:sách|theo|kèm|khoảng|màu|\d+\s+(?:tiết|slide))\b", text)[0], number) if number else ""
+    return title if ". " in title and not re.match(rf"(?i){NOT_TITLE}\b", title.split(". ", 1)[1]) else ""
+
+
+def only_said(name: str, told: list[str]) -> str:
+    """AI đọc lời nhờ hay tự điền thêm tên bài. Giáo viên chỉ nói “bài 19” thì chỉ giữ “Bài 19”."""
+    number, title = sources._lesson_key(name)
+    have = set(norm(" ".join(told)).split())
+    words = title.split()
+    return f"Bài {number}" if number and words and sum(w in have for w in words) < 0.7 * len(words) else name
+
+
+def full_title(told: str, name: str) -> str:
+    """Ghép tên bài giáo viên vừa trả lời vào số bài đã biết: “câu lệnh rẽ nhánh if nhé” → “Bài 19. Câu lệnh rẽ nhánh if”."""
+    number = _one(re.findall(r"\bbai (\d+)", norm(name)))
+    said = _one(re.findall(r"\bbai (\d+)", norm(told))) or number
+    if not number:
+        return name
+    title = _title(f"bài {number}. " + re.sub(r"(?i)^.*?\bbài\s*\d+\s*[.:,-]?\s*", "", told, count=1).strip(), number)
+    return title.replace(f"Bài {number}", f"Bài {said}", 1)
+
+
 _NAME_END = re.compile(r"(?i)\s+(?:của|cho|lớp \d|khối \d|tin học \d|nha|nhé|ạ|cơ|mà|chứ|mới đúng|không phải|nhưng|(?:thì |bạn |em |hãy )*(?:làm|soạn|sửa|viết) lại|đi$)(?=\s|$)")
 _NOT_NAME = re.compile(r"^(them|bot|bo|sua|doi|co|can|theo|khong|chua|bi|van|con|qua|hoi|rat|phan|slide|mau|nhieu|it|cho|voi|trong|di|nay|do|lai|giup|sai|cau|muc|hoat dong|tiet|la sao|thieu|dai|ngan|de|kho|roi|minh|ban|phai|nen|dung|lay|dua|tin|lop|sach|lam|soan|viet)\b(?! (?:quy|lenh))")
 _COMPLAIN = re.compile(r"\b(lam|soan|viet) lai\b|\b(sai|nham|khong phai|khong dung|dung ra|moi dung)\b")

@@ -58,7 +58,8 @@ def profile_text(profile: dict) -> str:
 
 def spec_text(spec: dict) -> str:
     kind = "Hoạt động giáo dục" if spec["loai"] == "hoat_dong" else "Bài học"
-    rows = [f"{kind}: {spec['ten_bai']}", f"Môn: {spec['mon']}", f"Lớp: {spec['lop']}", f"Bộ sách: {spec['bo_sach']}", f"Thời lượng: {spec['so_tiet'] or 'chưa rõ số'} tiết, mỗi tiết {spec['phut_moi_tiet']} phút", f"Yêu cầu thêm: {spec['yeu_cau_them'] or 'không'}"]
+    blurred = ["Tên bài trên do máy đọc từ mục lục, có thể sai dấu: ghi lại đúng chính tả theo trang sách trong ảnh."] if spec.get("ten_may_doc") else []
+    rows = [f"{kind}: {spec['ten_bai']}", *blurred, f"Môn: {spec['mon']}", f"Lớp: {spec['lop']}", f"Bộ sách: {spec['bo_sach']}", f"Thời lượng: {spec['so_tiet'] or 'chưa rõ số'} tiết, mỗi tiết {spec['phut_moi_tiet']} phút", f"Yêu cầu thêm: {spec['yeu_cau_them'] or 'không'}"]
     return "\n".join(rows)
 
 
