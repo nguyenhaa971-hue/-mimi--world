@@ -72,7 +72,7 @@ _obj = lambda need, **props: {"type": "object", "properties": props, "required":
 _enum = lambda *v: {"type": "string", "enum": list(v)}
 MAU = {
     "bieu_do": _obj(["dang"], dang=_enum(*bieu_do.DANG), ham=_arr(S), x_tu=N, x_den=N, diem=_arr(_obj(["x", "y"], ten=S, x=N, y=N)), nhan=_arr(S), day=_arr(_obj(["ten", "gia_tri"], ten=S, gia_tri=_arr(N), don_vi=S, la_duong={"type": "boolean"})), don_vi=S, truc_x=S, truc_y=S, nguon=S),
-    "ban_do": _obj(["vung"], vung=_enum(*ban_do.VUNG), nhom=_arr(_obj(["ten", "noi"], ten=S, noi=_arr(S))), diem=_arr(_obj(["ten"], ten=S, o=S)), duong=_arr(_obj(["ten", "qua"], ten=S, qua=_arr(S))), tinh_cu={"type": "boolean"}, nguon=S),
+    "ban_do": _obj(["vung"], vung=_enum(*ban_do.VUNG), nhom=_arr(_obj(["ten", "noi"], ten=S, noi=_arr(S))), diem=_arr(_obj(["ten"], ten=S, o=S)), duong=_arr(_obj(["ten", "qua"], ten=S, qua=_arr(S))), tinh_cu={"type": "boolean"}),
     "dong_tg": _obj(["moc"], moc=_arr(_obj(["luc", "viec"], luc=S, viec=S)), nguon=S),
     "bai_nghe": _obj(["loi"], loi=_arr(_obj(["noi"], nguoi=S, gioi=_enum("nam", "nu"), noi=S)), giong=_enum("anh", "my"), nhip=_enum(*bai_nghe.NHIP), nguon=S),
 }
@@ -85,7 +85,7 @@ CACH = {
     "ban_do": """ban_do gồm vung (viet_nam, dong_nam_a, chau_a, chau_au, chau_phi, bac_mi, nam_mi, chau_dai_duong, the_gioi) và:
   + nhom: các vùng tô cùng màu (ten là chú giải; noi là tên tỉnh, vùng kinh tế của Việt Nam, hoặc tên nước);
   + diem: địa danh cần đánh dấu (ten; o là tên địa danh đặt điểm nếu khác ten). Dùng tên phổ biến: "Điện Biên Phủ", "Hà Nội";
-  + duong: hành trình, hướng tiến quân (ten; qua là các địa danh lần lượt đi qua).
+  + duong: hành trình, hướng tiến quân, hướng gió (ten; qua là ít nhất hai địa danh lần lượt đi qua, kéo dài hết vùng ảnh hưởng). Nơi bắt đầu ngoài nước ta dùng được "Trung Quốc", "Vịnh Thái Lan", "Vịnh Bắc Bộ", "Biển Đông", "Lào", "Campuchia". Lời trên slide nhắc mấy luồng, mấy hướng thì vẽ đủ bấy nhiêu; không nhắc thứ bản đồ không có (đường chí tuyến, độ cao).
   tinh_cu true khi bài dùng 63 tỉnh trước 7/2025. KHÔNG tự ghi tọa độ. Địa danh nào máy không biết sẽ bị báo lại, khi đó bỏ hoặc thay bằng địa danh lớn gần đó có trong bài.""",
     "dong_tg": """dong_tg gồm moc: 2 đến 6 mốc theo thứ tự (luc là thời gian "7/5/1954", "Thế kỉ X", "179 TCN"; viec dưới 15 từ); nguon. Mốc và ngày tháng CHỈ lấy từ tài liệu nguồn.""",
     "bai_nghe": """bai_nghe gồm loi: các lượt lời tiếng Anh theo thứ tự (nguoi là tên nhân vật; gioi nam hoặc nu; noi là câu nói, chỉ tiếng Anh), 60 đến 180 từ, vừa trình độ lớp; giong anh hoặc my; nhip cham, vua, nhanh. Máy tự thu thành tệp mp3. Nguồn có sẵn lời thoại (tapescript) thì chép đúng và ghi nguon; tự soạn thì dùng đúng từ vựng, ngữ pháp của bài và để nguon là "MIMI tự soạn".""",
@@ -168,6 +168,8 @@ def lay(raw: list, start=1) -> tuple[list[dict], list[str]]:
             continue
         title = (x.get("ten") or TEN[name]).strip()[:140]
         try:
+            if name == "ban_do":  # máy vẽ, không phải chép từ nguồn nào: không để AI tự ghi nguồn
+                (x.get(name) or {}).pop("nguon", None)
             made = kiem(name, {**(x.get(name) or {}), "ten": title, "toa_do_gv": False})
         except ValueError as exc:
             bad.append(f"Chưa làm được {TEN[name].lower()} “{title}”: {exc}.")

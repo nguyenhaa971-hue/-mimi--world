@@ -43,6 +43,8 @@ DI_TICH = {
     "Đồng Xoài": (106.9, 11.53, "Bình Phước"), "Gia Nghĩa": (107.69, 12.0, "Đắk Nông"), "Lai Châu": (103.46, 22.39, "Lai Châu"), "Vị Thanh": (105.47, 9.78, "Hậu Giang"), "Ba Đình": (105.83, 21.035, "Hà Nội"), "Vạn Tường": (108.77, 15.36, "Quảng Ngãi"),
     "Côn Đảo": (106.61, 8.69, "Bà Rịa - Vũng Tàu"), "Phú Quốc": (103.99, 10.22, "Kiên Giang"), "Bạch Long Vĩ": (107.72, 20.13, "Hải Phòng"), "Lý Sơn": (109.12, 15.38, "Quảng Ngãi"),
 }
+# Vùng biển, và nơi gió hay đường đi bắt đầu ngoài lãnh thổ: chỉ để kẻ mũi tên, đặt tên, không phải tọa độ chính xác
+VUNG_NGOAI = {"vinh thai lan": (103.1, 9.3), "vinh bac bo": (107.7, 19.9), "bien dong": (111.5, 13.0), "trung quoc": (107.6, 23.2)}
 GOI_KHAC = {"sai gon": "Thành phố Hồ Chí Minh", "tp hcm": "Thành phố Hồ Chí Minh", "ho chi minh": "Thành phố Hồ Chí Minh", "thang long": "Hà Nội", "phu xuan": "Huế", "gia dinh": "Thành phố Hồ Chí Minh", "my": "Hoa Kỳ", "hoa ki": "Hoa Kỳ", "dai loan": "Đài Loan (Trung Quốc)", "thua thien hue": "Huế",
             "sapa": "Sa Pa", "fansipan": "Phan Xi Păng", "ba ria vung tau": "Bà Rịa - Vũng Tàu", "song hien luong": "Hiền Lương", "cau hien luong": "Hiền Lương", "song bach dang": "Bạch Đằng", "ai chi lang": "Chi Lăng", "lien bang nga": "Nga", "vuong quoc anh": "Anh", "italia": "Ý", "xin ga po": "Singapore", "bra xin": "Brasil", "an do": "Ấn Độ"}
 
@@ -98,13 +100,21 @@ def _spot(name, frame, table):
     k = _key(name)
     k = _key(GOI_KHAC[k]) if k in GOI_KHAC else k
     w, s, e, n = frame
+    whole = " ".join(re.sub(r"[^\w\s]", " ", norm(name)).split())
+    bay = re.match(r"(?i)\s*vịnh\s", name)
+    if (bay or whole.startswith("bien ")) and whole in VUNG_NGOAI:
+        at = VUNG_NGOAI[whole]
+        return at if w <= at[0] <= e and s <= at[1] <= n else None
     found = [p for p in _places().get(k, []) if w <= p[2] <= e and s <= p[3] <= n]
     if found:
         return found[0][2:4]
     r = _region(name, table) or (_region(name, "the_gioi") if table != "the_gioi" else None)
+    if bay:  # “Vịnh Bengal”: không được lấy vị trí của một nước hay tỉnh cùng tên
+        return None
     if r and w <= r["nhan"][0] <= e and s <= r["nhan"][1] <= n:
         return tuple(r["nhan"])
-    return None
+    at = VUNG_NGOAI.get(k)
+    return at if at and w <= at[0] <= e and s <= at[1] <= n else None
 
 
 # ---------- chuẩn hóa yêu cầu ----------

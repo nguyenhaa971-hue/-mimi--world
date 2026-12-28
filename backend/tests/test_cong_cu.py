@@ -133,7 +133,7 @@ def test_giao_an_su_co_ban_do_dong_thoi_gian(api, fake):
     job = giao_an(api, fake, "Lịch sử", [{"loai": "ban_do", "ten": "Chiến dịch", "hinh_thanh_thu": 1, "ban_do": DO}, {"loai": "dong_tg", "ten": "Diễn biến", "hinh_thanh_thu": 9, "dong_tg": MOC}])
     assert job["status"] == "WAITING_APPROVAL", job["error"]
     body = docx_of(api, job, 1)
-    assert word.dem(body)["hinh"] == 1 and "Toàn thắng" in xml(body) and "Chiến dịch. Nguồn: SGK." in xml(body)
+    assert word.dem(body)["hinh"] == 1 and "Toàn thắng" in xml(body) and "Chiến dịch." in xml(body)
     assert any("mốc thời gian" in x for x in job["confirm"])
 
 
@@ -342,3 +342,24 @@ def test_nho_ban_do_ma_dan_y_thieu_thi_lap_lai_va_bao(api, fake):
 def test_khi_hau_mua_la_cot_nhiet_do_la_duong():
     bd = cong_cu.kiem("bieu_do", {**MUA, "day": MUA["day"][::-1]})
     assert [(r["ten"], bool(r.get("duong"))) for r in bd["loat"]] == [("Lượng mưa", False), ("Nhiệt độ", True)] and (bd["ten_y"], bd["ten_y2"]) == ("mm", "°C")
+
+
+def test_huong_gio_bat_dau_ngoai_nuoc_va_vinh_khong_lay_nham_nuoc():
+    bd = cong_cu.kiem("ban_do", {"vung": "viet_nam", "duong": [{"ten": "Gió mùa Đông Bắc", "qua": ["Trung Quốc", "Hà Nội", "Huế"]}, {"ten": "Gió mùa Tây Nam", "qua": ["Vịnh Thái Lan", "Thành phố Hồ Chí Minh"]}]})
+    sea = bd["duong"][1]["qua"][0]
+    assert sea[0] < 104 and sea[1] < 10 and bd["duong"][0]["qua"][0][1] > 23  # trên biển, không nằm giữa nước Thái Lan
+    with pytest.raises(ValueError, match="Vịnh Lào"):
+        cong_cu.kiem("ban_do", {"vung": "viet_nam", "diem": [{"ten": "Vịnh Lào"}]})
+    good, _ = cong_cu.lay([{"loai": "ban_do", "ten": "Gió", "ban_do": {**DO, "nguon": "Tự nghĩ"}}])
+    assert "nguon" not in good[0]["dac_ta"]
+
+
+def test_cau_hoi_o_truong_rieng_van_hien_tren_slide():
+    ask = "Biện pháp nào hiệu quả nhất để phòng lũ quét?"
+    out = slide_layout.tidy([s("mo_dau", "Bài 2"), {"kieu": "cau_hoi", "tieu_de": "Ứng phó thiên tai", "cau_hoi": ask, "lua_chon": ["Trồng rừng", "Phá rừng"], "dap_an": "A", "ghi_chu": ""}], {})
+    assert out[1]["tieu_de"] == ask and out[1]["nhan"] == "Ứng phó thiên tai"
+
+
+def test_thang_dai_thi_chi_ghi_so():
+    bd = cong_cu.kiem("bieu_do", {"dang": "cot", "nhan": [f"Tháng {n}" for n in range(1, 13)], "day": [{"ten": "Mưa", "gia_tri": list(range(12)), "don_vi": "mm"}], "nguon": "SGK"})
+    assert bd["nhan"][0] == "1" and bd["ten_x"] == "Tháng"

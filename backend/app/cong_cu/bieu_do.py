@@ -441,6 +441,9 @@ def _data(s, kind):
         pairs = sorted((_num(p.get("x"), "điểm đo"), _num(p.get("y"), "điểm đo")) for p in s["diem"])
         s = {**s, "nhan": [str(x) for x, _ in pairs], "day": [{"ten": s.get("truc_y") or "", "gia_tri": [y for _, y in pairs]}]}
     labels = [str(x).strip() for x in s.get("nhan") or []]
+    if len(labels) > 6 and len(unit_word := {m[1].capitalize() for x in labels if (m := re.fullmatch(r"(?i)(tháng|năm) \d+", x))}) == 1 and all(" " in x for x in labels):
+        s = {**s, "truc_x": s.get("truc_x") or unit_word.pop()}  # “Tháng 1…Tháng 12” dài nên bị xoay chéo: chỉ để số, tên ghi ở trục
+        labels = [x.split()[-1] for x in labels]
     rows = [r for r in s.get("day") or [] if r.get("gia_tri")]
     if len(labels) < 2 and kind != "cot" or not labels:
         raise LoiBieuDo("chưa có đủ mốc hoặc tên các mục (nhan)")

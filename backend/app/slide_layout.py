@@ -14,6 +14,7 @@ from functools import lru_cache
 from PIL import Image, ImageChops, ImageFont
 
 from . import config, slide_style
+from .chu import norm
 from .cong_cu import TEN as CONG_CU, bai_nghe, toan_hoc
 
 W, H = 20.0, 11.25
@@ -881,7 +882,7 @@ def flow(page: Page, x0, y0, w, h):
         return
     if len(links) < len(page.s.get("noi") or []) or len(nodes) > 1 and set(nodes) - {l["tu"] for l in links} - {l["den"] for l in links}:
         page.faults.append("Sơ đồ có khối hoặc mũi tên không nối với đâu")
-    from .sources import norm
+    from .chu import norm
     no = lambda l: norm(l.get("nhan") or "") in ("sai", "khong", "false", "no", "s")
     outs = {i: sorted((l for l in links if l["tu"] == i), key=no) for i in nodes}
     first = next((i for i in nodes if not any(l["den"] == i for l in links)), next(iter(nodes)))
@@ -999,6 +1000,13 @@ def tidy(slides: list[dict], deck: dict) -> list[dict]:
         out.insert(0, {"kieu": "mo_dau", "tieu_de": deck.get("ten_bai") or "Bài học", "ghi_chu": ""})
     if out[-1]["kieu"] != "ket_thuc":
         out.append({"kieu": "ket_thuc", "tieu_de": "CẢM ƠN CÁC EM ĐÃ LẮNG NGHE!", "phu": "Chúc các em học tập tốt!", "ghi_chu": ""})
+    for s in out:  # AI để câu hỏi ở trường cau_hoi, còn tieu_de chỉ là chủ đề: học sinh phải thấy câu hỏi
+        ask = (s.get("cau_hoi") or "").strip() if s["kieu"] == "cau_hoi" else ""
+        if ask and not s.get("hinh") and norm(plain(ask)) not in norm(plain(s["tieu_de"])):
+            topic = s["tieu_de"]
+            s["tieu_de"], s["cau_hoi"] = ask if not topic.strip().endswith("?") else f"{topic} {ask}", ""
+            if not (s.get("nhan") or "").strip() and len(plain(topic)) <= 24 and not topic.strip().endswith("?"):
+                s["nhan"] = topic
     part, count, streak = "", 0, 0
     for s in out:
         if s["kieu"] == "chia_phan":

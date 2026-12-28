@@ -74,7 +74,7 @@ robot: chao, suy_nghi, giai_thich, dat_cau_hoi, lap_trinh, chuc_mung, huong_dan,
 def outline(gw, spec, texts, images, plan, lesson) -> dict:
     """Lượt đầu: đọc sách, chốt ý chính, khung cắt hình và mỗi slide một dòng. Câu trả lời ngắn nên ít khi hỏng."""
     periods = spec["so_tiet"]
-    amount = f"{spec['so_slide']} slide, đúng như giáo viên yêu cầu" if spec.get("so_slide") else f"khoảng {min(48, LEAST + 12 * (periods - 1))} đến {min(MAX_SLIDES, 28 + 12 * (periods - 1))} slide cho {periods} tiết, không ít hơn {LEAST}" if periods else f"khoảng {LEAST} đến 28 slide cho tiết đầu, thêm khoảng 12 slide cho mỗi tiết sau; không bao giờ ít hơn {LEAST}"
+    amount = f"{spec['so_slide']} slide, đúng như giáo viên yêu cầu, tính cả slide mo_dau và ket_thuc" if spec.get("so_slide") else f"khoảng {min(48, LEAST + 12 * (periods - 1))} đến {min(MAX_SLIDES, 28 + 12 * (periods - 1))} slide cho {periods} tiết, không ít hơn {LEAST}" if periods else f"khoảng {LEAST} đến 28 slide cho tiết đầu, thêm khoảng 12 slide cho mỗi tiết sau; không bao giờ ít hơn {LEAST}"
     pictures = f"""
 hinh_sgk: những khối CẮT NGUYÊN từ trang sách để dán vào slide, tối đa {MAX_CUTS}. Giáo viên muốn thấy bài của sách ngay trên slide, nên phải cắt: các hoạt động, câu hỏi củng cố, câu hỏi về đoạn code, bài Luyện tập, Vận dụng, đề nhiệm vụ thực hành, phần Hướng dẫn kèm code của nhiệm vụ; và hình vẽ, sơ đồ đáng quan sát. ma là h1, h2…; anh là thứ tự ảnh từ 1. {CUT_RULES}
 - Bài tập, câu hỏi thì dán ở slide cau_hoi hoặc nhiem_vu; phần Hướng dẫn, lời giải của sách dán ở slide hinh_sgk nhan "HƯỚNG DẪN" đứng SAU slide đề, không cắt chung với đề. Hình nào cũng phải có đúng một slide dùng tới.
@@ -1016,6 +1016,8 @@ class SlideRunner(Runner):
             missing = [n for n in range(1, len(rows) + 1) if str(n) not in d["viet"]]
             if len(missing) > max(1, len(rows) // 10):
                 raise ai.AIError("output", f"AI mới viết được {len(rows) - len(missing)}/{len(rows)} slide. Phần đã viết vẫn còn.")
+            for s in d["viet"].values():
+                (s.get("ban_do") or {}).pop("nguon", None)  # máy vẽ, không để AI tự ghi nguồn
             d["slide"], _ = once([d["viet"][str(n)] for n in range(1, len(rows) + 1) if n not in missing])
             if missing:
                 d["brief"]["can_giao_vien_xac_nhan"] = [*d["brief"]["can_giao_vien_xac_nhan"], "AI chưa viết được slide: " + "; ".join(slide_layout.plain(rows[n - 1]["tieu_de"]) for n in missing)]
