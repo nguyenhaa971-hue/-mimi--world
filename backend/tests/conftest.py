@@ -87,6 +87,10 @@ def default_answers(kind, prompt, body):
         return {"quy_tac": ["Mục tiêu mở đầu bằng gạch đầu dòng.", "Mỗi hoạt động có tên riêng.", "ngắn"]}
     if kind == "recheck":
         return {"con_loi": [], "muc_sua": [], "phieu_sua": [], "sua": {}}
+    if kind == "met":
+        return {"dat": True, "con_thieu": []}
+    if kind == "audit":
+        return {"loi": []}
     if kind == "chat":
         return {"tra_loi": "Dạ, nô tài nghe.", "hanh_dong": "khong"}
     if kind == "review":

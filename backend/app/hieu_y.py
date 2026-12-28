@@ -92,12 +92,50 @@ def full_title(told: str, name: str) -> str:
     return title.replace(f"Bài {number}", f"Bài {said}", 1)
 
 
+_NAME_END = re.compile(r"(?i)\s+(?:của|cho|lớp \d|khối \d|tin học \d|nha|nhé|ạ|cơ|mà|chứ|mới đúng|không phải|nhưng|(?:thì |bạn |em |hãy )*(?:làm|soạn|sửa|viết) lại|đi$)(?=\s|$)")
+_NOT_NAME = re.compile(r"^(them|bot|bo|sua|doi|co|can|theo|khong|chua|bi|van|con|qua|hoi|rat|phan|slide|mau|nhieu|it|cho|voi|trong|di|nay|do|lai|giup|sai|cau|muc|hoat dong|tiet|la sao|thieu|dai|ngan|de|kho|roi|minh|ban|phai|nen|dung|lay|dua|tin|lop|sach|lam|soan|viet)\b(?! (?:quy|lenh))")
+_COMPLAIN = re.compile(r"\b(lam|soan|viet) lai\b|\b(sai|nham|khong phai|khong dung|dung ra|moi dung)\b")
+
+
+def _likeness(a: str, b: str) -> float:
+    x, y = (set(sources._lesson_key(t)[1].split()) for t in (a, b))
+    return len(x & y) / len(x | y) if x and y else 0
+
+
+def renamed(text: str, known: list[str]) -> str:
+    """“Bài 19: câu lệnh rẽ nhánh if mà”: vẫn số bài đó nhưng tên khác tên bản đang có. Trả về “Bài 19. Câu lệnh rẽ nhánh if”, rỗng khi không phải.
+
+    known: các tên bài bản cũ đang mang. Chỉ nhận khi giáo viên nêu tên rõ ràng, để “bài 19 thêm ví dụ” không thành tên bài."""
+    text = unicodedata.normalize("NFC", text)
+    number = next((n for n in (sources._lesson_key(k)[0] for k in known) if n), "")
+    if "?" in text or len(text.split()) > 30 or not number:
+        return ""
+    said, raw = facts(text)["bai"], ""
+    if said and said != number:
+        return ""
+    m = re.search(rf"(?i)\bbài\s*{number}\s*([.:–-]|(?:phải |đúng ra |tên )*là\b)?\s*([^,;.!?\n]*)", text) if said else None
+    if m:
+        cut = _NAME_END.search(f" {m[2]} ")
+        sure = m[1] or cut and re.match(r"(?i)\s+(mà|cơ|chứ|mới đúng|không phải)", cut[0]) or _COMPLAIN.search(norm(text))
+        raw = m[2] if sure else ""
+    if not raw:
+        m = re.search(r"(?i)\b(?:tên bài(?: đúng)?|tên đúng|bài này|bài đó)(?: phải| đúng ra| mới)* (?:là|tên là)\s*:?\s*([^,;.!?\n]*)", text)
+        raw = m[1] if m else ""
+    name = _NAME_END.split(f" {raw} ")[0].strip(" -–:\"'“”")
+    if len(name.split()) < 2 or _NOT_NAME.search(norm(name)) or any(_likeness(name, k) >= 0.6 for k in known):
+        return ""
+    return f"Bài {number}. {name[0].upper()}{name[1:]}"
+
+
 def corrections(text: str, job, loose=False) -> dict:
     """Những điều câu này đính chính so với phiếu của việc. loose: nhận cả khi câu còn kèm lời dặn khác."""
     viec = job.options.get("viec") or "giao_an"
     old = job.data.get("spec") or job.data.get("phieu") or job.options.get("phieu") or {}
-    if "?" in text or not old or viec == "anh_word" or not (loose or is_pure(text)):
+    if "?" in text or not old or viec == "anh_word":
         return {}
+    name = renamed(text, [old.get("ten_bai") or ""]) if viec in LESSONS and not job.data.get("version") else ""  # đã có bản thì lam_lai lo
+    if not (loose or is_pure(text)):
+        return {"ten_bai": name} if name else {}
     f, out = facts(text), {}
     if f["lop"] and f["lop"] != _one(re.findall(r"\d+", str(old.get("lop") or ""))):
         out["lop"] = f["lop"]
@@ -106,6 +144,8 @@ def corrections(text: str, job, loose=False) -> dict:
     if viec in LESSONS:
         if f["bai"] and f["bai"] != _one(re.findall(r"\bbai (\d+)\b", norm(old.get("ten_bai") or ""))):
             out["ten_bai"] = _title(text, f["bai"])
+        elif name:
+            out["ten_bai"] = name
         if f["bo_sach"] and norm(f["bo_sach"])[:12] not in norm(old.get("bo_sach") or ""):
             out["bo_sach"] = f["bo_sach"]
         if f["so_tiet"] and int(f["so_tiet"]) not in (0, old.get("so_tiet")):

@@ -75,6 +75,10 @@ class FakeAI:
         keys = schema["properties"]
         if "con_loi" in keys:
             return "recheck"
+        if set(keys) == {"dat", "con_thieu"}:
+            return "met"
+        if set(keys) == {"loi"}:
+            return "audit"
         if set(keys) == {"them"}:
             return "slide_enrich"
         if set(keys) == {"quy_tac"}:

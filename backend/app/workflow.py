@@ -10,7 +10,7 @@ from contextlib import contextmanager
 
 from sqlalchemy.orm.attributes import flag_modified
 
-from . import agents, ai, chuong_trinh, config, docx_engine, hieu_y, khung_sach, muc_luc, quy_tac, sources, tri_nho, worksheet
+from . import agents, ai, chuong_trinh, config, docx_engine, hieu_y, khung_sach, lam_lai, muc_luc, quy_tac, sources, tri_nho, worksheet
 from .db import File, Job, JobStep, Session, Setting, now
 
 log = logging.getLogger("mimi")
@@ -260,6 +260,7 @@ class Runner:
             told = ""
         if self.data.get("ten_muc_luc"):  # mục lục đã cho biết tên: nói luôn với AI, tìm lại thì trả về như cũ
             self.data["ten_goc"], spec["ten_bai"] = spec["ten_bai"], self.data["ten_muc_luc"]
+            spec["ten_may_doc"] = True
             return
         if known and not told:
             return
@@ -300,9 +301,15 @@ class Runner:
         if "spec" not in d:
             self._set(status="PLANNING", error=None)
             self.intake()
+        self.start_over()
         if d.get("revision"):
             self._set(status="REVISING", error=None)
-            if not self.revise():
+            try:
+                changed = self.revise()
+            except lam_lai.StartOver:
+                self.start_over(True)
+                return self.run()
+            if not changed:
                 self._set(status="WAITING_APPROVAL", error=None)
                 return
         else:
@@ -350,6 +357,49 @@ class Runner:
             place = " ".join(x for x in (spec["mon"], f"lớp {re.sub(r'(?i)^lớp ', '', spec['lop'])}") if x)
             done["summary"] = f"{spec['ten_bai']}, {place}" + (f", {spec['so_tiet']} tiết" if spec["so_tiet"] else "")
             self._set(title=f"{spec['ten_bai']} ({place})"[:300], question=None)
+
+    # ---- làm lại từ đầu ----
+
+    # Thành quả của bản cũ phải bỏ đi để mọi bước chạy lại. Mẫu, màu, robot và phiếu việc thì giữ.
+    MADE = ("script", "brief", "hinh", "sources", "slots", "worksheet", "review", "kiem", "doi_chieu", "ma_tu_chon", "cham", "ten_muc")
+
+    def start_over(self, sure=False) -> None:
+        """Bản cũ sai từ gốc thì bỏ hẳn, đọc lại các lời dặn, rà lỗi rồi soạn lại từ bước tìm sách. Tệp các bản cũ vẫn còn nguyên."""
+        d, viec = self.data, self.options.get("viec") or "giao_an"
+        note = d.get("revision")
+        if note and (sure or d.get("lam_lai") or lam_lai.wanted(note, viec, d)):
+            spec, before = d["spec"], d.get("lam_lai") or {}  # before: lần soạn lại trước còn dở mà giáo viên đã dặn thêm
+            had = lam_lai.names(d)
+            name = hieu_y.renamed(note, had) if viec in hieu_y.LESSONS else ""
+            wrong = next((x for x in had if sources._lesson_key(x)[1]), "") if name else ""
+            if name:
+                spec["ten_bai"] = name
+                self._set(title=f"{'Slide ' if viec == 'slide' else ''}{name} ({spec['mon']} lớp {re.sub(r'(?i)^lớp ', '', spec['lop'])})"[:300])
+            asked = d.get("revisions") or []
+            d["lam_lai"] = {"loi": note, "truoc": (asked[:-1] if asked[-1:] == [d.get("loi_goc", note)] else asked)[-6:], "ten": name or before.get("ten", ""), "ten_cu": wrong or before.get("ten_cu", ""), "cu": before.get("cu") or lam_lai.pieces(d, viec)}
+            for key in (*self.MADE, "revision", "loi_goc", "phan_hoi", "applied", "sheet_done", "nhap", "nham", "khac_bai", "truot", "ten_muc_luc", "ten_goc"):
+                d.pop(key, None)
+            d["y_ban"] = {k: v for k, v in (d.get("y_ban") or {}).items() if k == "nguon" and understand(v, SOURCE_CHOICES) == "chung" and not lam_lai.WRONG.search(sources.norm(note))}
+            self._set(status="REVISING", error=None)
+        k = d.get("lam_lai")
+        if k and "ra_soat" not in k:
+            with self.step("intake", "tho", "Đọc lại lời dặn, rà lỗi bản cũ") as done:
+                try:
+                    k["ra_soat"] = lam_lai.audit(self.gw, self._about(), self.request, k["truoc"], k["loi"], k["cu"])
+                except ai.AIError as exc:
+                    if exc.kind not in ("output", "blocked"):
+                        raise
+                    k["ra_soat"] = []  # không rà được thì vẫn làm lại theo đúng lời giáo viên
+                self._take_orders()
+                done["summary"] = "Bản cũ sai: " + "; ".join(f"{x['o_dau']}: {x['sai']}" for x in k["ra_soat"]) if k["ra_soat"] else "Không thấy thêm lỗi nào ngoài điều bạn nói, đội soạn lại theo lời bạn"
+                self._set()
+
+    def _about(self) -> str:
+        return agents.spec_text(self.data["spec"])
+
+    def _take_orders(self) -> None:
+        """Lời dặn và lỗi đã rà đi cùng yêu cầu của giáo viên, nên vừa được làm theo vừa được soát từng điều."""
+        self.data["spec"]["yeu_cau_them"] = lam_lai.told(self.data, self.data["spec"]["yeu_cau_them"])
 
     def rechoose_template(self) -> None:
         """Việc còn dừng ở bước tìm tài liệu mà đang cầm mẫu lớp khác, trong khi Thư viện có mẫu đúng lớp: chọn mẫu lại."""
@@ -469,6 +519,7 @@ class Runner:
             self.data["hinh"] = pictures
             exact = brief["ten_bai_chinh_xac"].strip()
             if brief["khop_nguon"] == "co" and exact and len(exact) < 200:
+                spec.pop("ten_may_doc", None)
                 spec["ten_bai"] = exact  # giáo viên chỉ nói "bài 19" thì từ đây có tên đầy đủ
                 self._set(title=f"{exact} ({spec['mon']} lớp {re.sub(r'(?i)^lớp ', '', spec['lop'])})"[:300])
             level = "sgk" if used and brief["khop_nguon"] != "khong" else "web" if web and brief["khop_nguon"] != "khong" else "khong"
@@ -544,6 +595,7 @@ class Runner:
         self.data.pop("ten_muc_luc", None)
         if name := self.data.pop("ten_goc", None):
             self.data["spec"]["ten_bai"] = name
+            self.data["spec"].pop("ten_may_doc", None)
         with Session.begin() as db:  # sách được kẹp thêm trong lúc chờ
             job = db.get(Job, self.id)
             for item in job.options.get("tep_them") or []:
@@ -1063,6 +1115,8 @@ class Runner:
             problem = ""
             for _ in range(2):
                 answer = agents.revise(self.gw, d["spec"], d["brief"], d["ten_muc"], d["slots"], [x[:200] for x in shown][:150], note, d.get("worksheet"), problem, self._guide())
+                if answer.get("lam_lai_het"):
+                    raise lam_lai.StartOver
                 changed = {k: v for k, v in answer["muc"].items() if _plain(v) != _plain(d["slots"].get(k, ""))}
                 by = {x[:200]: x for x in shown}
                 lines = {shown[by[c["cu"].strip("- ")]]: c["moi"].strip() for c in answer["chu"] if c["cu"].strip("- ") in by and c["moi"].strip() != by[c["cu"].strip("- ")]}
@@ -1100,15 +1154,16 @@ class Runner:
         d = self.data
         for key in ("revision", "applied", "sheet_done", "phan_hoi"):
             d.pop(key, None)
+        asked = d.pop("loi_goc", note)  # đúng lời giáo viên gõ, không kèm phần máy ghép thêm
         lesson = d.pop("bai_hoc", "")
         if changes and quy_tac.remember(self.user_id, d.get("quy_tac_tep"), note):
             said = f"{said.strip()} Lời dặn này đã ghi vào quy tắc của mẫu, các bài sau đội tự làm theo.".strip()
         elif changes and (kept := tri_nho.from_revision(self.user_id, self.id, self.options.get("viec") or "giao_an", note, lesson)):
             said = f"{said.strip()} MIMI đã ghi nhớ cho lần sau: {kept}".strip()
         if changes:
-            d["dang_sua"] = {"yeu_cau": note, "da_doi": changes, "loi_nhan": said.strip()}
+            d["dang_sua"] = {"yeu_cau": asked, "da_doi": changes, "loi_nhan": said.strip()}
         else:
-            d["phan_hoi"] = {"yeu_cau": note, "ly_do": said.strip() or "AI đã thử hai lần mà không đổi được gì. Bạn nói rõ hơn mục nào cần sửa và muốn sửa thành thế nào nhé."}
+            d["phan_hoi"] = {"yeu_cau": asked, "ly_do": said.strip() or "AI đã thử hai lần mà không đổi được gì. Bạn nói rõ hơn mục nào cần sửa và muốn sửa thành thế nào nhé."}
         self._set()
         return bool(changes)
 
@@ -1116,6 +1171,9 @@ class Runner:
         """Ghi lại bản này ra đời từ yêu cầu nào và đã đổi những gì."""
         d = self.data
         d["version"] = version
+        if d.get("lam_lai"):
+            d["dang_sua"] = lam_lai.summary(d, self.options.get("viec") or "giao_an")
+            d.pop("lam_lai")
         d["ban"] = versions(d, version - 1) + [{"so": version, "yeu_cau": "", "da_doi": [], "loi_nhan": "", **d.pop("dang_sua", {})}]
 
     def publish(self):
